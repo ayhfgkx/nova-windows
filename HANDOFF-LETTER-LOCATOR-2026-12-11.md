@@ -7,7 +7,7 @@
 
 ## 0. 一句话现状
 
-**字母定位功能本身已经做完并真机验证过**;当前处在"与官方 upstream/nova(1.0.6)合并"的收尾阶段,合并的 9 个冲突已全部解决、TSF 侧全部编译通过,**尚未提交合并**。
+**字母定位功能本身已经做完并真机验证过**;与官方 upstream/nova(1.0.6)的合并**已完成并提交**(`e9e7140`),9 个冲突全部解决、TSF 侧 6 个文件单独编译通过。**下一步:按第 6 章的两条决策改设置项,并把提权助手接完,再整包构建、出 1.0.5.17。**
 
 ---
 
@@ -47,12 +47,15 @@
 | `include/NovaOptions.h` | 四个设置项的读写 |
 | `WeaselDeployer/NovaSettingsWindow.cpp` | 选项页里的定位设置 UI |
 
-### 2.2 设置项(在内置「选项」页)
+### 2.2 设置项(注册表键;UI 位置见 6.1)
 
 `NovaLetterJumpModifier`(4=Ctrl / 8=Alt / 12=Ctrl+Alt)、
 `NovaLetterJumpMode`(1=音节前 / 2=音节后)、
 `NovaLetterJumpScope`(0=只接管候选内字母 / 1=全部 A-Z)、
-`NovaLetterJumpPriority`(0/1,最高优先级模式)。
+`NovaLetterJumpPriority`(旧,单开关) —— **将拆成两个**:`NovaLetterJumpHook`(抢先接管组合键)与
+`NovaLetterJumpElevated`(管理员级接管),详见 6.2。
+
+UI 位置:按 6.1 的决策,**不进内置「选项」页**,后面按插件指南写进插件页面。
 
 ## 3. 低层键盘钩子的完整逻辑(这是最难的部分)
 
@@ -152,10 +155,51 @@ AHK v1 源码(`source/hotkey.cpp`)写明:条件变化时它会**重新注册热�
 3. **提权助手接入构建与安装包**:把 `NovaHookHost.exe` 加进 xmake/vcxproj + NSIS,随包发布。
 4. **助手客户端接线**:`NovaKeyHookHost.cpp` 已写好但**还没和主程序接上**(谁在什么时候 `LaunchElevatedHost`、`Arm`、`Disarm`)。
 5. **四套回归 harness 适配合并后的代码**(合并前它们都绿)。
-6. **CI 出包**(目标版本 1.0.5.17)。
-7. `nova/hookhost/*.obj` 和 `NovaHookHost.exe` 是编译产物,**别提交**。
+6. **把字母定位的设置段从内置「选项」页移走**(见 9.1),并把「最高优先级」拆成两个开关(见 9.2):`NovaLetterJumpHook` / `NovaLetterJumpElevated`。
+7. **CI 出包**(目标版本 1.0.5.17)。
+8. `nova/hookhost/*.obj` 和 `NovaHookHost.exe` 是编译产物,**别提交**。
 
-## 6. 新会话的第一(建议顺序)
+## 6. 追加决策(2026-12-11,合并之后)
+
+### 6.1 定位的设置项不放内置「选项」页
+
+用户拍板:**内置「选项」页保持与上游一致,不放字母定位的设置项**;后面按 1.0.6 插件指南
+把 `settings:` 声明在插件 manifest 里、由插件中心(`NovaPlugins.exe`)渲染,写进**插件页面**。
+
+后续要做:
+
+1. 从 `WeaselDeployer/NovaSettingsWindow.cpp` 的 `kOptionsPage` 里**移除**字母定位那一段
+   (控件创建 + `sync_options` 回填 + `WM_COMMAND` 分支),内置页回到上游的样子;
+2. **保留** `include/NovaOptions.h` 里的注册表读写(`letter_jump_modifier/mode/scope` 与新开关),
+   输入法照旧读这些键,插件页面也写同一批键 —— 键名不变,用户设置不丢;
+3. 插件 manifest 里的 `settings:` 与注册表键一一对应(插件侧写、宿主侧读并执行);
+4. 在 1.0.6 的 Lua 运行时(`nova.settings` / `nova.get_setting`)到位之前,这几项只能手改注册表 ——
+   这段时间要在文档里写清楚,别让用户以为设置丢了。
+
+### 6.2 「最高优先级」拆成两个独立开关
+
+原来是一个 `NovaLetterJumpPriority`(0/1),拆成两个语义正交的开关:
+
+| | 名称 | 注册表键 | 默认 | 说明(选项下方提示) |
+|---|---|---|---|---|
+| A | **抢先接管组合键** | `NovaLetterJumpHook` | 关 | 有候选框时临时安装全局键盘钩子,抢在别的全局热键程序(如 AutoHotkey)之前拿到「修饰键+字母」。只接管你配置的那一组,不影响其它按键。 |
+| B | **管理员级接管**(需一次授权) | `NovaLetterJumpElevated` | 关 | 以管理员身份运行一个只负责键盘钩子的小助手,才能抢过**同样以管理员身份运行**的其它热键程序。会弹出一次系统授权提示;助手运行期间能看到所有按键。 |
+
+关系与代价:
+
+- **A** = 装钩子(进程内 `WH_KEYBOARD_LL`,跑在前台应用进程里,级别=应用):无提权、无 UAC,
+  能压过**同级或更低级**的全局热键拥有者(AHK 的钩子热键 `$*!h/j/k/l`;连带也压得住
+  AHK 的 `RegisterHotKey` 热键,因为吞键后键不入队、系统表没机会匹配);
+- **B** = 提权(助手 `NovaHookHost.exe`,管理员级):**开启即包含 A 的效果**,并额外覆盖
+  「AHK 以管理员运行、而输入法在普通权限应用里」这种跨完整性级别的情况;
+- 两者都关 = 输入法完全不做全局接管,只靠 TSF 保留键管应用层(实测 42 次成功跳转);
+- **B 的现状缺口**:助手 exe 源码在 `nova/hookhost/hook_host.cpp`(已提交,`--self-test` 通过),
+  但**客户端**(`include/NovaKeyHookHost.h` + `WeaselTSF/NovaKeyHookHost.cpp`)只在 `git stash@{0}`,
+  没取回、没接进 vcxproj/NSIS、没和主程序接线 —— 所以**现在勾 B 不会有任何效果**。
+  要么本轮把助手接完,要么先把 B 标成未完成、不要让用户勾;
+- 旧的 `NovaLetterJumpPriority`:**继续读**,当作「A+B 同时开」,免得老用户升级后设置失效。
+
+## 7. 新会话的第一(建议顺序)
 
 ```powershell
 cd F:\DSH\WorkSpace\nova-upstream-locator
@@ -170,7 +214,7 @@ cmd /c F:\DSH\WorkSpace\scratch\nova-locator-investigation\run_all_tests.bat x86
 
 回归说明:`run_letter_jump_tsf_test.py` 以前**没有入口点**(定义了 `main()` 却直接结束),CI 里一直空跑;已修,现在会真的编译运行基线 + 11 个逻辑变体。harness 的假类里要补 `_RefreshLetterJumpKeyHook` / `_NovaNoteHookOwnedEdge` 等桩。
 
-## 7. 协作注意(踩过的坑)
+## 8. 协作注意(踩过的坑)
 
 - **子代理在这个仓库容易跑空**:连续两次"实现钩子"任务零文件产出。所以:**任务要窄 + 明确要求先写文件**;主线程要验收实际落盘的文件,不能只看它的汇报。
 - 提权类操作在本机需要 `sandbox_permissions: "danger-full-access"`,否则会被沙箱拒绝(不是权限不够,是沙箱策略)。
@@ -178,7 +222,7 @@ cmd /c F:\DSH\WorkSpace\scratch\nova-locator-investigation\run_all_tests.bat x86
 - 编译 Windows 项目要带项目自己的宏,否则 `WeaselUtility.h` 会在 `TCHAR`/`UNICODE` 上炸一片。
 - `cl` 需要 `/utf-8`,否则中文注释让源码被按 GBK 解析。
 
-## 8. 相关文件速查
+## 9. 相关文件速查
 
 | 用途 | 路径 |
 |---|---|
