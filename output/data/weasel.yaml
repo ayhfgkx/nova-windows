@@ -1,13 +1,23 @@
 # Weasel settings
 # encoding: utf-8
 
-config_version: "0.23"
+config_version: "0.24"
 
 app_options:
   cmd.exe:
     ascii_mode: true
   conhost.exe:
     ascii_mode: true
+  # WPS Office 在空 TSF 组合（inline_preedit: false）下 GetTextExt 常返回无效/右下角坐标；
+  # 对 WPS 各组件默认启用行内预编辑以保证候选框跟随光标。
+  wps.exe:
+    inline_preedit: true
+  et.exe:
+    inline_preedit: true
+  wpp.exe:
+    inline_preedit: true
+  wpsoffice.exe:
+    inline_preedit: true
 
 # Nova: 中/英/全 shows on the tray icon, not next to the caret.
 show_notifications: false
@@ -32,7 +42,9 @@ style:
   fullscreen: false
   inline_preedit: false
   preedit_type: composition
-  display_tray_icon: true
+  # Windows 10/11 任务栏原生语言栏按钮已显示 中/英/全 状态并带完整右键菜单；
+  # 关闭服务进程的重复托盘图标（部署维护时仍会自动显示），避免任务栏出现两个中英文图标。
+  display_tray_icon: false
   label_format: "%s."
   mark_text: ""
   hover_type: none # semi_light, hilite

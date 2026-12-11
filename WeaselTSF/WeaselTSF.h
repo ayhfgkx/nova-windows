@@ -121,6 +121,27 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _ShowInlinePreedit(com_ptr<ITfContext> pContext,
                           const std::shared_ptr<weasel::Context> context);
   void _UpdateComposition(com_ptr<ITfContext> pContext, bool keyboardInput = false);
+  void _ShowPendingInlinePreedit(com_ptr<ITfContext> pContext);
+  // Synchronous atomic transaction helpers operating directly on an active
+  // DoEditSession(ec) write lock (eliminates nested async edit-session races).
+  BOOL _StartCompositionSync(TfEditCookie ec, ITfContext* pContext);
+  BOOL _InsertTextSync(TfEditCookie ec,
+                       ITfContext* pContext,
+                       const std::wstring& text);
+  void _EndCompositionSync(TfEditCookie ec,
+                           ITfContext* pContext,
+                           BOOL clear,
+                           BOOL endUI = TRUE);
+  BOOL _ShowInlinePreeditSync(TfEditCookie ec,
+                              ITfContext* pContext,
+                              const std::shared_ptr<weasel::Context>& context);
+  bool _QueryCompositionPositionSync(TfEditCookie ec,
+                                     ITfContext* pContext,
+                                     ITfContextView* pContextView,
+                                     ITfComposition* pComposition,
+                                     bool enhancedPosition,
+                                     bool* needAsyncRetry = nullptr);
+  BOOL _UpdateCompositionWindowSync(TfEditCookie ec, ITfContext* pContext);
   BOOL _IsComposing();
   BOOL _IsCurrentComposition(ITfComposition* pComposition);
   void _SetComposition(com_ptr<ITfComposition> pComposition);
@@ -131,6 +152,17 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   // cleared; the next input takes the new caret. Same as macOS.
   bool _inlinePreedit = false;
   bool _inputRcSet = false;
+  bool _inDoEditSession = false;
+  bool _needSurroundingSync = true;
+  bool _hadExternalEdit = false;
+  bool _focusResetPending = true;
+  bool _justFinishedSelfEdit = false;
+  void _SyncSurroundingContext(ITfContext* pContext);
+  bool _shiftHeld = false;
+  bool _shiftMouseClicked = false;
+  WPARAM _shiftSuppressW = 0;
+  LPARAM _shiftSuppressL = 0;
+  ULONGLONG _shiftSuppressTick = 0;
   RECT _inputRc{};
   // Publish UI data after the composition position has been updated.
   void _FlushPendingUI();
@@ -179,6 +211,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _InitThreadFocusSink();
   void _UninitThreadFocusSink();
   DWORD _dwThreadFocusSinkCookie;
+  DWORD _dwActiveLangProfileSinkCookie = TF_INVALID_COOKIE;
+  bool _inCompartmentUpdate = false;
 
   BOOL _InitTextEditSink(com_ptr<ITfDocumentMgr> pDocMgr);
 
@@ -217,6 +251,13 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
   void _Reconnect();
   std::wstring _GetRootDir();
+  void _InitOutOfProcessUI();
+  void _UninitOutOfProcessUI();
+  void _OnServerSyncUI();
+  static LRESULT CALLBACK _SyncWndProc(HWND hwnd,
+                                       UINT uMsg,
+                                       WPARAM wParam,
+                                       LPARAM lParam);
 
   bool isImmersive() const {
     return (_activateFlags & TF_TMF_IMMERSIVEMODE) != 0;
@@ -277,6 +318,10 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   LetterJumpHookState _novaLetterJumpHookState;
   // Nova 补注入状态机：被吞掉的修饰键边沿、等待抬起的物理键、合成事件队列。
   nova::tsf::LetterJumpReinject _novaReinject;
+  WPARAM _testKeyDownWParam = 0;
+  ULONGLONG _testKeyDownTick = 0;
+  WPARAM _testKeyUpWParam = 0;
+  ULONGLONG _testKeyUpTick = 0;
 
   com_ptr<ITfContext> _pEditSessionContext;
   std::wstring _editSessionText;
@@ -298,6 +343,9 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   /* Weasel Related */
   weasel::Client m_client;
   DWORD _activateFlags;
+  bool _oopUI = false;
+  HWND _syncWnd = nullptr;
+  UINT _syncUIMsg = 0;
 
   /* IME status */
   weasel::Status _status;

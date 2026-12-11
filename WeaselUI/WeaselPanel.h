@@ -11,6 +11,7 @@ class WeaselPanel {
  public:
   WeaselPanel(UI& ui);
   ~WeaselPanel() {
+    ReleaseAllResources();
     if (!m_current_zhung_icon.empty())
       DestroyIcon(m_iconEnabled);
     if (!m_current_ascii_icon.empty())
@@ -23,6 +24,7 @@ class WeaselPanel {
   void MoveTo(RECT rc);
   void Refresh();
   void RepositionPreview();
+  void PostServerSnapshot(ServerUiSnapshot snapshot);
 
   BOOL IsWindow() const;
   void ShowWindow(int nCmdShow);
@@ -35,6 +37,7 @@ class WeaselPanel {
 
   static const int AUTOREV_TIMER = 20241209;
   static const int AUTOHIDE_TIMER = 20241107;
+  static const int IDLE_TIMER = 20241210;
 
   HWND hwnd() const;
 
@@ -43,8 +46,11 @@ class WeaselPanel {
   void _CreateLayout();
   bool _DrawPreedit(const Text& text, bool isPreedit);
   bool _DrawCandidates();
-  void _ResizeWindow();
-  void _ResizeWindowTo(const CSize& size);
+  bool _ResizeWindow();
+  bool _ResizeWindowTo(const CSize& size);
+  bool _NeedsUiMarshal() const;
+  void _DrainMarshal();
+  void _ApplyServerSnapshot(const ServerUiSnapshot& snap);
   // Nova candidate panel (nova-ui), used when the Nova schema is active.
   bool _NovaWanted() const;
   void _RefreshNova();
@@ -86,6 +92,7 @@ class WeaselPanel {
 
   // helper to clear any active timers
   void _ClearTimers();
+  void _UpdateIdleTimer();
 
   RECT m_inputPos{0, 0, 0, 0};
   CPoint m_lastCursorPos = {-1, -1};
@@ -145,8 +152,22 @@ class WeaselPanel {
   RECT m_drag_window{0, 0, 0, 0};
   UINT_PTR m_clickTimer = 0;
   UINT_PTR m_autoHideTimer = 0;
+  UINT_PTR m_idleTimer = 0;
   int m_lastWindowWidth = -1;
   int m_lastWindowHeight = -1;
+  bool m_in_refresh = false;
+  unsigned m_layoutGeneration = 0;
+  bool m_refreshPending = false;
+  int m_paintRecoveryCount = 0;
+  std::mutex m_marshalMutex;
+  bool m_hasPendingSnapshot = false;
+  ServerUiSnapshot m_pendingSnapshot;
+  bool m_hasPendingMove = false;
+  RECT m_pendingMoveRc{0, 0, 0, 0};
+  bool m_hasPendingShow = false;
+  int m_pendingShowCmd = SW_HIDE;
+  bool m_hasPendingTimeout = false;
+  size_t m_pendingTimeoutMs = 0;
 
  public:
   void ShowWithTimeout(size_t millisec);

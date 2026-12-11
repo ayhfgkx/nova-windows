@@ -1,6 +1,9 @@
 #include "stdafx.h"
 #include "NovaPluginStore.h"
+#include <NovaDictImport.h>
 #include <NovaOptions.h>
+#define NOVA_THEME_REGISTRY_ONLY
+#include <NovaTheme.h>
 #include <WeaselUtility.h>
 #include <algorithm>
 #include <vector>
@@ -48,7 +51,45 @@ static std::map<std::string, bool> choices_map() {
 }
 
 bool is_enabled(const np::Plugin& p) {
-  return np::is_enabled(choices_map(), p.id, p.builtin);
+  return np::is_enabled(choices_map(), p.id, p.builtin, p.type);
+}
+
+static void sync_theme_plugin_path(const np::Plugin& p, bool on) {
+  if (p.type != "theme")
+    return;
+  const std::wstring wid = u8tow(p.id);
+  if (on && p.usable()) {
+    std::error_code ec;
+    const fs::path yaml = p.dir / L"theme.yaml";
+    if (fs::is_regular_file(yaml, ec)) {
+      nova_theme::set_plugin_theme_path(wid, yaml.wstring());
+      return;
+    }
+  }
+  nova_theme::clear_plugin_theme_path(wid);
+}
+
+bool set_enabled(const np::Plugin& p,
+                 bool on,
+                 const std::vector<np::Plugin>& all,
+                 const std::string& building_aux) {
+  if (!p.usable())
+    return false;
+  if (!on && in_use(p, all, building_aux))
+    return false;
+  if (on && p.type == "model") {
+    const auto map = choices_map();
+    for (const auto& other : all) {
+      if (other.type == "model" && other.model_role == p.model_role && other.id != p.id &&
+          np::is_enabled(map, other.id, other.builtin, other.type)) {
+        nova::set_plugin_enabled(u8tow(other.id), false);
+      }
+    }
+  }
+  nova::set_plugin_enabled(u8tow(p.id), on);
+  sync_theme_plugin_path(p, on);
+  nova::bump_plugins_gen();
+  return true;
 }
 
 std::vector<np::Plugin> choices(const std::vector<np::Plugin>& all,
@@ -57,7 +98,7 @@ std::vector<np::Plugin> choices(const std::vector<np::Plugin>& all,
   const auto map = choices_map();
   std::vector<np::Plugin> out;
   for (const auto& p : usable(all, type))
-    if (np::is_enabled(map, p.id, p.builtin) || p.id == current)
+    if (np::is_enabled(map, p.id, p.builtin, p.type) || p.id == current)
       out.push_back(p);
   return out;
 }
@@ -164,8 +205,16 @@ bool unzip(const fs::path& zip, const fs::path& dir, std::vector<std::string>* p
     std::replace(slashed.begin(), slashed.end(), '\\', '/');
     const auto parts = np::split(slashed, '/');
     const bool absolute = slashed[0] == '/' || (slashed.size() > 1 && slashed[1] == ':');
-    if (absolute || std::find(parts.begin(), parts.end(), "..") != parts.end())
+    if (absolute || std::find(parts.begin(), parts.end(), "..") != parts.end()) {
       problems->push_back(entry + u8"：zip 里的路径不合规");
+    } else if (!parts.empty() && np::is_win_reserved_name(parts.back())) {
+      // 解包前先拦：Windows 无法创建保留设备名文件，tar 会直接失败，只报「解不开」。
+      if (parts.back() == "aux.tsv")
+        problems->push_back(entry + u8"：这是 1.0.5.5 及更早的辅助码插件，aux 是 Windows 保留名，"
+                                    u8"请把 aux.tsv 改名为 codes.tsv（manifest.yaml 的 files: 同步改）后重新打包");
+      else
+        problems->push_back(entry + u8"：文件名是 Windows 保留设备名，无法在 Windows 上安装");
+    }
   }
   if (!problems->empty())
     return false;
@@ -191,7 +240,200 @@ std::optional<np::BaseChars> load_base() {
   return np::BaseChars(data);
 }
 
+uint16_t read_le16(const unsigned char* p) {
+  return uint16_t(p[0]) | (uint16_t(p[1]) << 8);
+}
+
+uint32_t read_le32(const unsigned char* p) {
+  return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) |
+         (uint32_t(p[3]) << 24);
+}
+
+uint64_t read_le64(const unsigned char* p) {
+  return uint64_t(read_le32(p)) | (uint64_t(read_le32(p + 4)) << 32);
+}
+
+std::string norm_zip_entry(std::string s) {
+  std::replace(s.begin(), s.end(), '\\', '/');
+  while (np::starts_with(s, "./"))
+    s.erase(0, 2);
+  while (!s.empty() && s.back() == '/')
+    s.pop_back();
+  return s;
+}
+
+// 从 zip 的 Central Directory 读出指定条目的未压缩字节数（不解压文件内容，避免读几百 MB 的 gguf）。
+int64_t zip_entry_size(const fs::path& zip, const std::string& target_norm) {
+  std::ifstream in(zip, std::ios::binary | std::ios::ate);
+  if (!in)
+    return 0;
+  const std::streamoff total = in.tellg();
+  if (total < 22)
+    return 0;
+  const size_t tail_len = static_cast<size_t>(total < 65557 ? total : 65557);
+  std::vector<unsigned char> tail(tail_len);
+  in.seekg(total - (std::streamoff)tail_len, std::ios::beg);
+  if (!in.read(reinterpret_cast<char*>(tail.data()), (std::streamsize)tail_len))
+    return 0;
+
+  size_t eocd = std::string::npos;
+  for (size_t i = tail_len - 22;; --i) {
+    if (read_le32(tail.data() + i) == 0x06054b50u) {
+      eocd = i;
+      break;
+    }
+    if (i == 0)
+      break;
+  }
+  if (eocd == std::string::npos)
+    return 0;
+
+  uint64_t cd_size = read_le32(tail.data() + eocd + 12);
+  uint64_t cd_off = read_le32(tail.data() + eocd + 16);
+
+  if ((cd_size == 0xFFFFFFFFu || cd_off == 0xFFFFFFFFu) && eocd >= 20 &&
+      read_le32(tail.data() + eocd - 20) == 0x07064b50u) {
+    const uint64_t z64_off = read_le64(tail.data() + eocd - 20 + 8);
+    unsigned char z64[56] = {};
+    in.seekg((std::streamoff)z64_off, std::ios::beg);
+    if (in.read(reinterpret_cast<char*>(z64), sizeof(z64)) &&
+        read_le32(z64) == 0x06064b50u) {
+      cd_size = read_le64(z64 + 40);
+      cd_off = read_le64(z64 + 48);
+    }
+  }
+  if (cd_size == 0 || cd_size > 16 * 1024 * 1024 ||
+      cd_off + cd_size > (uint64_t)total)
+    return 0;
+
+  std::vector<unsigned char> cd((size_t)cd_size);
+  in.seekg((std::streamoff)cd_off, std::ios::beg);
+  if (!in.read(reinterpret_cast<char*>(cd.data()), (std::streamsize)cd_size))
+    return 0;
+
+  size_t pos = 0;
+  while (pos + 46 <= cd.size()) {
+    if (read_le32(cd.data() + pos) != 0x02014b50u)
+      break;
+    uint64_t uncomp = read_le32(cd.data() + pos + 24);
+    const uint16_t name_len = read_le16(cd.data() + pos + 28);
+    const uint16_t extra_len = read_le16(cd.data() + pos + 30);
+    const uint16_t comment_len = read_le16(cd.data() + pos + 32);
+    if (pos + 46 + name_len + extra_len + comment_len > cd.size())
+      break;
+    const std::string name(reinterpret_cast<const char*>(cd.data() + pos + 46),
+                           name_len);
+    if (norm_zip_entry(name) == target_norm) {
+      if (uncomp == 0xFFFFFFFFu) {
+        size_t ep = pos + 46 + name_len;
+        const size_t ep_end = ep + extra_len;
+        while (ep + 4 <= ep_end) {
+          const uint16_t hid = read_le16(cd.data() + ep);
+          const uint16_t hsz = read_le16(cd.data() + ep + 2);
+          ep += 4;
+          if (ep + hsz > ep_end)
+            break;
+          if (hid == 0x0001u && hsz >= 8) {
+            uncomp = read_le64(cd.data() + ep);
+            break;
+          }
+          ep += hsz;
+        }
+      }
+      return (int64_t)uncomp;
+    }
+    pos += 46 + name_len + extra_len + comment_len;
+  }
+  return 0;
+}
+
 }  // namespace
+
+ImportPreview inspect_plugin(const fs::path& chosen) {
+  ImportPreview out;
+  fs::path source = chosen;
+  if (np::lower(source.filename().u8string()) == "manifest.yaml")
+    source = source.parent_path();
+  std::error_code ec;
+  if (!fs::exists(source, ec))
+    return out;
+  if (np::is_raw_dict_file(source))
+    return out;
+
+  std::string manifest_text;
+  int64_t model_size = 0;
+
+  if (fs::is_directory(source, ec)) {
+    if (!np::read_file(source / "manifest.yaml", &manifest_text) ||
+        !np::valid_utf8(manifest_text))
+      return out;
+    const fs::path gguf = source / "model.gguf";
+    if (fs::is_regular_file(gguf, ec))
+      model_size = (int64_t)fs::file_size(gguf, ec);
+  } else {
+    const std::wstring tar = tar_exe();
+    if (!fs::exists(tar, ec))
+      return out;
+    std::string listing;
+    if (run(tar, L"-tf " + quote(source), &listing) != 0)
+      return out;
+    std::string manifest_entry;
+    std::string prefix;
+    std::set<std::string> top_dirs;
+    std::vector<std::string> raw_entries;
+    for (auto entry : np::split(listing, '\n')) {
+      if (!entry.empty() && entry.back() == '\r')
+        entry.pop_back();
+      if (entry.empty())
+        continue;
+      raw_entries.push_back(entry);
+      const std::string norm = norm_zip_entry(entry);
+      if (norm.empty())
+        continue;
+      const auto parts = np::split(norm, '/');
+      if (np::ignored_name(parts[0]))
+        continue;
+      top_dirs.insert(parts[0]);
+      if (norm == "manifest.yaml")
+        manifest_entry = entry;
+    }
+    if (manifest_entry.empty() && top_dirs.size() == 1) {
+      const std::string only = *top_dirs.begin();
+      const std::string wanted = only + "/manifest.yaml";
+      for (const auto& entry : raw_entries) {
+        if (norm_zip_entry(entry) == wanted) {
+          manifest_entry = entry;
+          prefix = only + "/";
+          break;
+        }
+      }
+    }
+    if (manifest_entry.empty())
+      return out;
+    // 防命令行注入：manifest_entry 只允许常规路径字符（不能含引号或换行）。
+    if (manifest_entry.find('"') != std::string::npos)
+      return out;
+    if (run(tar, L"-xOf " + quote(source) + L" \"" + u8tow(manifest_entry) + L"\"",
+            &manifest_text) != 0 ||
+        !np::valid_utf8(manifest_text))
+      return out;
+    model_size = zip_entry_size(source, prefix + "model.gguf");
+    if (model_size <= 0)
+      model_size = (int64_t)fs::file_size(source, ec);
+  }
+
+  std::vector<std::string> ignore;
+  const np::Manifest m = np::parse_manifest(manifest_text, &ignore);
+  if (m.str("type") != "model")
+    return out;
+  out.is_model = true;
+  out.id = m.str("id");
+  out.name = m.str("name", out.id);
+  out.author = m.str("author");
+  out.license = m.str("license");
+  out.model_size_bytes = model_size;
+  return out;
+}
 
 ImportOutcome import_plugin(const fs::path& chosen) {
   ImportOutcome out;
@@ -218,7 +460,16 @@ ImportOutcome import_plugin(const fs::path& chosen) {
 
   fs::path temp;
   fs::path root = source;
-  if (!fs::is_directory(source, ec)) {
+  if (np::is_raw_dict_file(source)) {
+    temp = temp_dir();
+    fs::create_directories(temp, ec);
+    std::string conv_err;
+    if (!np::convert_raw_dict_to_plugin_folder(
+            source, temp, syllables ? &*syllables : nullptr, &root, &conv_err)) {
+      fs::remove_all(temp, ec);
+      return fail(conv_err);
+    }
+  } else if (!fs::is_directory(source, ec)) {
     temp = temp_dir();
     fs::create_directories(temp, ec);
     std::vector<std::string> problems;
@@ -236,17 +487,89 @@ ImportOutcome import_plugin(const fs::path& chosen) {
   if (!r.ok)
     return fail(r.message());
 
-  // 导入的插件默认开着（重新导入以前关掉的也一样）。
-  nova::set_plugin_enabled(u8tow(r.plugin.id), true);
+  // 模型插件默认关闭，需用户在插件管理器中手动勾选启用；其余导入的插件默认开着。
+  if (r.plugin.type == "model")
+    nova::set_plugin_enabled(u8tow(r.plugin.id), false);
+  else
+    nova::set_plugin_enabled(u8tow(r.plugin.id), true);
+  sync_theme_plugin_path(r.plugin, r.plugin.type != "model");
   nova::bump_plugins_gen();
   out.ok = true;
   out.plugin = r.plugin;
   std::string text = u8"已导入「" + r.plugin.name + u8"」（" + r.plugin.type_name() + u8"）。";
+  if (r.plugin.type == "model")
+    text += u8"模型插件默认关闭，请在列表中勾选启用。";
   if (!r.warnings.empty())
     text += "\n" + np::join(r.warnings, "\n");
   out.message = u8tow(text);
   LOG(INFO) << "Nova: imported plugin " << r.plugin.id << " from " << source.u8string();
   return out;
+}
+
+bool install_archive(const fs::path& archive,
+                     std::string* installed_id,
+                     std::wstring* err,
+                     np::Plugin* installed_plugin) {
+  auto fail = [&](const std::string& why) {
+    if (err)
+      *err = u8tow(why);
+    return false;
+  };
+  std::error_code ec;
+  if (!fs::exists(archive, ec))
+    return fail(u8"找不到安装包文件：" + archive.u8string());
+
+  const auto all = scan();
+  std::vector<np::Plugin> builtins;
+  for (const auto& p : all) {
+    if (p.builtin)
+      builtins.push_back(p);
+  }
+  const auto existing_choices = choices_map();
+  const auto syllables =
+      np::load_syllables(WeaselSharedDataPath() / L"nova_quanpin.txt");
+
+  fs::path temp;
+  fs::path root = archive;
+  if (!fs::is_directory(archive, ec)) {
+    temp = temp_dir();
+    fs::create_directories(temp, ec);
+    std::vector<std::string> problems;
+    std::string failure;
+    if (!unzip(archive, temp, &problems, &failure)) {
+      fs::remove_all(temp, ec);
+      return fail(failure.empty() ? np::join(problems, "\n") : failure);
+    }
+    root = np::plugin_root(temp);
+  }
+
+  const auto r = np::install_folder(root, user_dir(), builtins,
+                                    syllables ? &*syllables : nullptr, load_base);
+  if (!temp.empty())
+    fs::remove_all(temp, ec);
+  if (!r.ok)
+    return fail(r.message());
+
+  bool was_installed = false;
+  for (const auto& p : all) {
+    if (!p.builtin && p.id == r.plugin.id) {
+      was_installed = true;
+      break;
+    }
+  }
+  const bool had_choice = existing_choices.find(r.plugin.id) != existing_choices.end();
+  if (!was_installed && !had_choice) {
+    // 全新安装：非模型插件默认开启，模型插件默认关闭需手动启用。
+    nova::set_plugin_enabled(u8tow(r.plugin.id), r.plugin.type != "model");
+  }
+  sync_theme_plugin_path(r.plugin, is_enabled(r.plugin));
+  nova::bump_plugins_gen();
+  if (installed_id)
+    *installed_id = r.plugin.id;
+  if (installed_plugin)
+    *installed_plugin = r.plugin;
+  LOG(INFO) << "Nova: installed archive plugin " << r.plugin.id;
+  return true;
 }
 
 bool delete_plugin(const np::Plugin& p, std::wstring* message) {
@@ -263,6 +586,14 @@ bool delete_plugin(const np::Plugin& p, std::wstring* message) {
     has_builtin = has_builtin || (other.builtin && other.id == p.id);
   if (!has_builtin)
     nova::forget_plugin(u8tow(p.id));
+  if (p.type == "theme") {
+    const auto after = scan();
+    const np::Plugin* fallback = find(after, p.id, "theme");
+    if (fallback && is_enabled(*fallback))
+      sync_theme_plugin_path(*fallback, true);
+    else
+      nova_theme::clear_plugin_theme_path(u8tow(p.id));
+  }
   nova::bump_plugins_gen();
   *message = L"已删除「" + u8tow(p.name) + L"」。";
   LOG(INFO) << "Nova: deleted plugin " << p.id;

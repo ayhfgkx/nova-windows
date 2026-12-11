@@ -8,6 +8,9 @@ rem   3. build weasel: whole x64 solution, then Win32 WeaselTSF (weasel.dll for 
 rem Logs: %NOVA_ROOT%\build-*.log. Keep this file ASCII-only: cmd parses .bat in the console code page.
 setlocal EnableExtensions
 if not defined NOVA_ROOT set "NOVA_ROOT=C:\nova"
+if not defined NOVA_APP_VERSION (
+  if defined NOVA_VERSION (set "NOVA_APP_VERSION=%NOVA_VERSION%") else (set "NOVA_APP_VERSION=1.0.6")
+)
 set "R=%NOVA_ROOT%"
 call "%~dp0versions.bat"
 set "BOOST_ROOT=%R%\deps\boost_%BOOST_VER%"
@@ -20,9 +23,13 @@ echo [build] == rime.dll
 if not exist "%LR%\plugins\nova-lm" mkdir "%LR%\plugins\nova-lm"
 copy /y "%M%\nova-lm\nova_lm.cc" "%LR%\plugins\nova-lm\" >nul || goto fail
 copy /y "%M%\nova-lm\tree_lm.h" "%LR%\plugins\nova-lm\" >nul || goto fail
+copy /y "%M%\nova-lm\mixed_tokenizer.h" "%LR%\plugins\nova-lm\" >nul || goto fail
+copy /y "%M%\nova-lm\nova_context_helpers.h" "%LR%\plugins\nova-lm\" >nul || goto fail
 copy /y "%M%\nova-lm\build-win.cmake" "%LR%\plugins\nova-lm\CMakeLists.txt" >nul || goto fail
 rem Nova patch on librime (nova-macos\nova-lm\librime-nova.patch). Skip if already applied; reset src/ if an older patch was applied.
 git -C "%LR%" apply --reverse --check "%M%\nova-lm\librime-nova.patch" >nul 2>&1 || (git -C "%LR%" checkout -- src/ && git -C "%LR%" apply "%M%\nova-lm\librime-nova.patch") || goto fail
+rem Nova generational/bounded GC patch on librime-lua (eliminates per-keystroke full GC stutter).
+git -C "%R%\src\librime-lua" apply --reverse --check "%M%\nova-lm\librime-lua-gc.patch" >nul 2>&1 || (git -C "%R%\src\librime-lua" checkout -- src/ && git -C "%R%\src\librime-lua" apply "%M%\nova-lm\librime-lua-gc.patch") || goto fail
 call :librime || goto fail
 
 echo [build] == weasel x64
@@ -35,6 +42,7 @@ if not exist "%W%\lib64" mkdir "%W%\lib64"
 copy /y "%LR%\dist\include\rime_*.h" "%W%\include\" >nul || goto fail
 copy /y "%LR%\dist\lib\rime.lib" "%W%\lib64\" >nul || goto fail
 copy /y "%LR%\dist\lib\rime.dll" "%W%\output\" >nul || goto fail
+if exist "%LR%\dist\bin\rime_deployer.exe" copy /y "%LR%\dist\bin\rime_deployer.exe" "%W%\output\" >nul || goto fail
 rem Build Tools has no MFC; the .rc files only need afxres.h for winres.h, so use a stub
 copy /y "%~dp0inc\afxres.h" "%W%\include\afxres.h" >nul || goto fail
 call :weasel64 || goto fail
@@ -42,7 +50,7 @@ call :weasel64 || goto fail
 echo [build] == weasel Win32
 call :weasel32 || goto fail
 
-for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe WeaselSetup.exe rime.dll) do (
+for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe rime.dll) do (
   if not exist "%W%\output\%%f" (echo [build] missing output\%%f & goto fail)
 )
 echo [build] BUILD_OK
@@ -79,7 +87,7 @@ setlocal
 call "%VCVARS%" x64 >nul || exit /b 1
 set "INCLUDE=%~dp0inc;%INCLUDE%"
 cd /d "%W%"
-cscript //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION || exit /b 1
+cscript //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION NOVA_APP_VERSION || exit /b 1
 msbuild weasel.sln /m /t:Build /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=%SDKVER% /nologo /v:minimal > "%R%\build-weasel64.log" 2>&1 || (findstr /i "error" "%R%\build-weasel64.log" & exit /b 1)
 endlocal
 exit /b 0

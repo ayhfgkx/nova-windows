@@ -3,6 +3,42 @@
 #include <filesystem>
 #include <NovaOptions.h>
 
+namespace {
+// 禁用 Windows 11 对后台驻留进程 NovaServer.exe 的 EcoQoS（效能模式）降频调度（rime/weasel#1250）：
+// NovaServer 常驻词库与语言模型，若闲置后被塞进能效小核，用户恢复打字首键会出现百毫秒级唤醒卡顿。
+void DisableEcoQoSThrottling() {
+#ifndef PROCESS_POWER_THROTTLING_CURRENT_VERSION
+  struct NOVA_PROCESS_POWER_THROTTLING_STATE {
+    ULONG Version;
+    ULONG ControlMask;
+    ULONG StateMask;
+  };
+  constexpr ULONG kVersion = 1;
+  constexpr ULONG kExecutionSpeed = 0x1;
+  constexpr int kProcessPowerThrottling = 4;
+  using StateType = NOVA_PROCESS_POWER_THROTTLING_STATE;
+#else
+  constexpr ULONG kVersion = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+  constexpr ULONG kExecutionSpeed = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+  constexpr int kProcessPowerThrottling = ProcessPowerThrottling;
+  using StateType = PROCESS_POWER_THROTTLING_STATE;
+#endif
+  using SetProcessInformationFn = BOOL(WINAPI*)(HANDLE, int, LPVOID, DWORD);
+  HMODULE kernel32 = ::GetModuleHandleW(L"kernel32.dll");
+  if (!kernel32)
+    return;
+  auto fn = reinterpret_cast<SetProcessInformationFn>(
+      ::GetProcAddress(kernel32, "SetProcessInformation"));
+  if (!fn)
+    return;
+  StateType state = {};
+  state.Version = kVersion;
+  state.ControlMask = kExecutionSpeed;
+  state.StateMask = 0;
+  fn(::GetCurrentProcess(), kProcessPowerThrottling, &state, sizeof(state));
+}
+}  // namespace
+
 WeaselServerApp::WeaselServerApp()
     : m_handler(std::make_unique<RimeWithWeaselHandler>(&m_ui)),
       tray_icon(m_ui) {
@@ -15,6 +51,7 @@ WeaselServerApp::WeaselServerApp()
 WeaselServerApp::~WeaselServerApp() {}
 
 int WeaselServerApp::Run() {
+  DisableEcoQoSThrottling();
   LOG(INFO) << "starting IPC server window";
   if (!m_server.Start()) {
     LOG(ERROR) << "failed to start IPC server window";
@@ -35,6 +72,21 @@ int WeaselServerApp::Run() {
   m_handler->Initialize();
   LOG(INFO) << "Rime handler initialized";
   m_handler->OnUpdateUI([this]() { tray_icon.RequestRefresh(); });
+  m_handler->OnTrayStateChanged(
+      [this](const weasel::UIStyle& style, const weasel::Status& status) {
+        tray_icon.RequestRefresh(style, status);
+      });
+  m_ui.SetCallback([this](size_t* const sel, size_t* const hov,
+                          bool* const next, bool* const scroll_next) {
+    m_server.WithApiLock([this, sel, hov, next, scroll_next]() {
+      m_handler->HandleServerUICallback(sel, hov, next, scroll_next);
+    });
+  });
+  m_ui.novaCallback() = [this](int kind, int value) {
+    m_server.WithApiLock([this, kind, value]() {
+      m_handler->HandleServerNovaAction(kind, value);
+    });
+  };
 
   LOG(INFO) << "creating tray icon";
   if (!tray_icon.Create(m_server.GetHWnd()))
@@ -67,6 +119,10 @@ void WeaselServerApp::SetupMenuHandlers() {
   m_server.AddMenuHandler(
       ID_WEASELTRAY_SETTINGS,
       std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/nova")));
+  // Nova：「插件…」打开独立的插件中心应用（NovaPlugins.exe）。
+  m_server.AddMenuHandler(
+      ID_WEASELTRAY_PLUGINS,
+      std::bind(execute, dir / L"NovaPlugins.exe", std::wstring()));
   m_server.AddMenuHandler(
       ID_WEASELTRAY_DICT_MANAGEMENT,
       std::bind(execute, dir / L"WeaselDeployer.exe", std::wstring(L"/dict")));

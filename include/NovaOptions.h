@@ -86,7 +86,18 @@ inline void set_layout(const wchar_t* key) {
                   key, (DWORD)((wcslen(key) + 1) * sizeof(wchar_t)));
 }
 
+// 仍保留在本体设置界面的核心开关；已迁入插件市场的旧开关（sp_abbrev、last_alts、
+// quanpin_partial、fuzzy_*）统一固定下发关闭，避免 1.0.5.5 升级用户残留界面无法关闭的幽灵开关。
+inline bool is_core_toggle(const char* option) {
+  return option &&
+         (strcmp(option, "full_shape") == 0 ||
+          strcmp(option, "ascii_punct") == 0 ||
+          strcmp(option, "english") == 0);
+}
+
 inline bool toggle(const Toggle& t) {
+  if (!is_core_toggle(t.option))
+    return false;
   DWORD v = 0, len = sizeof(v);
   if (RegGetValueW(HKEY_CURRENT_USER, WEASEL_REG_KEY, t.value_name,
                    RRF_RT_REG_DWORD, NULL, &v, &len) != ERROR_SUCCESS)
@@ -102,7 +113,7 @@ inline void set_toggle(const Toggle& t, bool on) {
 
 // 注册表里的字符串值，没有就是空串。
 inline std::wstring reg_string(const wchar_t* name) {
-  wchar_t buf[256] = {0};
+  wchar_t buf[2048] = {0};
   DWORD len = sizeof(buf);
   if (RegGetValueW(HKEY_CURRENT_USER, WEASEL_REG_KEY, name, RRF_RT_REG_SZ,
                    NULL, buf, &len) == ERROR_SUCCESS)
@@ -329,9 +340,7 @@ inline void set_letter_jump_priority(DWORD on) {
 
 // 自动展开备选：auto（默认）/ focus_only（仅焦点或辅码）/ off（关闭）。
 inline std::wstring overview_mode() {
-  const std::wstring v = reg_string(L"NovaOverviewMode");
-  if (v == L"focus_only" || v == L"off")
-    return v;
+  // 备选展开策略已迁至插件市场（idle-reveal / last-word-alts），核心固定下发 auto，防止旧版残留幽灵配置。
   return L"auto";
 }
 
@@ -440,6 +449,85 @@ inline void check_menu(HMENU menu) {
   for (const auto& t : kToggles)
     CheckMenuItem(menu, t.menu_id,
                   MF_BYCOMMAND | (toggle(t) ? MF_CHECKED : MF_UNCHECKED));
+}
+
+// 即时造短语快捷键（仅在预编辑态生效；vk == 0 表示禁用；默认 Ctrl+Shift+;，避开 Alt 防误唤菜单快捷键提示）。
+struct AddPhraseHotkey {
+  static constexpr UINT kDefaultVk = VK_OEM_1;
+  static constexpr UINT kDefaultMod = MOD_CONTROL | MOD_SHIFT;
+  UINT vk = kDefaultVk;
+  UINT mod = kDefaultMod;
+  bool enabled() const { return vk != 0 && (mod & (MOD_CONTROL | MOD_ALT)) != 0; }
+};
+
+inline AddPhraseHotkey add_phrase_hotkey() {
+  AddPhraseHotkey hk;
+  HKEY h = NULL;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, WEASEL_REG_KEY, 0, KEY_READ, &h) == ERROR_SUCCESS) {
+    DWORD v = 0, sz = sizeof(v), type = 0;
+    if (RegQueryValueExW(h, L"AddPhraseHotkeyVk", nullptr, &type, (LPBYTE)&v, &sz) == ERROR_SUCCESS &&
+        type == REG_DWORD) {
+      hk.vk = static_cast<UINT>(v);
+    }
+    sz = sizeof(v);
+    if (RegQueryValueExW(h, L"AddPhraseHotkeyMod", nullptr, &type, (LPBYTE)&v, &sz) == ERROR_SUCCESS &&
+        type == REG_DWORD) {
+      hk.mod = static_cast<UINT>(v);
+    }
+    RegCloseKey(h);
+  }
+  return hk;
+}
+
+inline void set_add_phrase_hotkey(UINT vk, UINT mod) {
+  HKEY h = NULL;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, WEASEL_REG_KEY, 0, nullptr, 0, KEY_WRITE,
+                      nullptr, &h, nullptr) == ERROR_SUCCESS) {
+    DWORD v1 = vk, v2 = mod;
+    RegSetValueExW(h, L"AddPhraseHotkeyVk", 0, REG_DWORD, (const BYTE*)&v1, sizeof(v1));
+    RegSetValueExW(h, L"AddPhraseHotkeyMod", 0, REG_DWORD, (const BYTE*)&v2, sizeof(v2));
+    RegCloseKey(h);
+  }
+}
+
+inline std::wstring format_add_phrase_hotkey(const AddPhraseHotkey& hk) {
+  if (!hk.enabled())
+    return L"已禁用";
+  std::wstring s;
+  if (hk.mod & MOD_CONTROL)
+    s += L"Ctrl+";
+  if (hk.mod & MOD_ALT)
+    s += L"Alt+";
+  if (hk.mod & MOD_SHIFT)
+    s += L"Shift+";
+  if ((hk.vk >= 'A' && hk.vk <= 'Z') || (hk.vk >= '0' && hk.vk <= '9')) {
+    s.push_back(static_cast<wchar_t>(hk.vk));
+  } else {
+    const wchar_t* oem = nullptr;
+    switch (hk.vk) {
+      case VK_OEM_1: oem = L";"; break;
+      case VK_OEM_7: oem = L"'"; break;
+      case VK_OEM_COMMA: oem = L","; break;
+      case VK_OEM_PERIOD: oem = L"."; break;
+      case VK_OEM_2: oem = L"/"; break;
+      case VK_OEM_MINUS: oem = L"-"; break;
+      case VK_OEM_PLUS: oem = L"="; break;
+      case VK_OEM_4: oem = L"["; break;
+      case VK_OEM_6: oem = L"]"; break;
+      default: break;
+    }
+    if (oem) {
+      s += oem;
+    } else {
+      wchar_t buf[32] = {};
+      UINT sc = MapVirtualKeyW(hk.vk, MAPVK_VK_TO_VSC);
+      if (GetKeyNameTextW(static_cast<LONG>(sc << 16), buf, 32) > 0)
+        s += buf;
+      else
+        s += L"VK(" + std::to_wstring(hk.vk) + L")";
+    }
+  }
+  return s;
 }
 
 }  // namespace nova

@@ -10,6 +10,7 @@
 #include "NovaLogExport.h"
 #include "NovaSettingsWindow.h"
 #include <NovaOptions.h>
+#include <NovaPlugins.h>
 #include <ShellScalingApi.h>
 
 CAppModule _Module;
@@ -67,6 +68,23 @@ static void DetachGuiConsole() {
   FreeConsole();
 }
 
+static bool LaunchNovaPlugins(const wchar_t* import_path) {
+  wchar_t exe[MAX_PATH] = {0};
+  if (GetModuleFileNameW(NULL, exe, _countof(exe)) == 0)
+    return false;
+  const std::filesystem::path plugins_exe =
+      std::filesystem::path(exe).parent_path() / L"NovaPlugins.exe";
+  std::wstring params;
+  if (import_path && import_path[0]) {
+    params = L"\"";
+    params += import_path;
+    params += L"\"";
+  }
+  return (uintptr_t)ShellExecuteW(NULL, L"open", plugins_exe.c_str(),
+                                  params.empty() ? NULL : params.c_str(), NULL,
+                                  SW_SHOWNORMAL) > 32;
+}
+
 int wmain(int argc, wchar_t* argv[]) {
   if (!IsDictionaryCli(argc, argv)) {
     // The GUI entry points are launched from the tray or Explorer. Detach
@@ -115,6 +133,39 @@ int wmain(int argc, wchar_t* argv[]) {
   // Nova：1.0.5.4 以前的辅助码设置换成插件 id，正在用的方案记成开（只读写注册表，各做一次）。
   nova::migrate_plugins();
 
+  // Nova：插件中心已拆分为独立进程 NovaPlugins.exe；保留旧命令行参数兼容转发。
+  if (argc == 2 && IsOption(argv[1], L"/plugins")) {
+    const bool ok = LaunchNovaPlugins(nullptr);
+    _Module.Term();
+    ::CoUninitialize();
+    return ok ? 0 : 1;
+  }
+  if (argc == 3 && IsOption(argv[1], L"/importplugin")) {
+    const bool ok = LaunchNovaPlugins(argv[2]);
+    _Module.Term();
+    ::CoUninitialize();
+    return ok ? 0 : 1;
+  }
+  if (argc >= 2 && IsOption(argv[1], L"/addphrase")) {
+    std::wstring initial;
+    if (argc >= 3 && argv[2][0]) {
+      std::string raw;
+      if (nova_plugins::read_file(std::filesystem::path(argv[2]), &raw)) {
+        int n = MultiByteToWideChar(CP_UTF8, 0, raw.c_str(), (int)raw.size(), nullptr, 0);
+        if (n > 0) {
+          initial.resize(n);
+          MultiByteToWideChar(CP_UTF8, 0, raw.c_str(), (int)raw.size(), initial.data(), n);
+        }
+      }
+      std::error_code ec;
+      std::filesystem::remove(std::filesystem::path(argv[2]), ec);
+    }
+    const int rc = ShowNovaQuickAddPhrase(initial);
+    _Module.Term();
+    ::CoUninitialize();
+    return rc;
+  }
+
   int ret = 0;
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"NovaDeployerExclusiveMutex");
   if (!hMutex) {
@@ -123,11 +174,6 @@ int wmain(int argc, wchar_t* argv[]) {
     // Nova：设置窗口已经开着时，再点「设置…」就把它提到前面。
     if (argc == 2 && IsOption(argv[1], L"/nova"))
       ActivateNovaSettings();
-    // 双击 .novaplugin 时设置窗口开着：交给它导入。正在部署、换辅助码（没有设置窗口）时请用户稍后再试。
-    if (argc == 3 && IsOption(argv[1], L"/importplugin") &&
-        !ForwardImportToNovaSettings(argv[2]))
-      MessageBoxW(NULL, L"Nova 正在部署，等一会儿再双击插件文件导入。",
-                  L"Nova 星语", MB_OK | MB_ICONINFORMATION);
     ret = 1;
   } else {
     ret = Run(argc, argv);
@@ -163,11 +209,6 @@ static int Run(int argc, wchar_t* argv[]) {
   // Nova：星语的设置窗口。
   if (IsOption(args.front(), L"/nova") && args.size() == 1) {
     return ShowNovaSettings();
-  }
-
-  // Nova：双击 .novaplugin（安装器登记的文件关联）：打开设置的「插件」页并导入。
-  if (IsOption(args.front(), L"/importplugin") && args.size() == 2) {
-    return ShowNovaSettings(args[1]);
   }
 
   // Nova：用的不是自然码辅助码、而升级后词条表变了，部署前先按新词条重新生成词库。

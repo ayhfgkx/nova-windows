@@ -105,9 +105,9 @@ Nova 和小狼毫互不影响，可以同时装：两者的输入法注册、注
 | 回到句尾 | End，或在最后一个词上再按 Tab | |
 | 删掉学错的词 | 焦点词上按 Shift+Delete | 从用户词库里删掉。词库自带的词删不掉，只是取消学到的优先；默认 Ctrl 定位时，Ctrl+K 用于定位 |
 | 辅助码 | 音节后打大写字母，或 `` ` `` 加两个小写字母 | 用形码筛同音字，五种打法都一样。`` ni`re `` 和 `niRE` 都是「你」 |
-| 日期、时间、星期 | `orq`、`osj`、`oxq` | 列出几种写法，按数字或空格选 |
-| 表情 | `obq` | 列出 emoji |
-| 符号 | `o` 加类别名，如 `ofh`、`osx`、`ojt`；或 `/fh`、`/sx` | |
+| 日期、时间、星期 | 装「日期时间」插件后打 `orq`、`osj`、`oxq` | 列出几种写法，按数字或空格选 |
+| 表情 | 装「表情」插件后打 `obq` | 列出 emoji |
+| 符号 | 装「符号大全」插件后打 `o` 加类别名，如 `ofh`、`osx`、`ojt` | 插件设置里可以把前导键改成 `/`（`/fh`），选了之后 `/` 先等下一个键，接不上分类再出顿号 |
 | 邮箱、网址 | 照常打 `abc@qq.com`、`www.x.cn` | 整段原样上屏 |
 | 自定义短语 | 打短语的编码 | 写在设置文件夹的 `nova_phrases.txt`，每行 `文字<Tab>编码`，改了直接生效 |
 
@@ -139,7 +139,7 @@ Nova 和小狼毫互不影响，可以同时装：两者的输入法注册、注
 
 这两种打法用 `;` 表示 ing。只有前一个键是没打完的音节时，`;` 才算拼音，其他时候照旧等于 `1`。
 
-另外它们用 `o` 作零声母键。打到正好是短语编码的组合时（比如 `obq`），会先闪一下短语候选，再打下一个键就恢复正常。
+另外它们用 `o` 作零声母键。打到正好是符号插件编码的组合时（比如装了「表情」后的 `obq`），会先闪一下符号候选，再打下一个键就恢复正常；不想这样可以在插件设置里把前导键改成 `/`。
 
 ### 学习
 
@@ -338,5 +338,6 @@ QQ 群「星语输入法交流群1」，群号 **1130358110**。用法交流、�
 - [魔然](https://github.com/rimeinn/rime-moran)：`default.yaml` 的底子。
 - [雾凇拼音](https://github.com/iDvel/rime-ice)（GPL-3.0）：搜狗双拼的键位规则；中英混输的英文词库。
 - [nova-windows#11](https://github.com/nova-ime/nova-windows/issues/11) 的调优包作者：中英混输「看字母能不能切成完整拼音」的判断方法和句中英文的拆分。
+- Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
 
 许可证：[GPL-3.0](LICENSE.txt)。

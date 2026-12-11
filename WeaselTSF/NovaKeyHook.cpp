@@ -33,7 +33,6 @@ constexpr DWORD kMsgInstall = WM_APP + 0x61;
 constexpr DWORD kMsgRearm = WM_APP + 0x62;
 constexpr DWORD kMsgUninstall = WM_APP + 0x63;
 constexpr DWORD kMsgQuit = WM_APP + 0x64;
-constexpr DWORD kMsgTick = WM_APP + 0x65;
 
 Snapshot g_state;
 
@@ -242,12 +241,6 @@ DWORD WINAPI HookThreadProc(LPVOID) {
       case kMsgUninstall:
         UninstallOnHookThread();
         break;
-      case kMsgTick:
-        // 兜底:对方(AHK)每 30 分钟 Reload 一次会重装自己的钩子,把链首抢回去;
-        // 我们定期重装就能一直领先。
-        if (g_state.armed.load(std::memory_order_relaxed))
-          RearmOnHookThread();
-        break;
       case kMsgQuit:
         UninstallOnHookThread();
         return 0;
@@ -267,14 +260,6 @@ void PostToHookThread(DWORD message) {
 }
 
 // 定时重装:一个独立线程按周期给钩子线程发消息(不依赖窗口定时器)。
-DWORD WINAPI TickThreadProc(LPVOID) {
-  while (g_thread_id != 0) {
-    Sleep(100);
-    if (g_state.armed.load(std::memory_order_relaxed))
-      PostToHookThread(kMsgTick);
-  }
-  return 0;
-}
 
 }  // namespace
 
@@ -380,9 +365,6 @@ bool Start() {
     return false;
   }
   WaitForSingleObject(g_ready, 5000);
-  HANDLE tick = CreateThread(nullptr, 0, TickThreadProc, nullptr, 0, nullptr);
-  if (tick != nullptr)
-    CloseHandle(tick);
   return true;
 }
 

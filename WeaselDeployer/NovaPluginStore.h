@@ -25,6 +25,12 @@ const nova_plugins::Plugin* find(const std::vector<nova_plugins::Plugin>& all,
                                  const std::string& type);
 
 bool is_enabled(const nova_plugins::Plugin& p);
+// 打开或关掉一个插件。模型插件（type == "model"）按 role 各自单选：主模型（primary）和重排模型（reranker）各最多启用一个，打开一个时自动关闭同角色的其他模型插件。
+// 正在用的（打法或辅助码）关不掉，返回 false。成功时会令 NovaPluginsGen 加一。
+bool set_enabled(const nova_plugins::Plugin& p,
+                 bool on,
+                 const std::vector<nova_plugins::Plugin>& all,
+                 const std::string& building_aux = "");
 // 「输入方式」里列出的：能用而且开着的，外加正在用的那个。
 std::vector<nova_plugins::Plugin> choices(const std::vector<nova_plugins::Plugin>& all,
                                           const std::string& type,
@@ -39,15 +45,34 @@ bool in_use(const nova_plugins::Plugin& p,
             const std::vector<nova_plugins::Plugin>& all,
             const std::string& building_aux);
 
+// 导入前轻量预检（不解压整个包），用于识别第三方模型插件以在导入前弹风险确认框。
+struct ImportPreview {
+  bool is_model = false;
+  std::string id;
+  std::string name;
+  std::string author;
+  std::string license;
+  int64_t model_size_bytes = 0;
+};
+
+ImportPreview inspect_plugin(const std::filesystem::path& source);
+
 struct ImportOutcome {
   bool ok = false;
-  std::wstring message;  // 显示在「插件」页的状态行
+  std::wstring message;  // 显示在插件管理器的状态行
   nova_plugins::Plugin plugin;
 };
 
 // 校验 .novaplugin / .zip / 文件夹（选 manifest.yaml 时用它所在的文件夹），通过后装进用户目录，
 // 打开它的开关，NovaPluginsGen 加一。要读词条表算辅助码覆盖率，可能要几秒，在后台线程里调。
 ImportOutcome import_plugin(const std::filesystem::path& source);
+
+// 供插件市场在线安装/更新：校验并解压安装 .novaplugin 包。
+// 新装时启用（模型插件默认关），覆盖更新时保留用户原有的开关状态；成功时 NovaPluginsGen 加一。
+bool install_archive(const std::filesystem::path& archive,
+                     std::string* installed_id,
+                     std::wstring* err,
+                     nova_plugins::Plugin* installed_plugin = nullptr);
 
 // 删除导入的插件（内置的不删）。成功时 message 是「已删除…」。
 bool delete_plugin(const nova_plugins::Plugin& p, std::wstring* message);

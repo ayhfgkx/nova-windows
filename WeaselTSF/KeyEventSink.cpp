@@ -9,6 +9,7 @@
 #include <NovaKeyHook.h>
 #include <NovaLetterJumpReinject.h>
 #include <resource.h>
+#include <shellapi.h>
 
 static weasel::KeyEvent prevKeyEvent;
 static BOOL prevfEaten = FALSE;
@@ -129,8 +130,69 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
   }
   weasel::KeyEvent ke;
   GetKeyboardState(_lpbKeyState);
+
+  // Detect mouse clicks while Shift is held (Shift+Click range select, #1970):
+  // clear prior mouse button transition flags on Shift press, and suppress BOTH
+  // OnTestKeyUp and OnKeyUp of Shift release if any mouse button was clicked.
+  if (IsShiftKey(wParam)) {
+    const bool isUp = (lParam & 0x80000000) != 0;
+    const ULONGLONG now = ::GetTickCount64();
+    if (!isUp) {
+      if (!_shiftHeld) {
+        const SHORT lb = ::GetAsyncKeyState(VK_LBUTTON);
+        const SHORT rb = ::GetAsyncKeyState(VK_RBUTTON);
+        const SHORT mb = ::GetAsyncKeyState(VK_MBUTTON);
+        _shiftHeld = true;
+        _shiftMouseClicked = ((lb | rb | mb) & 0x8000) != 0;
+      }
+    } else {
+      if (_shiftSuppressW == wParam && _shiftSuppressL == lParam &&
+          (now - _shiftSuppressTick) < 100) {
+        *pfEaten = FALSE;
+        return;
+      }
+      if (_shiftHeld) {
+        const SHORT lb = ::GetAsyncKeyState(VK_LBUTTON);
+        const SHORT rb = ::GetAsyncKeyState(VK_RBUTTON);
+        const SHORT mb = ::GetAsyncKeyState(VK_MBUTTON);
+        const bool mouseUsed =
+            _shiftMouseClicked || (((lb | rb | mb) & 0x8001) != 0);
+        _shiftHeld = false;
+        _shiftMouseClicked = false;
+        if (mouseUsed) {
+          _shiftSuppressW = wParam;
+          _shiftSuppressL = lParam;
+          _shiftSuppressTick = now;
+          _novaCapsTap.key_down();
+          *pfEaten = FALSE;
+          return;
+        }
+      }
+    }
+  }
+
   if (_NovaCapsShift(wParam, lParam, pfEaten))
     return;
+  // 即时造短语快捷键：仅在预编辑态生效，经 IPC 由服务端（脱离宿主沙箱）启动 WeaselDeployer.exe /addphrase。
+  if ((_status.composing || _IsComposing()) && (lParam & 0x80000000) == 0) {
+    const auto hk = nova::add_phrase_hotkey();
+    if (hk.enabled() && static_cast<UINT>(wParam) == hk.vk) {
+      UINT cur_mod = 0;
+      if (_lpbKeyState[VK_CONTROL] & 0x80)
+        cur_mod |= MOD_CONTROL;
+      if (_lpbKeyState[VK_MENU] & 0x80)
+        cur_mod |= MOD_ALT;
+      if (_lpbKeyState[VK_SHIFT] & 0x80)
+        cur_mod |= MOD_SHIFT;
+      if (cur_mod == (hk.mod & (MOD_CONTROL | MOD_ALT | MOD_SHIFT))) {
+        ::AllowSetForegroundWindow(ASFW_ANY);
+        if (m_client.NovaAction(weasel::NOVA_ACT_ADD_PHRASE, 0)) {
+          *pfEaten = TRUE;
+          return;
+        }
+      }
+    }
+  }
   if (!ConvertKeyEvent(static_cast<UINT>(wParam), lParam, _lpbKeyState, ke)) {
     /* Unknown key event */
     *pfEaten = FALSE;
@@ -142,8 +204,36 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
       else if (ke.keycode == ibus::Down)
         ke.keycode = ibus::Up;
     }
-    if (!keyCountToSimulate)
-      *pfEaten = (BOOL)m_client.ProcessKeyEvent(ke);
+    if (!keyCountToSimulate) {
+      // 真 UI-less 模式（宿主在 UpdateUIElement 中实际自绘 1..9 普通候选列表，看不到 Nova 词块树）：
+      // 纯数字键直接按当前页列表选词，避免被 nova_tree_keys 吞掉（nova-windows#13）。
+      if (_cand->IsUILess() && _status.composing && ke.mask == ibus::NULL_MASK &&
+          ke.keycode >= '1' && ke.keycode <= '9') {
+        const size_t cand_count = _cand->CandidateCount();
+        const size_t idx = static_cast<size_t>(ke.keycode - '1');
+        if (idx < cand_count) {
+          m_client.NovaAction(weasel::NOVA_ACT_SELECT, static_cast<int>(idx));
+          *pfEaten = TRUE;
+        } else {
+          *pfEaten = (BOOL)m_client.ProcessKeyEvent(ke);
+        }
+      } else {
+        *pfEaten = (BOOL)m_client.ProcessKeyEvent(ke);
+        // 高负载或低帧率窗口会将连续长按退格合并进 lParam 低 16 位 repeatCount（nova-windows#7）：
+        // 编码态下按合并次数补发退格（上限 8 次防卡顿），让长按 Backspace 顺畅连续删码。
+        if (*pfEaten && _status.composing && wParam == VK_BACK &&
+            !(ke.mask & ibus::RELEASE_MASK)) {
+          const int repeatCount = static_cast<int>(lParam & 0xFFFF);
+          if (repeatCount > 1) {
+            const int extra = (repeatCount < 8 ? repeatCount : 8) - 1;
+            for (int i = 0; i < extra; ++i) {
+              if (!m_client.ProcessKeyEvent(ke))
+                break;
+            }
+          }
+        }
+      }
+    }
 
     if (ke.keycode == ibus::Caps_Lock) {
       if (prevKeyEvent.keycode == ibus::Caps_Lock && prevfEaten == TRUE &&
@@ -764,11 +854,26 @@ STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
   if (nova::trace::Enabled())
     nova::trace::Focus(fForeground != FALSE, LetterJumpConfiguredModifier(),
                        nova::trace::LetterSetSize(_LetterJumpLetters()));
-  if (fForeground)
-    m_client.FocusIn();
-  else {
-    m_client.FocusOut();
-    _AbortComposition();
+  try {
+    _needSurroundingSync = true;
+    _hadExternalEdit = false;
+    _focusResetPending = true;
+    if (fForeground) {
+      m_client.FocusIn();
+      if (m_client.Echo()) {
+        m_client.ProcessKeyEvent(0);
+        weasel::ResponseParser parser(NULL, NULL, &_status, NULL,
+                                      &_cand->style());
+        if (m_client.GetResponseData(std::ref(parser)))
+          _UpdateLanguageBar(_status);
+      }
+    } else {
+      _shiftHeld = false;
+      _shiftMouseClicked = false;
+      m_client.FocusOut();
+      _AbortComposition();
+    }
+  } catch (...) {
   }
 
   _RefreshLetterJumpPreservedKeys();
@@ -800,6 +905,46 @@ STDMETHODIMP WeaselTSF::OnTestKeyDown(ITfContext* pContext,
   _UpdateComposition(pContext, true);
   if (*pfEaten)
     _fTestKeyDownPending = TRUE;
+  try {
+    _fTestKeyUpPending = FALSE;
+    const ULONGLONG now = ::GetTickCount64();
+    // 仅当同一虚拟键在短时间窗口内重复探测（如 Word x64 连续发两次 OnTestKeyDown）才复用结果；
+    // 防止魔兽世界、Qt、Java 等宿主发了 OnTestKeyDown 却不调 OnKeyDown 时吞掉下一颗真实按键（rime/weasel#983）。
+    if (_fTestKeyDownPending && wParam == _testKeyDownWParam &&
+        (now - _testKeyDownTick) < 200) {
+      *pfEaten = TRUE;
+      return S_OK;
+    }
+    _fTestKeyDownPending = FALSE;
+    const bool wasComposing = _status.composing || _IsComposing();
+    if (!wasComposing && _needSurroundingSync &&
+        wParam >= 'A' && wParam <= 'Z' &&
+        ((::GetKeyState(VK_CONTROL) | ::GetKeyState(VK_MENU) |
+          ::GetKeyState(VK_LWIN) | ::GetKeyState(VK_RWIN)) &
+         0x8000) == 0 &&
+        !_status.ascii_mode) {
+      _SyncSurroundingContext(pContext);
+    }
+    _ProcessKeyEvent(wParam, lParam, pfEaten);
+    if (!wasComposing && !*pfEaten && !IsShiftKey(wParam) &&
+        !IsOtherModifier(wParam)) {
+      _needSurroundingSync = true;
+      _hadExternalEdit = true;
+    }
+    // Skip TF_ES_READWRITE edit session on pure English pass-through keys
+    // (improves game FPS #1500 & avoids Win11 24H2 copy-underline bug #1529).
+    const bool isModeKey = IsShiftKey(wParam) || wParam == VK_CAPITAL;
+    if (*pfEaten || _status.composing || _IsComposing() || isModeKey)
+      _UpdateComposition(pContext, true);
+    if (*pfEaten) {
+      _fTestKeyDownPending = TRUE;
+      _testKeyDownWParam = wParam;
+      _testKeyDownTick = now;
+    }
+  } catch (...) {
+    if (pfEaten)
+      *pfEaten = FALSE;
+  }
   return S_OK;
 }
 
@@ -816,6 +961,39 @@ STDMETHODIMP WeaselTSF::OnKeyDown(ITfContext* pContext,
   } else {
     _ProcessKeyEvent(wParam, lParam, pfEaten);
     _UpdateComposition(pContext, true);
+  }
+  try {
+    _fTestKeyUpPending = FALSE;
+    const ULONGLONG now = ::GetTickCount64();
+    const bool matchedPending = _fTestKeyDownPending &&
+                                wParam == _testKeyDownWParam &&
+                                (now - _testKeyDownTick) < 250;
+    _fTestKeyDownPending = FALSE;
+    if (matchedPending) {
+      *pfEaten = TRUE;
+    } else {
+      const bool wasComposing = _status.composing || _IsComposing();
+      if (!wasComposing && _needSurroundingSync &&
+          wParam >= 'A' && wParam <= 'Z' &&
+          ((::GetKeyState(VK_CONTROL) | ::GetKeyState(VK_MENU) |
+            ::GetKeyState(VK_LWIN) | ::GetKeyState(VK_RWIN)) &
+           0x8000) == 0 &&
+          !_status.ascii_mode) {
+        _SyncSurroundingContext(pContext);
+      }
+      _ProcessKeyEvent(wParam, lParam, pfEaten);
+      if (!wasComposing && !*pfEaten && !IsShiftKey(wParam) &&
+          !IsOtherModifier(wParam)) {
+        _needSurroundingSync = true;
+        _hadExternalEdit = true;
+      }
+      const bool isModeKey = IsShiftKey(wParam) || wParam == VK_CAPITAL;
+      if (*pfEaten || _status.composing || _IsComposing() || isModeKey)
+        _UpdateComposition(pContext, true);
+    }
+  } catch (...) {
+    if (pfEaten)
+      *pfEaten = FALSE;
   }
   return S_OK;
 }
@@ -835,6 +1013,28 @@ STDMETHODIMP WeaselTSF::OnTestKeyUp(ITfContext* pContext,
   _UpdateComposition(pContext, true);
   if (*pfEaten)
     _fTestKeyUpPending = TRUE;
+  try {
+    _fTestKeyDownPending = FALSE;
+    const ULONGLONG now = ::GetTickCount64();
+    if (_fTestKeyUpPending && wParam == _testKeyUpWParam &&
+        (now - _testKeyUpTick) < 200) {
+      *pfEaten = TRUE;
+      return S_OK;
+    }
+    _fTestKeyUpPending = FALSE;
+    _ProcessKeyEvent(wParam, lParam, pfEaten);
+    const bool isModeKey = IsShiftKey(wParam) || wParam == VK_CAPITAL;
+    if (*pfEaten || _status.composing || _IsComposing() || isModeKey)
+      _UpdateComposition(pContext, true);
+    if (*pfEaten) {
+      _fTestKeyUpPending = TRUE;
+      _testKeyUpWParam = wParam;
+      _testKeyUpTick = now;
+    }
+  } catch (...) {
+    if (pfEaten)
+      *pfEaten = FALSE;
+  }
   return S_OK;
 }
 
@@ -852,6 +1052,26 @@ STDMETHODIMP WeaselTSF::OnKeyUp(ITfContext* pContext,
     _ProcessKeyEvent(wParam, lParam, pfEaten);
     if (!_async_edit)
       _UpdateComposition(pContext, true);
+  }
+  try {
+    _fTestKeyDownPending = FALSE;
+    const ULONGLONG now = ::GetTickCount64();
+    const bool matchedPending = _fTestKeyUpPending &&
+                                wParam == _testKeyUpWParam &&
+                                (now - _testKeyUpTick) < 250;
+    _fTestKeyUpPending = FALSE;
+    if (matchedPending) {
+      *pfEaten = TRUE;
+    } else {
+      _ProcessKeyEvent(wParam, lParam, pfEaten);
+      const bool isModeKey = IsShiftKey(wParam) || wParam == VK_CAPITAL;
+      if (!_async_edit &&
+          (*pfEaten || _status.composing || _IsComposing() || isModeKey))
+        _UpdateComposition(pContext, true);
+    }
+  } catch (...) {
+    if (pfEaten)
+      *pfEaten = FALSE;
   }
   return S_OK;
 }
