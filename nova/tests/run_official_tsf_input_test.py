@@ -10,7 +10,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "ebfff51"  # Reviewed upstream: same-key pending and surrounding sync.
+BASE = "bf28279dbc2d22ad2af0d359e820367a8be47669"  # Reviewed latest upstream, including format-only changes.
 NAMES = ("OnTestKeyDown", "OnKeyDown", "OnTestKeyUp", "OnKeyUp")
 
 

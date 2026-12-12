@@ -132,20 +132,26 @@ bool HandleLetterJump(Api* api,
       if (row.empty())
         break;
       const size_t t1 = row.find('\t');
-      const size_t t2 = t1 == std::string_view::npos ? t1 : row.find('\t', t1 + 1);
-      const size_t t3 = t2 == std::string_view::npos ? t2 : row.find('\t', t2 + 1);
-      const size_t t4 = t3 == std::string_view::npos ? t3 : row.find('\t', t3 + 1);
+      const size_t t2 =
+          t1 == std::string_view::npos ? t1 : row.find('\t', t1 + 1);
+      const size_t t3 =
+          t2 == std::string_view::npos ? t2 : row.find('\t', t2 + 1);
+      const size_t t4 =
+          t3 == std::string_view::npos ? t3 : row.find('\t', t3 + 1);
       if (t1 == std::string_view::npos || t2 == std::string_view::npos ||
           t3 == std::string_view::npos || t4 == std::string_view::npos)
         continue;
       size_t from = 0, to = 0;
-      if (!LetterJumpPosition(row.substr(t1 + 1, t2 - t1 - 1), input.size(), from) ||
-          !LetterJumpPosition(row.substr(t2 + 1, t3 - t2 - 1), input.size(), to) ||
+      if (!LetterJumpPosition(row.substr(t1 + 1, t2 - t1 - 1), input.size(),
+                              from) ||
+          !LetterJumpPosition(row.substr(t2 + 1, t3 - t2 - 1), input.size(),
+                              to) ||
           from > to)
         continue;
       // 带 t 标志的行是「原样文字」占位(例如 abc → abk),它自己就是块,
       // 不能算作"已被候选覆盖",否则块会被切碎。
-      const bool literalRow = row.substr(0, t1).find('t') != std::string_view::npos;
+      const bool literalRow =
+          row.substr(0, t1).find('t') != std::string_view::npos;
       if (literalRow)
         continue;
       haveRows = true;
@@ -177,7 +183,8 @@ bool HandleLetterJump(Api* api,
       }
       // 块内只有**首字母**可定位,落点取块首(音节前)或块尾(音节后);
       // 块里后续的字母不再命中(它们不是块的入口)。
-      const bool inBlock = haveRows && begin < covered.size() && !covered[begin];
+      const bool inBlock =
+          haveRows && begin < covered.size() && !covered[begin];
       if (inBlock && begin != 0 && !covered[begin - 1]) {
         // 不是块首的那个音节:跳过,不给目标。
         begin = end;

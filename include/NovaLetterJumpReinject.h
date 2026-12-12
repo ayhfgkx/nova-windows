@@ -36,22 +36,26 @@ class LetterJumpReinject {
   // 被输入法占住的修饰键边沿（应用看不到它的 down/up）
   // ---------------------------------------------------------------------
   void NoteOwnedEdge(std::size_t slot, unsigned vk, bool extended) {
-    if (slot >= kEdgeSlots) return;
+    if (slot >= kEdgeSlots)
+      return;
     Edge& edge = edges_[slot];
-    if (!edge.active) edge.order = ++order_;
+    if (!edge.active)
+      edge.order = ++order_;
     edge.active = true;
     edge.vk = vk;
     edge.extended = extended;
   }
 
   void ClearOwnedEdge(std::size_t slot) {
-    if (slot >= kEdgeSlots) return;
+    if (slot >= kEdgeSlots)
+      return;
     edges_[slot] = Edge();
   }
 
   bool OwnsAnyEdge() const {
     for (const auto& edge : edges_)
-      if (edge.active) return true;
+      if (edge.active)
+        return true;
     return false;
   }
 
@@ -60,8 +64,10 @@ class LetterJumpReinject {
     std::vector<std::pair<unsigned long long, LetterJumpChordEvent>> ordered;
     ordered.reserve(kEdgeSlots);
     for (const auto& edge : edges_) {
-      if (!edge.active) continue;
-      ordered.push_back({edge.order, LetterJumpChordEvent{edge.vk, edge.extended, false}});
+      if (!edge.active)
+        continue;
+      ordered.push_back(
+          {edge.order, LetterJumpChordEvent{edge.vk, edge.extended, false}});
     }
     std::sort(ordered.begin(), ordered.end(),
               [](const std::pair<unsigned long long, LetterJumpChordEvent>& a,
@@ -70,7 +76,8 @@ class LetterJumpReinject {
               });
     std::vector<LetterJumpChordEvent> edges;
     edges.reserve(ordered.size());
-    for (const auto& item : ordered) edges.push_back(item.second);
+    for (const auto& item : ordered)
+      edges.push_back(item.second);
     return edges;
   }
 
@@ -80,7 +87,8 @@ class LetterJumpReinject {
   void HoldKey(unsigned vk, bool extended, unsigned long long now) {
     ExpireHeld(now);
     for (const auto& held : held_) {
-      if (held.vk == vk && held.extended == extended) return;
+      if (held.vk == vk && held.extended == extended)
+        return;
     }
     held_.push_back(Held{vk, extended, now + kHeldWindowMs});
   }
@@ -88,7 +96,8 @@ class LetterJumpReinject {
   bool HoldsKey(unsigned vk, bool extended, unsigned long long now) {
     ExpireHeld(now);
     for (const auto& held : held_) {
-      if (held.vk == vk && held.extended == extended) return true;
+      if (held.vk == vk && held.extended == extended)
+        return true;
     }
     return false;
   }
@@ -115,14 +124,19 @@ class LetterJumpReinject {
 
   // 0 = 不是合成事件；1 = 合成事件的 Test 阶段（交给应用，应用应当收到）；
   // 2 = 合成事件的 Real 阶段（Test 阶段已经交付，吞掉以免重复投递）。
-  int MatchSynthetic(unsigned vk, bool extended, bool up, bool realEvent,
+  int MatchSynthetic(unsigned vk,
+                     bool extended,
+                     bool up,
+                     bool realEvent,
                      unsigned long long now) {
     ExpireSynthetic(now);
     if (!realEvent) {
-      if (synthetic_.empty()) return 0;
+      if (synthetic_.empty())
+        return 0;
       const Synthetic& head = synthetic_.front();
       // 严格按队列头匹配：认准了才出队，认不准就当普通事件，绝不误吃真实按键。
-      if (head.vk != vk || head.extended != extended || head.up != up) return 0;
+      if (head.vk != vk || head.extended != extended || head.up != up)
+        return 0;
       synthetic_.erase(synthetic_.begin());
       last_.vk = vk;
       last_.extended = extended;
@@ -137,7 +151,8 @@ class LetterJumpReinject {
     last_.valid = false;
     // 补注入吞掉的那次物理按下的 Real 阶段不能被当成合成事件：
     // 它的抬起还要由 held 账本收尾。
-    if (HoldsKey(vk, extended, now)) return 0;
+    if (HoldsKey(vk, extended, now))
+      return 0;
     return 2;
   }
 
@@ -145,11 +160,12 @@ class LetterJumpReinject {
   // 补注入批次：修饰键 down → 键 down → 键 up → 修饰键 up
   // ---------------------------------------------------------------------
   std::vector<LetterJumpChordEvent> BuildChord(unsigned keyVk,
-                                                bool keyExtended) const {
+                                               bool keyExtended) const {
     const std::vector<LetterJumpChordEvent> edges = OwnedEdges();
     std::vector<LetterJumpChordEvent> events;
     events.reserve(edges.size() * 2 + 2);
-    for (const auto& edge : edges) events.push_back(edge);
+    for (const auto& edge : edges)
+      events.push_back(edge);
     events.push_back(LetterJumpChordEvent{keyVk, keyExtended, false});
     events.push_back(LetterJumpChordEvent{keyVk, keyExtended, true});
     for (auto it = edges.rbegin(); it != edges.rend(); ++it)

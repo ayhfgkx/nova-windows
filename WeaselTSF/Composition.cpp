@@ -28,7 +28,8 @@ BOOL WeaselTSF::_StartCompositionSync(TfEditCookie ec, ITfContext* pContext) {
   }
 
   // Keep backward/forward gravity so starting composition at an equation or
-  // object boundary in PowerPoint/Word does not pull caret inside the object (#1921).
+  // object boundary in PowerPoint/Word does not pull caret inside the object
+  // (#1921).
   pRangeComposition->SetGravity(ec, TF_GRAVITY_BACKWARD, TF_GRAVITY_FORWARD);
 
   com_ptr<ITfContextComposition> pContextComposition;
@@ -99,8 +100,8 @@ void WeaselTSF::_EndCompositionSync(TfEditCookie ec,
     pCompositionRange->SetText(ec, 0, L"", 0);
   }
 
-  // Drop ownership before EndComposition() so synchronous OnCompositionTerminated
-  // from the host is recognized as our own closure.
+  // Drop ownership before EndComposition() so synchronous
+  // OnCompositionTerminated from the host is recognized as our own closure.
   if (_IsCurrentComposition(pComposition))
     _FinalizeComposition();
   pComposition->EndComposition(ec);
@@ -197,7 +198,8 @@ STDMETHODIMP CStartCompositionEditSession::DoEditSession(TfEditCookie ec) {
     tfSelection.style.fInterimChar = FALSE;
     _pContext->SetSelection(ec, 1, &tfSelection);
 
-    // 首键刚建起 TSF composition 时补写一次行内预编辑，让首字母立即出现在宿主输入框中。
+    // 首键刚建起 TSF composition
+    // 时补写一次行内预编辑，让首字母立即出现在宿主输入框中。
     _pTextService->_ShowPendingInlinePreedit(_pContext);
 
     // The old composition's range is still visible while its asynchronous
@@ -219,10 +221,8 @@ void WeaselTSF::_StartComposition(com_ptr<ITfContext> pContext,
   _RefreshLetterJumpKeyHook();
   // Nova trace: 组字开始（只有计数和修饰键掩码，没有输入内容）。
   if (nova::trace::Enabled())
-    nova::trace::Composition(
-        "composition_start",
-        _novaKeyCapture.tsfModifier(),
-        nova::trace::LetterSetSize(_LetterJumpLetters()));
+    nova::trace::Composition("composition_start", _novaKeyCapture.tsfModifier(),
+                             nova::trace::LetterSetSize(_LetterJumpLetters()));
   com_ptr<CStartCompositionEditSession> pStartCompositionEditSession;
   pStartCompositionEditSession.Attach(
       new CStartCompositionEditSession(this, pContext, fCUASWorkaroundEnabled));
@@ -457,10 +457,9 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
       _inputRc = rc;
       _inputRcSet = true;
     }
-    nova_diag::LogIfChanged(
-        "tsf.pos", "tsf",
-        nova_diag::Format("rc=(%ld,%ld,%ld,%ld)", rc.left, rc.top, rc.right,
-                          rc.bottom));
+    nova_diag::LogIfChanged("tsf.pos", "tsf",
+                            nova_diag::Format("rc=(%ld,%ld,%ld,%ld)", rc.left,
+                                              rc.top, rc.right, rc.bottom));
     _SetCompositionPosition(rc);
     return true;
   }
@@ -468,9 +467,10 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
   if (hrExt == TS_E_NOLAYOUT && needAsyncRetry)
     *needAsyncRetry = true;
 
-  // 自绘输入框（如 WPS、搜索栏、微信、游戏窗口）GetTextExt 可能失败、返回 0 高度或界外坐标：
-  // 依次尝试 Win32 GUITHREADINFO 光标、GetFocus+GetCaretPos、0 高度 TSF 坐标、最后才兜底前景窗底部；
-  // 兜底坐标不锁 _inputRcSet，便于宿主随后触发 OnLayoutChange 时立即纠正到真实光标处。
+  // 自绘输入框（如 WPS、搜索栏、微信、游戏窗口）GetTextExt 可能失败、返回 0
+  // 高度或界外坐标： 依次尝试 Win32 GUITHREADINFO 光标、GetFocus+GetCaretPos、0
+  // 高度 TSF 坐标、最后才兜底前景窗底部； 兜底坐标不锁
+  // _inputRcSet，便于宿主随后触发 OnLayoutChange 时立即纠正到真实光标处。
   RECT fallback = {};
   bool haveCaret = false;
   bool haveFallback = false;
@@ -766,7 +766,8 @@ BOOL WeaselTSF::_InsertText(com_ptr<ITfContext> pContext,
   return TRUE;
 }
 
-void WeaselTSF::_UpdateComposition(com_ptr<ITfContext> pContext, bool keyboardInput) {
+void WeaselTSF::_UpdateComposition(com_ptr<ITfContext> pContext,
+                                   bool keyboardInput) {
   HRESULT hr;
 
   if (keyboardInput && _novaLetterJumpHasFocus &&
@@ -819,16 +820,15 @@ STDMETHODIMP WeaselTSF::OnCompositionTerminated(TfEditCookie ecWrite,
 void WeaselTSF::_AbortComposition(bool clear) {
   // Nova trace: 组字中止（只有计数和修饰键掩码，没有输入内容）。
   if (nova::trace::Enabled())
-    nova::trace::Composition(
-        "composition_abort",
-        _novaKeyCapture.tsfModifier(),
-        nova::trace::LetterSetSize(_LetterJumpLetters()));
+    nova::trace::Composition("composition_abort", _novaKeyCapture.tsfModifier(),
+                             nova::trace::LetterSetSize(_LetterJumpLetters()));
   _novaLetterJumpAborted = TRUE;
   _novaLetterJumpContext = nullptr;
   _novaKeyCapture = {};
   _novaLetterJumpCandidates = {};
   _RefreshLetterJumpKeyHook();
-  // Already consumed key-downs retain their T/R/P and key-up debt through abort.
+  // Already consumed key-downs retain their T/R/P and key-up debt through
+  // abort.
   _RefreshLetterJumpPreservedKeys();
   _hasPendingUI = false;
   _pendingUIContext.reset();

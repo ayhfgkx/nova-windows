@@ -37,5 +37,7 @@ int main() {
   assert(Decide(key, state, 0).edge);
   key.physical |= kShift;
   assert(!Decide(key, state, 0).swallow);
-  std::cout << "capture hook decisions: matched/all-zero-mask/miss/extra-modifier/owned-release passed (no hooks started)\n";
+  std::cout << "capture hook decisions: "
+               "matched/all-zero-mask/miss/extra-modifier/owned-release passed "
+               "(no hooks started)\n";
 }

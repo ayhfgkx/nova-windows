@@ -1,14 +1,16 @@
 #pragma once
 // Nova 字母定位诊断 trace：默认关闭、显式开关、只记匿名类别/状态/计数。
 //
-// 目的：在真实 Windows 宿主上回答——按键有没有进入定位路由、被判否还是被授权吞掉、
-// pfEaten 取值、Preserve/Unpreserve 结果、派发归属与次数、候选集合大小。
+// 目的：在真实 Windows
+// 宿主上回答——按键有没有进入定位路由、被判否还是被授权吞掉、 pfEaten
+// 取值、Preserve/Unpreserve 结果、派发归属与次数、候选集合大小。
 //
 // 隐私约束（硬性，改这个文件前先读）：
 //   * 不写具体字母/字符、扫描码、输入文本、候选文本、上屏内容、窗口标题，
 //     也不写能还原输入的精确时序。
 //   * 只写：事件类别/阶段、修饰键掩码、布尔状态、计数、进程名。
-//   * 区分「哪个键」只能写 keyclass=letter|modifier|other；候选集合只写 setsize=<数字>。
+//   * 区分「哪个键」只能写 keyclass=letter|modifier|other；候选集合只写
+//   setsize=<数字>。
 //   * 每行的字段名来自固定白名单，测试会校验白名单之外的字段不存在。
 //
 // 开关：HKCU\Software\Nova\NovaLetterJumpTrace（REG_DWORD，1=开，其它=关，缺失=关）。
@@ -166,9 +168,10 @@ inline void WriteLineLocked(const std::string& line) {
     return;
   const std::wstring path = directory + L"\\nova_letter_trace.log";
   const DWORD saved_error = GetLastError();
-  HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA,
-                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  HANDLE file =
+      CreateFileW(path.c_str(), FILE_APPEND_DATA,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                  nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file != INVALID_HANDLE_VALUE) {
     std::string payload = line;
     payload += "\r\n";
@@ -188,15 +191,18 @@ inline void WriteHeaderLocked() {
   GetModuleFileNameW(nullptr, path, MAX_PATH);
   wchar_t* base = path;
   for (wchar_t* cursor = path; *cursor; ++cursor)
-    if (*cursor == L'\\' || *cursor == L'/') base = cursor + 1;
+    if (*cursor == L'\\' || *cursor == L'/')
+      base = cursor + 1;
   // 去掉 .exe 后缀：只留进程名，不把文件后缀混进日志。
   wchar_t* dot = nullptr;
   for (wchar_t* cursor = base; *cursor; ++cursor)
-    if (*cursor == L'.') dot = cursor;
-  if (dot != nullptr && wcslen(dot) == 4) *dot = L'\0';
+    if (*cursor == L'.')
+      dot = cursor;
+  if (dot != nullptr && wcslen(dot) == 4)
+    *dot = L'\0';
   char name[MAX_PATH] = {0};
   if (WideCharToMultiByte(CP_UTF8, 0, base, -1, name, sizeof(name), nullptr,
-                           nullptr) == 0)
+                          nullptr) == 0)
     name[0] = '\0';
   std::string line;
   AppendPrefix(line);
@@ -220,11 +226,10 @@ inline void WriteSummaryLocked() {
             static_cast<long long>(g_counts[kCountPreserved]));
   AppendInt(line, "count_preserve_counts",
             static_cast<long long>(g_counts[kCountPreserveCounts]));
-  AppendInt(line, "count_state",
-            static_cast<long long>(g_counts[kCountState]));
-  AppendInt(line, "count_events",
-            static_cast<long long>(
-                g_event_total.load(std::memory_order_relaxed)));
+  AppendInt(line, "count_state", static_cast<long long>(g_counts[kCountState]));
+  AppendInt(
+      line, "count_events",
+      static_cast<long long>(g_event_total.load(std::memory_order_relaxed)));
   WriteLineLocked(line);
 }
 
@@ -242,8 +247,10 @@ inline void CountEventLocked(CountSlot slot) {
 // ---------------------------------------------------------------------------
 
 // 按键入口：只记阶段、键类别和修饰键掩码。
-inline void KeyEntry(const char* phase, const char* keyclass,
-                     unsigned configured_mod, unsigned physical_mod,
+inline void KeyEntry(const char* phase,
+                     const char* keyclass,
+                     unsigned configured_mod,
+                     unsigned physical_mod,
                      bool key_up) {
   if (!Enabled())
     return;
@@ -262,7 +269,9 @@ inline void KeyEntry(const char* phase, const char* keyclass,
 }
 
 // 路由判定：记判否/吞掉的类别和布尔状态，不记是哪个字母。
-inline void Decision(const char* decision, bool authorized, bool allowed,
+inline void Decision(const char* decision,
+                     bool authorized,
+                     bool allowed,
                      bool eaten) {
   if (!Enabled())
     return;
@@ -281,7 +290,9 @@ inline void Decision(const char* decision, bool authorized, bool allowed,
 
 // 最高优先级钩子:记下"为什么放行"以及当时的修饰键数值。
 // 只记类别和掩码数字,不记字母/扫描码(与其它字段同一隐私约束)。
-inline void Hook(const char* reason, const char* keyclass, unsigned configured,
+inline void Hook(const char* reason,
+                 const char* keyclass,
+                 unsigned configured,
                  unsigned physical) {
   if (!Enabled())
     return;
@@ -349,9 +360,11 @@ inline void Preserved(int group, bool authorized, bool eaten, bool dispatched) {
 }
 
 // Preserve/Unpreserve 计数：每次刷新一条汇总行，不逐字母逐条。
-inline void PreserveCounts(unsigned preserve_attempt, unsigned preserve_ok,
+inline void PreserveCounts(unsigned preserve_attempt,
+                           unsigned preserve_ok,
                            unsigned preserve_fail,
-                           unsigned unpreserve_attempt, unsigned unpreserve_ok,
+                           unsigned unpreserve_attempt,
+                           unsigned unpreserve_ok,
                            unsigned unpreserve_fail) {
   if (!Enabled())
     return;
@@ -359,15 +372,13 @@ inline void PreserveCounts(unsigned preserve_attempt, unsigned preserve_ok,
   std::string line;
   AppendPrefix(line);
   AppendField(line, "event", "preserve_counts");
-  AppendInt(line, "preserve_attempt",
-            static_cast<long long>(preserve_attempt));
+  AppendInt(line, "preserve_attempt", static_cast<long long>(preserve_attempt));
   AppendInt(line, "preserve_ok", static_cast<long long>(preserve_ok));
   AppendInt(line, "preserve_fail", static_cast<long long>(preserve_fail));
   AppendInt(line, "unpreserve_attempt",
             static_cast<long long>(unpreserve_attempt));
   AppendInt(line, "unpreserve_ok", static_cast<long long>(unpreserve_ok));
-  AppendInt(line, "unpreserve_fail",
-            static_cast<long long>(unpreserve_fail));
+  AppendInt(line, "unpreserve_fail", static_cast<long long>(unpreserve_fail));
   WriteHeaderLocked();
   WriteLineLocked(line);
   CountEventLocked(kCountPreserveCounts);
@@ -390,7 +401,9 @@ inline void Focus(bool foreground, unsigned configured_mod, int setsize) {
 }
 
 // 组字状态迁移：composition_start / composition_commit / composition_abort。
-inline void Composition(const char* what, unsigned configured_mod, int setsize) {
+inline void Composition(const char* what,
+                        unsigned configured_mod,
+                        int setsize) {
   if (!Enabled())
     return;
   std::lock_guard<std::mutex> lock(g_mutex);

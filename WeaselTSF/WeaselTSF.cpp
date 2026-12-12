@@ -151,17 +151,17 @@ STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
   // Nova 最高优先级模式:建一个只收消息的窗口(钩子线程用它请 UI 线程执行跳转),
   // 并启动专用钩子线程。
   if (_novaLetterJumpWindow == NULL) {
-    WNDCLASSEXW wc = { sizeof(wc) };
+    WNDCLASSEXW wc = {sizeof(wc)};
     wc.lpfnWndProc = &WeaselTSF::_NovaLetterJumpWindowProc;
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = L"NovaLetterJumpWindow";
     RegisterClassExW(&wc);
     _novaLetterJumpWindow = CreateWindowExW(
-        0, L"NovaLetterJumpWindow", L"NovaLetterJumpWindow", WS_POPUP, 0, 0, 0, 0,
-        HWND_MESSAGE, NULL, wc.hInstance, NULL);
+        0, L"NovaLetterJumpWindow", L"NovaLetterJumpWindow", WS_POPUP, 0, 0, 0,
+        0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
     if (_novaLetterJumpWindow != NULL) {
       SetWindowLongPtrW(_novaLetterJumpWindow, GWLP_USERDATA,
-                         reinterpret_cast<LONG_PTR>(this));
+                        reinterpret_cast<LONG_PTR>(this));
       nova::keyhook::SetJumpWindow(_novaLetterJumpWindow);
     }
   }
@@ -319,9 +319,9 @@ static bool IsCurrentProcessAppContainer() {
     return false;
   DWORD isAppContainer = 0;
   DWORD retLen = 0;
-  const BOOL ok = ::GetTokenInformation(
-      token, TokenIsAppContainer, &isAppContainer, sizeof(isAppContainer),
-      &retLen);
+  const BOOL ok =
+      ::GetTokenInformation(token, TokenIsAppContainer, &isAppContainer,
+                            sizeof(isAppContainer), &retLen);
   ::CloseHandle(token);
   return ok && isAppContainer != 0;
 }
@@ -350,11 +350,12 @@ LRESULT CALLBACK WeaselTSF::_SyncWndProc(HWND hwnd,
     if (uMsg == WM_NCCREATE) {
       auto* self = static_cast<WeaselTSF*>(
           reinterpret_cast<LPCREATESTRUCTW>(lParam)->lpCreateParams);
-      ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+      ::SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                          reinterpret_cast<LONG_PTR>(self));
       return TRUE;
     }
-    auto* self = reinterpret_cast<WeaselTSF*>(
-        ::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    auto* self =
+        reinterpret_cast<WeaselTSF*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (uMsg == WM_NCDESTROY) {
       ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
       return ::DefWindowProcW(hwnd, uMsg, wParam, lParam);
@@ -373,8 +374,8 @@ void WeaselTSF::_InitOutOfProcessUI() {
   // AppContainer/UWP processes sit in a higher Z-order band than a non-uiAccess
   // desktop process; keep the in-process UI fallback strictly for them (or when
   // explicitly overridden via HKCU\Software\Nova\NovaInProcessUI=1).
-  const bool useInProcess =
-      IsCurrentProcessAppContainer() || isImmersive() || IsInProcessUIOverride();
+  const bool useInProcess = IsCurrentProcessAppContainer() || isImmersive() ||
+                            IsInProcessUIOverride();
   if (useInProcess) {
     _oopUI = false;
     m_client.SetOutOfProcessUI(false, nullptr);
@@ -477,7 +478,8 @@ bool WeaselTSF::_EnsureServerConnected() {
     retry++;
     if (retry >= 6) {
       HANDLE hMutex = CreateMutex(NULL, TRUE, L"NovaDeployerExclusiveMutex");
-      // 只数当前 Windows 会话里 Nova 安装目录的 NovaServer.exe（兼容多账户切换 #1533）。
+      // 只数当前 Windows 会话里 Nova 安装目录的 NovaServer.exe（兼容多账户切换
+      // #1533）。
       const std::wstring own_server = _GetRootDir() + L"\\NovaServer.exe";
       DWORD mySessionId = 0;
       const BOOL hasMySession =
@@ -521,7 +523,8 @@ bool WeaselTSF::_EnsureServerConnected() {
         com_ptr<WeaselTSF> self(this);
         std::thread th([dir, self]() {
           try {
-            // Directly spawn NovaServer.exe broken away from host/Steam Job Object (#1693).
+            // Directly spawn NovaServer.exe broken away from host/Steam Job
+            // Object (#1693).
             std::wstring exe = dir + L"\\NovaServer.exe";
             std::wstring cmd = L"\"" + exe + L"\"";
             STARTUPINFOW si = {};
@@ -529,21 +532,20 @@ bool WeaselTSF::_EnsureServerConnected() {
             PROCESS_INFORMATION pi = {};
             BOOL started = CreateProcessW(
                 exe.c_str(), &cmd[0], NULL, NULL, FALSE,
-                CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS |
-                    CREATE_NO_WINDOW,
+                CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NO_WINDOW,
                 NULL, dir.c_str(), &si, &pi);
             if (!started) {
-              started = CreateProcessW(
-                  exe.c_str(), &cmd[0], NULL, NULL, FALSE,
-                  DETACHED_PROCESS | CREATE_NO_WINDOW, NULL, dir.c_str(), &si,
-                  &pi);
+              started = CreateProcessW(exe.c_str(), &cmd[0], NULL, NULL, FALSE,
+                                       DETACHED_PROCESS | CREATE_NO_WINDOW,
+                                       NULL, dir.c_str(), &si, &pi);
             }
             if (started) {
               CloseHandle(pi.hThread);
               CloseHandle(pi.hProcess);
             } else {
-              ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
-                            NULL, dir.c_str(), SW_HIDE);
+              ShellExecuteW(NULL, L"open",
+                            (dir + L"\\start_service.bat").c_str(), NULL,
+                            dir.c_str(), SW_HIDE);
             }
             // wait 500ms, then reconnect
             std::this_thread::sleep_for(std::chrono::milliseconds(500));

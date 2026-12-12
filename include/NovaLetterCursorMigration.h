@@ -7,7 +7,8 @@
 
 namespace nova {
 
-// nullopt means the DWORD was absent (or could not be read), never a getter default.
+// nullopt means the DWORD was absent (or could not be read), never a getter
+// default.
 struct LegacyLetterCursorSettings {
   std::optional<std::uint32_t> modifier;
   std::optional<std::uint32_t> mode;
@@ -38,9 +39,15 @@ inline LetterCursorMigrationResult MergeLegacyLetterCursorSettings(
 
   if (legacy.modifier) {
     switch (*legacy.modifier) {
-      case 0: insert("modifier", "off"); break;
-      case 4: insert("modifier", "ctrl"); break;
-      case 8: insert("modifier", "alt"); break;
+      case 0:
+        insert("modifier", "off");
+        break;
+      case 4:
+        insert("modifier", "ctrl");
+        break;
+      case 8:
+        insert("modifier", "alt");
+        break;
       case 12:
         result.legacy_ctrl_alt_disabled = insert("modifier", "off");
         break;
@@ -53,7 +60,8 @@ inline LetterCursorMigrationResult MergeLegacyLetterCursorSettings(
   if (legacy.scope && *legacy.scope <= 1)
     insert("scope", *legacy.scope == 0 ? "matched" : "all");
 
-  // An explicit Hook DWORD takes precedence; Priority only supplies a missing Hook.
+  // An explicit Hook DWORD takes precedence; Priority only supplies a missing
+  // Hook.
   const auto hook = legacy.hook ? legacy.hook : legacy.priority;
   if (hook && *hook <= 1)
     insert("hook", *hook == 0 ? "false" : "true");
@@ -64,12 +72,14 @@ inline LetterCursorMigrationResult MergeLegacyLetterCursorSettings(
 // enabled must mean this installed, usable plugin is in the selected hook list.
 // No legacy values means no file; remaining defaults belong to the manifest.
 inline LetterCursorMigrationResult MigrateLetterCursorSettings(
-    const std::filesystem::path& userRoot, bool enabled,
+    const std::filesystem::path& userRoot,
+    bool enabled,
     const LegacyLetterCursorSettings& legacy) {
   if (!enabled || userRoot.empty())
     return {};
   auto result = MergeLegacyLetterCursorSettings(
-      nova_plugins::load_plugin_settings(userRoot, "keymap-letter-cursor"), legacy);
+      nova_plugins::load_plugin_settings(userRoot, "keymap-letter-cursor"),
+      legacy);
   if (result.changed)
     result.saved = nova_plugins::save_plugin_settings(
         userRoot, "keymap-letter-cursor", result.values);
@@ -96,11 +106,12 @@ inline LegacyLetterCursorSettings ReadLegacyLetterCursorSettings() {
 }
 
 inline LetterCursorMigrationResult MigrateLetterCursorSettings(
-    const std::filesystem::path& userRoot, bool enabled) {
+    const std::filesystem::path& userRoot,
+    bool enabled) {
   if (!enabled || userRoot.empty())
     return {};
   return MigrateLetterCursorSettings(userRoot, enabled,
-                                    ReadLegacyLetterCursorSettings());
+                                     ReadLegacyLetterCursorSettings());
 }
 
 }  // namespace nova

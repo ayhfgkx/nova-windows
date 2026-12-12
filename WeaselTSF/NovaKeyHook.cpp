@@ -13,7 +13,8 @@
 //   2. 修饰键边沿也由钩子吞掉 —— 对方(AHK)在条件热键的条件变化时会重装自己的
 //      键盘钩子从而排到链首;我们吞掉修饰键,对方就看不到这个修饰键,条件不会变,
 //      也就不会重装,我们就永久保持链首。
-//   3. 每次修饰键按下时同步重装(Unhook + SetWindowsHookEx) —— 低层钩子按安装顺序
+//   3. 每次修饰键按下时同步重装(Unhook + SetWindowsHookEx) ——
+//   低层钩子按安装顺序
 //      的逆序调用,重装一次才能抢回链首;对同一个 hook proc 重复 SetWindowsHookEx
 //      不会改变链位置,所以必须先卸再装。
 #include <cstdio>
@@ -124,8 +125,8 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   event.extended = (key->flags & LLKHF_EXTENDED) != 0;
   event.keyUp = (key->flags & LLKHF_UP) != 0;
   event.repeat = event.vk >= 'A' && event.vk <= 'Z' &&
-      (g_held_letters.load(std::memory_order_relaxed) &
-       (1u << (event.vk - 'A'))) != 0;
+                 (g_held_letters.load(std::memory_order_relaxed) &
+                  (1u << (event.vk - 'A'))) != 0;
   TrackModifier(event.vk, event.extended, event.keyUp);
   event.physical = g_physical.load(std::memory_order_relaxed);
 
@@ -366,8 +367,11 @@ void Stop() {
   g_thread_id = 0;
 }
 
-void UpdateArmed(bool armed, unsigned configuredModifier, unsigned scope,
-                 unsigned candidateMask, bool enabled) {
+void UpdateArmed(bool armed,
+                 unsigned configuredModifier,
+                 unsigned scope,
+                 unsigned candidateMask,
+                 bool enabled) {
   g_enabled.store(enabled, std::memory_order_relaxed);
   armed = armed && enabled;
   g_state.configured.store(configuredModifier, std::memory_order_relaxed);

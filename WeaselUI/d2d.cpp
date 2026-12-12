@@ -140,7 +140,8 @@ HRESULT DeviceResources::EnsureInitialized() {
       DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory2),
       reinterpret_cast<IUnknown**>(m_pWriteFactory.ReleaseAndGetAddressOf()));
   if (FAILED(hr)) {
-    // FontCache 服务停用或跨进程通道异常时，SHARED 工厂会失败；回退到进程内 ISOLATED 工厂。
+    // FontCache 服务停用或跨进程通道异常时，SHARED 工厂会失败；回退到进程内
+    // ISOLATED 工厂。
     nova_diag::LogIfChanged(
         "d2d.DWriteCreateFactory.SHARED",
         nova_diag::Format("failed hr=0x%08lX, retrying isolated", hr));
@@ -153,7 +154,8 @@ HRESULT DeviceResources::EnsureInitialized() {
       return hr;
     }
   }
-  // WIC 仅用于加载自定义皮肤图标（LoadIconToD2DBitmap 已判空），失败不应阻断整个候选框渲染。
+  // WIC 仅用于加载自定义皮肤图标（LoadIconToD2DBitmap
+  // 已判空），失败不应阻断整个候选框渲染。
   HRESULT wic_hr =
       CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
                        IID_PPV_ARGS(wicFactory.ReleaseAndGetAddressOf()));
@@ -175,14 +177,13 @@ void DeviceResources::Reset() {
   // without its factory, which the D2D debug layer (d2d1debug3.dll) reports
   // as an outstanding object and answers with a DebugBreak() that kills the
   // whole host process.
-  SafeReleaseAll(d2Device,        // child of d2Factory
-                 d2Factory,       // parent of d2Device
-                 dcompDevice,     // child of dxgiDevice
-                 m_pWriteFactory,
-                 wicFactory,
-                 dxgiDevice,      // parent of d2Device / dcompDevice
-                 dxFactory,       // parent of the swap chains
-                 direct3dDevice); // root
+  SafeReleaseAll(d2Device,     // child of d2Factory
+                 d2Factory,    // parent of d2Device
+                 dcompDevice,  // child of dxgiDevice
+                 m_pWriteFactory, wicFactory,
+                 dxgiDevice,       // parent of d2Device / dcompDevice
+                 dxFactory,        // parent of the swap chains
+                 direct3dDevice);  // root
   initialized = false;
 }
 
@@ -208,17 +209,17 @@ void D2D::ReleaseDeviceDependentObjects() {
   // bitmap alive
   if (dc)
     dc->SetTarget(nullptr);
-  SafeReleaseAll(m_pBrush,         // child of dc
-                 cachedIconBitmap, // child of dc
-                 blurEffect,       // child of dc
-                 blurBitmap,       // child of blurRenderTarget
-                 blurRenderTarget, // child of dc
-                 bitmap,           // child of dc
-                 surface,          // child of swapChain
-                 dc,               // child of d2Device
-                 swapChain,        // child of dxgiDevice / dxFactory
-                 visual,           // child of dcompDevice
-                 target);          // child of dcompDevice
+  SafeReleaseAll(m_pBrush,          // child of dc
+                 cachedIconBitmap,  // child of dc
+                 blurEffect,        // child of dc
+                 blurBitmap,        // child of blurRenderTarget
+                 blurRenderTarget,  // child of dc
+                 bitmap,            // child of dc
+                 surface,           // child of swapChain
+                 dc,                // child of d2Device
+                 swapChain,         // child of dxgiDevice / dxFactory
+                 visual,            // child of dcompDevice
+                 target);           // child of dcompDevice
   cachedIcon = nullptr;
 }
 
@@ -276,12 +277,11 @@ D2D::~D2D() {
     for (auto& kv : textFormatCache)
       DetachWithoutRelease(kv.second.format);
     textFormatCache.clear();
-    DetachAllWithoutRelease(direct3dDevice, dxgiDevice, dxFactory, swapChain,
-                            d2Factory, d2Device, dc, surface, bitmap,
-                            dcompDevice, target, visual, pPreeditFormat,
-                            pLabelFormat, pTextFormat, pCommentFormat,
-                            m_pWriteFactory, m_pBrush, cachedIconBitmap,
-                            blurEffect, blurBitmap, blurRenderTarget);
+    DetachAllWithoutRelease(
+        direct3dDevice, dxgiDevice, dxFactory, swapChain, d2Factory, d2Device,
+        dc, surface, bitmap, dcompDevice, target, visual, pPreeditFormat,
+        pLabelFormat, pTextFormat, pCommentFormat, m_pWriteFactory, m_pBrush,
+        cachedIconBitmap, blurEffect, blurBitmap, blurRenderTarget);
     return;
   }
   // The cached text formats are children of the write factory: drop them
@@ -294,28 +294,27 @@ D2D::~D2D() {
   // Dependency order: every child object is released before its parent.
   // SafeReleaseAll releases left to right, so the list order is the
   // release order.
-  SafeReleaseAll(m_pBrush,           // child of dc
-                 cachedIconBitmap,   // child of dc
-                 blurEffect,         // child of dc
-                 blurBitmap,         // child of blurRenderTarget
-                 blurRenderTarget,   // child of dc
-                 bitmap,             // child of dc
-                 surface,            // child of swapChain
-                 dc,                 // child of d2Device
-                 pPreeditFormat,     // child of m_pWriteFactory
-                 pLabelFormat,       // child of m_pWriteFactory
-                 pTextFormat,        // child of m_pWriteFactory
-                 pCommentFormat,     // child of m_pWriteFactory
-                 swapChain,          // child of dxgiDevice / dxFactory
-                 visual,             // child of dcompDevice
-                 target,             // child of dcompDevice
-                 d2Device,           // child of d2Factory
-                 d2Factory,          // parent of d2Device
-                 dcompDevice,        // child of dxgiDevice
+  SafeReleaseAll(m_pBrush,          // child of dc
+                 cachedIconBitmap,  // child of dc
+                 blurEffect,        // child of dc
+                 blurBitmap,        // child of blurRenderTarget
+                 blurRenderTarget,  // child of dc
+                 bitmap,            // child of dc
+                 surface,           // child of swapChain
+                 dc,                // child of d2Device
+                 pPreeditFormat,    // child of m_pWriteFactory
+                 pLabelFormat,      // child of m_pWriteFactory
+                 pTextFormat,       // child of m_pWriteFactory
+                 pCommentFormat,    // child of m_pWriteFactory
+                 swapChain,         // child of dxgiDevice / dxFactory
+                 visual,            // child of dcompDevice
+                 target,            // child of dcompDevice
+                 d2Device,          // child of d2Factory
+                 d2Factory,         // parent of d2Device
+                 dcompDevice,       // child of dxgiDevice
                  m_pWriteFactory,
-                 dxgiDevice,         // child of direct3dDevice
-                 dxFactory,
-                 direct3dDevice);
+                 dxgiDevice,  // child of direct3dDevice
+                 dxFactory, direct3dDevice);
 }
 
 void D2D::InitDirect2D() {
@@ -334,7 +333,8 @@ void D2D::InitDirect2D() {
   HRESULT hr = DeviceResources::Get().EnsureInitialized();
   if (FAILED(hr)) {
     DEBUG << "EnsureInitialized failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.EnsureInitialized", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.EnsureInitialized",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
 
@@ -385,7 +385,8 @@ void D2D::InitDirect2D() {
       swapChain.ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     DEBUG << "CreateSwapChainForComposition failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.CreateSwapChainForComposition", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.CreateSwapChainForComposition",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
 
@@ -395,7 +396,8 @@ void D2D::InitDirect2D() {
       reinterpret_cast<void**>(surface.ReleaseAndGetAddressOf()));
   if (FAILED(hr)) {
     DEBUG << "GetBuffer failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.GetBuffer", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.GetBuffer",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   // Create a Direct2D bitmap that points to the swap chain surface
@@ -408,7 +410,8 @@ void D2D::InitDirect2D() {
                                        bitmap.ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     DEBUG << "CreateBitmapFromDxgiSurface failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.CreateBitmapFromDxgiSurface", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.CreateBitmapFromDxgiSurface",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   // Point the device context to the bitmap for rendering
@@ -420,31 +423,36 @@ void D2D::InitDirect2D() {
                                         target.ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     DEBUG << "CreateTargetForHwnd failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.CreateTargetForHwnd", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.CreateTargetForHwnd",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   hr = dcompDevice->CreateVisual(visual.ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     DEBUG << "CreateVisual failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.CreateVisual", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.CreateVisual",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   hr = visual->SetContent(swapChain.Get());
   if (FAILED(hr)) {
     DEBUG << "SetContent failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.SetContent", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.SetContent",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   hr = target->SetRoot(visual.Get());
   if (FAILED(hr)) {
     DEBUG << "SetRoot failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.SetRoot", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.SetRoot",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   hr = dcompDevice->Commit();
   if (FAILED(hr)) {
     DEBUG << "Commit failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.Commit", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.Commit",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   // create or reuse brush from cache
@@ -452,13 +460,14 @@ void D2D::InitDirect2D() {
   hr = dc->CreateSolidColorBrush(brushColor, m_pBrush.ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     DEBUG << "CreateSolidColorBrush failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.CreateSolidColorBrush", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.CreateSolidColorBrush",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
-  nova_diag::LogIfChanged("d2d.InitDirect2D", "ok",
-                          nova_diag::Format("hwnd=0x%p size=%ux%u", m_hWnd,
-                                            description.Width,
-                                            description.Height));
+  nova_diag::LogIfChanged(
+      "d2d.InitDirect2D", "ok",
+      nova_diag::Format("hwnd=0x%p size=%ux%u", m_hWnd, description.Width,
+                        description.Height));
 }
 
 bool D2D::OnResize(UINT width, UINT height) {
@@ -1189,7 +1198,8 @@ HRESULT D2D::FillGeometry(const CRect& rect,
       hr = dc->CreateCompatibleRenderTarget(&blurRenderTarget);
       if (FAILED(hr)) {
         DEBUG << "CreateCompatibleRenderTarget failed: " << HRESULTToString(hr);
-        nova_diag::LogIfChanged("d2d.CreateCompatibleRenderTarget", nova_diag::Format("failed hr=0x%08lX", hr));
+        nova_diag::LogIfChanged("d2d.CreateCompatibleRenderTarget",
+                                nova_diag::Format("failed hr=0x%08lX", hr));
         return hr;
       }
     }
@@ -1198,7 +1208,8 @@ HRESULT D2D::FillGeometry(const CRect& rect,
       hr = blurRenderTarget->GetBitmap(&blurBitmap);
       if (FAILED(hr)) {
         DEBUG << "GetBitmap failed: " << HRESULTToString(hr);
-        nova_diag::LogIfChanged("d2d.GetBitmap", nova_diag::Format("failed hr=0x%08lX", hr));
+        nova_diag::LogIfChanged("d2d.GetBitmap",
+                                nova_diag::Format("failed hr=0x%08lX", hr));
         return hr;
       }
     }
@@ -1223,7 +1234,8 @@ HRESULT D2D::FillGeometry(const CRect& rect,
     hr = CreateRoundedRectanglePath(rect, radius, roundInfo, pGeometry);
     if (FAILED(hr)) {
       DEBUG << "CreateRoundedRectanglePath failed: " << HRESULTToString(hr);
-      nova_diag::LogIfChanged("d2d.CreateRoundedRectanglePath", nova_diag::Format("failed hr=0x%08lX", hr));
+      nova_diag::LogIfChanged("d2d.CreateRoundedRectanglePath",
+                              nova_diag::Format("failed hr=0x%08lX", hr));
       return hr;
     }
     dc->FillGeometry(pGeometry.Get(), m_pBrush.Get());

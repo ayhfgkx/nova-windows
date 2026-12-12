@@ -62,7 +62,7 @@ aux/typo 的候选保护与 add_alts 拒绝逻辑保留；作者关于 aux/typo�
 
 用户已选择 CI，运行：[48984315396](https://github.com/ayhfgkx/nova-windows/actions/runs/48984315396)，对应 Windows SHA `29082eae1758e2d350e8bb269ac93dcd74c225d6`。仓库由 hhuimie 迁至 ayhfgkx，旧 origin 重定向推送成功，用户名变化没有阻碍源码检出或数据准备。不要用此前 1.0.5.16 的绿色记录代替本次结果。
 
-已合入的是正式 v1.0.6 标签 `ebfff51`（合并 `c87b973`），不是此刻上游最新分支。最后核对 upstream/nova 已前进 3 提交至 `bf28279dbc2d22ad2af0d359e820367a8be47669`：README、53 文件统一格式、官方 CI 插件门禁调整。尚未合入；本次出包仍锁定已验证基线，不在运行途中混入大面积格式变更。fork 首页默认分支与功能分支也不能混为一谈。
+用户再次指出应先同步上游，已纠正出包顺序：在正式 v1.0.6 标签 `ebfff51`（历史合并 `c87b973`）之上，合入最新 upstream/nova `bf28279dbc2d22ad2af0d359e820367a8be47669` 的 3 个提交（README、53 文件统一格式、官方 CI 插件门禁）。唯一显式冲突为 NovaData 的 key_capture 字段与上游换行重叠，保留字段并采用上游格式；其余自动合并后复核。严格 ordinary callback 对拍基线改为这个完整 SHA，未放宽比较。使用上游 clang-format 18.1.8 校正本地增量，完整既有 lint 范围 dry-run 通过；合并后数据15项（3跳过）、stage17项、全部源码门禁通过，ordinary/route/boundary/trace 双架构编译运行及五个TSF生产单元+D2D双架构语法检查通过。完整构建/安装/UI须等待同步后新CI，不沿用旧基线绿灯。fork 首页默认分支与功能分支不能混为一谈；共享Lua仍固定正式1.0.6对应834ce7d加导航补丁。
 
 实际暂存产物接已装 Rime DLL/GPT-2 的追加验收为 **6157 / 0**，证据 [stdout](build/letter-cursor-plugin-engine/run-20261212-221016-242691/stdout.log)。
 

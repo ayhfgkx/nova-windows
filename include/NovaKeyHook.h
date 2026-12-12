@@ -16,7 +16,8 @@
 //
 // 所有权划分:
 //   * 修饰键边沿:钩子吞(应用看不到 Alt,不会弹菜单栏)。TSF 层不再处理这条边沿。
-//   * 字母:钩子吞,并用自定义消息请 UI 线程执行跳转(TSF 上下文只能在 UI 线程操作)。
+//   * 字母:钩子吞,并用自定义消息请 UI 线程执行跳转(TSF 上下文只能在 UI
+//   线程操作)。
 //   * 字母不是目标(接管范围=0 且不在候选集合里):钩子放行,交给 TSF 层按原有逻辑
 //     补注入整条快捷键,应用不会收到裸字母。
 //
@@ -65,8 +66,11 @@ bool Start();
 void Stop();
 
 // 发布武装状态(任意线程调用,只写原子)。
-void UpdateArmed(bool armed, unsigned configuredModifier, unsigned scope,
-                 unsigned candidateMask, bool enabled = false);
+void UpdateArmed(bool armed,
+                 unsigned configuredModifier,
+                 unsigned scope,
+                 unsigned candidateMask,
+                 bool enabled = false);
 
 // 武装状态下用户按下了配置的那个修饰键:装上/换手钩子,并把该修饰键记进钩子
 // 自己的按键状态机(装钩子时异步键状态可能还没更新)。
@@ -88,7 +92,7 @@ struct Decision {
   bool letter = false;
   bool release = false;
   bool chord = false;
-  bool edge = false;   // 修饰键边沿(吞掉它,对方就看不到这个修饰键)
+  bool edge = false;  // 修饰键边沿(吞掉它,对方就看不到这个修饰键)
   int index = -1;
   unsigned modifier = 0;
 };

@@ -121,7 +121,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
                        BOOL endUI = TRUE);
   BOOL _ShowInlinePreedit(com_ptr<ITfContext> pContext,
                           const std::shared_ptr<weasel::Context> context);
-  void _UpdateComposition(com_ptr<ITfContext> pContext, bool keyboardInput = false);
+  void _UpdateComposition(com_ptr<ITfContext> pContext,
+                          bool keyboardInput = false);
   void _ShowPendingInlinePreedit(com_ptr<ITfContext> pContext);
   // Synchronous atomic transaction helpers operating directly on an active
   // DoEditSession(ec) write lock (eliminates nested async edit-session races).
@@ -225,16 +226,22 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _UninitPreservedKey();
   void _RefreshLetterJumpPreservedKeys();
   const std::array<bool, 26>& _LetterJumpLetters() const;
-  void _DispatchLetterJump(ITfContext* pContext, WPARAM key, LPARAM keyInfo,
-                            const char* tracePhase);
+  void _DispatchLetterJump(ITfContext* pContext,
+                           WPARAM key,
+                           LPARAM keyInfo,
+                           const char* tracePhase);
   bool _LetterJumpAuthorized(ITfContext* pContext);
   bool _LetterJumpArmed();
   unsigned _LetterJumpPhysicalModifiers();
-  bool _RouteLetterJumpKey(ITfContext* pContext, WPARAM wParam,
-                           LPARAM lParam, BOOL* pfEaten, bool realEvent);
-  // Nova 补注入：把一条完整的快捷键（修饰键 down → 键 down → 键 up → 修饰键 up）
-  // 用 SendInput 送回应用。一批之内自平衡，不给应用留下按住的修饰键。
-  void _NovaSendChord(const std::vector<nova::tsf::LetterJumpChordEvent>& events);
+  bool _RouteLetterJumpKey(ITfContext* pContext,
+                           WPARAM wParam,
+                           LPARAM lParam,
+                           BOOL* pfEaten,
+                           bool realEvent);
+  // Nova 补注入：把一条完整的快捷键（修饰键 down → 键 down → 键 up → 修饰键
+  // up） 用 SendInput 送回应用。一批之内自平衡，不给应用留下按住的修饰键。
+  void _NovaSendChord(
+      const std::vector<nova::tsf::LetterJumpChordEvent>& events);
 
   BOOL _InitLanguageBar();
   void _UninitLanguageBar();
@@ -285,8 +292,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   std::array<bool, 26> _novaLetterJumpAppliedLetters = {};
   BOOL _novaLetterJumpRegistrationRetry = TRUE;
   // Nova 字母定位的修饰键边沿闩锁（六个 vk：Ctrl/Alt 各左右两侧）。
-  // 槽位编号 = vk 序号（Ctrl: 0/1/2，Alt: 3/4/5）× extended 位（0=左/通用，1=右），
-  // 共 12 组；每个 (vk, extended) 组合各自独立记录，
+  // 槽位编号 = vk 序号（Ctrl: 0/1/2，Alt: 3/4/5）× extended
+  // 位（0=左/通用，1=右）， 共 12 组；每个 (vk, extended) 组合各自独立记录，
   // 所以「左 Ctrl 的 down」永远不会被「右 Ctrl 的 up」配对吃掉。
   // _novaModifierEdgeBypass 为真表示：这一次按下已经被输入法吞掉
   // （应用看不到它的 down/up），因此配对的 up 也必须由输入法吞掉。
@@ -305,15 +312,16 @@ class WeaselTSF : public ITfTextInputProcessorEx,
     unsigned candidateMask = 0;
     bool operator==(const LetterJumpHookState& other) const {
       return armed == other.armed && enabled == other.enabled &&
-             configured == other.configured &&
-             scope == other.scope && candidateMask == other.candidateMask;
+             configured == other.configured && scope == other.scope &&
+             candidateMask == other.candidateMask;
     }
   };
   void _RefreshLetterJumpKeyHook();
   // 钩子吞掉字母后,钩子线程用自定义消息请 UI 线程执行跳转(TSF 上下文只能在
   // UI 线程操作)。
   void _NovaLetterJumpChord(int letterIndex);
-  static LRESULT CALLBACK _NovaLetterJumpWindowProc(HWND hwnd, UINT message,
+  static LRESULT CALLBACK _NovaLetterJumpWindowProc(HWND hwnd,
+                                                    UINT message,
                                                     WPARAM wParam,
                                                     LPARAM lParam);
   HWND _novaLetterJumpWindow = nullptr;
