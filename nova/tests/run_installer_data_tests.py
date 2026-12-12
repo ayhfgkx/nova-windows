@@ -18,6 +18,33 @@ focus_spec.loader.exec_module(focus_patch)
 
 
 class InstallerDataTests(unittest.TestCase):
+    def test_numeric_plugin_build_version(self):
+        import os
+        import subprocess
+        build = (SOURCE.parent / "build.bat").read_text(encoding="utf-8")
+        block = build.split('set "R=%NOVA_ROOT%"', 1)[0]
+        self.assertLess(block.index("if defined NOVA_VI_VERSION"), block.index("if defined NOVA_VERSION"))
+        if os.name != "nt":
+            return
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "version.bat"
+            script.write_bytes(("@echo off" + chr(10) + "setlocal" + chr(10) + block +
+                                "echo %NOVA_APP_VERSION%" + chr(10)).replace(chr(10), chr(13) + chr(10)).encode("ascii"))
+            for app, numeric, package, expected in (
+                (None, "1.0.6.1", "1.0.6.1-letter-cursor", "1.0.6.1"),
+                ("1.0.6", "1.0.6.1", "1.0.6.1-letter-cursor", "1.0.6"),
+                (None, None, "1.0.6", "1.0.6"),
+                (None, None, None, "1.0.6"),
+            ):
+                env = {k: v for k, v in os.environ.items() if k.upper() not in
+                       ("NOVA_APP_VERSION", "NOVA_VI_VERSION", "NOVA_VERSION")}
+                for key, value in (("NOVA_APP_VERSION", app), ("NOVA_VI_VERSION", numeric), ("NOVA_VERSION", package)):
+                    if value is not None:
+                        env[key] = value
+                result = subprocess.run(["cmd.exe", "/d", "/c", str(script)], env=env,
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(expected, result.stdout.strip())
+
     def test_syllable_focus_patch_is_exact_and_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

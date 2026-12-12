@@ -2,7 +2,7 @@
 
 ## 当前结论
 
-已在官方 v1.0.6 源码基线上接通插件优先实现。**这是源码与插件包交付，不是已经完整编译/安装验收的发行版。原版 1.0.6 不含新增导航桥，单装插件不能启用功能。** 未推送远端、提交真实 PR 或安装到本机。
+已在官方 v1.0.6 源码基线上接通插件优先实现。**这是源码与插件包交付，不是已经完整编译/安装验收的发行版。原版 1.0.6 不含新增导航桥，单装插件不能启用功能。** Windows 实现已提交并推送 `29082ea` 到 fork 功能分支；未提交真实上游 PR 或安装到本机。
 
 用户约束：
 - “能插件做的就插件做, 不能插件做的才合并到主程序pr”。
@@ -19,7 +19,7 @@
 | Windows 宿主 PR | [快照解析](include/NovaKeyCapture.h)、[旧配置迁移](include/NovaLetterCursorMigration.h)、TSF/IPC/server 接线 | 原键交给 Lua，验证并转送插件接管快照，维护修饰键所有权、回放、可选普通钩子及生命周期 |
 | 分支构建配套 | [共享补丁](nova/patches/shared-navigation.patch)、[运行时暂存](nova/win-setup/stage_navigation_runtime.py)、[CI](.github/workflows/nova-installer.yml) | 固定官方 1.0.6 静态数据载体，补丁化共享 Lua，携带插件与来源回执 |
 
-基线：Windows `ebfff516a1b22947bf555afb5b4b587796f123c7`；共享 `834ce7de64f49086585a72f4ec306c12dda0a91a`；插件 `ca466f336d9fbe7509aa6feacc4a0a79ce0cb88e`。Windows 已有合并提交 `c87b973`，本轮实现仍为工作区改动；旧 stash 保持不动。
+基线：Windows `ebfff516a1b22947bf555afb5b4b587796f123c7`；共享 `834ce7de64f49086585a72f4ec306c12dda0a91a`；插件 `ca466f336d9fbe7509aa6feacc4a0a79ce0cb88e`。Windows 已有合并提交 `c87b973`，本轮 Windows 实现提交为 `29082ea`，共享与插件独立工作树仍保留未提交改动；Windows 提交已携带共享补丁和密封插件。旧 stash 保持不动。
 
 官方 Vim 插件提供静态键位映射；动态按字母查找使用 hook，复用相同的“插件决定行为、宿主执行动作”边界。主程序不再在 `rime_api->process_key` 前调用旧 `HandleLetterJump`；目标掩码和落点均来自插件。旧原生定位头文件/历史测试不代表新生产路径，准备真实上游 PR 时应按上述范围选取，不能把整个历史分支差异不加区分地提交。
 
@@ -50,13 +50,21 @@ aux/typo 的候选保护与 add_alts 拒绝逻辑保留；作者关于 aux/typo�
 | D2D 既有合并残留 | 清理重复 InitDirect2D/Reset/debug 初始化，恢复释放前 loader-lock 守卫；源码契约及生产 d2d.cpp 双架构语法编译通过（有既有警告）；运行时 harness x64 编译通过但启动被 WinError 5 拒绝，未运行，不绕过 |
 | 插件密封及字节一致性 | 官方 checker 通过，插件源码与 Windows 随包副本逐文件 SHA256 相同；定向 -text 属性防止 Git 改写密封字节 |
 | 最终独立离线 stage | **提权后通过**：真实固定版本隔离 checkout，两次 stage，29 Lua/3 插件文件；回执字节及写入元数据幂等，模型/字典哨兵保留，原安装 Lua 哈希/写入元数据未变（atime 因读取变化） |
-| 完整 Windows/安装/UI | **未验证**：本机缺 Boost 完整构建依赖；CI/hosted settings smoke 已接线，尚未运行远端 |
+| 完整 Windows/安装/UI | **验收进行中**：CI 48984315396 已通过 source-tests、正式数据准备、x64 TSF/边界/D2D/钩子回归，首轮完整编译因带后缀安装包版本被传入数字运行时版本检查而失败；已分离 NOVA_APP_VERSION=1.0.6.1 与包名，补批处理覆盖/回退测试，待重新CI；引擎/打包/安装/UI 未通过 |
 
 最终真实引擎证据：[stdout](build/letter-cursor-plugin-engine/run-20261212-214919-114061/stdout.log)、[运行时哈希](build/letter-cursor-plugin-engine/run-20261212-214919-114061/runtime-sha256.json)、[Lua 哈希](build/letter-cursor-plugin-engine/run-20261212-214919-114061/current-lua-sha256.json)。安装目录只作读取；runner 校验 DLL 哈希及数据文件大小/写入时间不变，不宣称所有 NTFS 元数据不变（读取可更新 atime）。
 
 离线 stage 最新通过证据：[验收汇总](build/stage-final/evidence-20261212-220848-718619/summary.json)。第一次获准执行后在工作区 CRLF 与隔离 checkout LF 的逐字节比较处失败；修正为仅源码比较允许 CRLF→LF，仍记录原始哈希，暂存对隔离源码、密封插件及回执均逐字节验证，随后再次获准执行并通过两次幂等。CI 在两套 checkout 之前固定 core.autocrlf=false。旧权限失败记录仍保留为历史，不代表当前 stage 状态。本验收以已安装数据的 Lua 副本作载体及模型/字典哨兵，不等于已验证正式安装器的抽取、完整模型复制或完整主程序构建。变异测试早轮 x64 拒绝 11 个突变，后续被 WinError 5 中断；不声称完整最终变异矩阵通过。
 
 本轮最终检查额外修复了旧合并的 [D2D 残留](WeaselUI/d2d.cpp) 和 [对应契约](nova/tests/run_d2d_lifetime_test.py)，这属于历史分支稳定性修复，应与最小导航宿主 PR 分开。数据准备及 [安装烟测](nova/tests/installer_smoke.ps1) 已改为正式 1.0.6 的 codes.tsv 名称，normalizer 仍兼容旧 aux.tsv→_aux.tsv，且不重写 manifest。独立复核子代理多次异常结束，除已确认并修复的辅助码准备问题外，不将其余未完成复核算成独立审核通过；最终差异由主代理审阅。
+
+## 远端构建及上游同步范围
+
+用户已选择 CI，运行：[48984315396](https://github.com/ayhfgkx/nova-windows/actions/runs/48984315396)，对应 Windows SHA `29082eae1758e2d350e8bb269ac93dcd74c225d6`。仓库由 hhuimie 迁至 ayhfgkx，旧 origin 重定向推送成功，用户名变化没有阻碍源码检出或数据准备。不要用此前 1.0.5.16 的绿色记录代替本次结果。
+
+已合入的是正式 v1.0.6 标签 `ebfff51`（合并 `c87b973`），不是此刻上游最新分支。最后核对 upstream/nova 已前进 3 提交至 `bf28279dbc2d22ad2af0d359e820367a8be47669`：README、53 文件统一格式、官方 CI 插件门禁调整。尚未合入；本次出包仍锁定已验证基线，不在运行途中混入大面积格式变更。fork 首页默认分支与功能分支也不能混为一谈。
+
+实际暂存产物接已装 Rime DLL/GPT-2 的追加验收为 **6157 / 0**，证据 [stdout](build/letter-cursor-plugin-engine/run-20261212-221016-242691/stdout.log)。
 
 ## 重现核心测试
 
