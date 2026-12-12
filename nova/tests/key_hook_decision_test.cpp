@@ -80,14 +80,14 @@ int main() {
     Check("altgr: passes", !Decide(Key('W', false, ctrl | alt | kAltGr), s, 0).swallow);
   }
 
-  // 6. scope=0 集合外的字母放行;scope=1 全部吞,但集合外只吞不动作
+  // 6. scope=0 集合外放行；scope=1 全部交给插件决定无目标行为
   {
     Snapshot s0; MakeState(s0, true, ctrl, 0, maskW);
     Check("scope0: letter outside set passes", !Decide(Key('Y', false, ctrl), s0, 0).swallow);
     Snapshot s1; MakeState(s1, true, ctrl, 1, maskW);
     Decision d = Decide(Key('Y', false, ctrl), s1, 0);
     Check("scope1: letter outside set swallowed", d.swallow);
-    Check("scope1: no chord action for miss", !d.chord);
+    Check("scope1: deliver miss to plugin policy", d.chord);
   }
 
   // 7. 修饰键边沿:配置的修饰键被吞(对方就看不到它),别的修饰键放行
@@ -116,11 +116,12 @@ int main() {
     Check("letter up is not a chord", !d.chord);
   }
 
-  // 9. 配置 Ctrl+Alt:字母要两条修饰键同时按下才吞
+  // 9. Ctrl/Alt 配置都不接管额外 Ctrl+Alt；该组合不由插件发布。
   {
-    Snapshot s; MakeState(s, true, ctrlAlt, 0, maskW);
-    Check("ctrl+alt: letter swallowed", Decide(Key('W', false, ctrlAlt), s, 0).swallow);
-    Check("ctrl+alt: ctrl only passes", !Decide(Key('W', false, ctrl), s, 0).swallow);
+    Snapshot s; MakeState(s, true, ctrl, 0, maskW);
+    Check("ctrl config: ctrl+alt passes", !Decide(Key('W', false, ctrlAlt), s, 0).swallow);
+    Snapshot sAlt; MakeState(sAlt, true, alt, 0, maskW);
+    Check("alt config: ctrl+alt passes", !Decide(Key('W', false, ctrlAlt), sAlt, 0).swallow);
     Check("ctrl+alt: extra shift passes",
           !Decide(Key('W', false, ctrlAlt | kShift), s, 0).swallow);
   }
@@ -140,7 +141,7 @@ int main() {
   if (g_failures == 0) {
     std::printf("PASS: key hook decision covers armed/unarmed, exact modifier match, "
                 "AltGr, scope 0/1, modifier edges owned by the hook, release "
-                "pairing, Ctrl+Alt and left/right symmetry\n");
+                "pairing, extra Ctrl+Alt rejection and left/right symmetry\n");
     return 0;
   }
   std::printf("FAILED: %d checks\n", g_failures);

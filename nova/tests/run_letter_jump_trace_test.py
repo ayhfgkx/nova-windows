@@ -32,7 +32,6 @@ METHODS = {
 }
 HELPERS = {
     "LetterJumpGuid": r"GUID ",
-    "LetterJumpConfiguredModifier": r"unsigned ",
     "LetterJumpNativeModifiers": r"UINT ",
 }
 
@@ -118,7 +117,7 @@ def main():
         assert 'nova::trace::Decision("letter_held_branch"' in code
         assert 'nova::trace::Decision("not_a_letter"' in code
         assert "nova::trace::Dispatch(" in code
-        assert "nova::trace::DispatchSkipped(" in code
+        assert 'nova::trace::Composition("key_route_dispatch"' in code
         assert "nova::trace::Preserved(" in code
         assert "nova::trace::PreserveCounts(" in code
         assert "nova::trace::Focus(" in code

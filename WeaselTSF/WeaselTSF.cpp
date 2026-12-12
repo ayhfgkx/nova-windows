@@ -165,7 +165,6 @@ STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
       nova::keyhook::SetJumpWindow(_novaLetterJumpWindow);
     }
   }
-  nova::keyhook::Start();
   com_ptr<ITfDocumentMgr> pDocMgrFocus;
   _activateFlags = dwFlags;
 
@@ -234,16 +233,6 @@ ExitError:
 
 STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
   _novaLetterJumpHasFocus = TRUE;
-  std::wstring _ToggleImeOnOpenClose{};
-  RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Nova",
-                    L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);
-  _isToOpenClose = (_ToggleImeOnOpenClose == L"yes");
-  if (m_client.Echo()) {
-    m_client.ProcessKeyEvent(0);
-    weasel::ResponseParser parser(NULL, NULL, &_status, NULL, &_cand->style());
-    bool ok = m_client.GetResponseData(std::ref(parser));
-    if (ok)
-      _UpdateLanguageBar(_status);
   try {
     std::wstring _ToggleImeOnOpenClose{};
     RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Nova",
@@ -263,7 +252,6 @@ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
 }
 STDMETHODIMP WeaselTSF::OnKillThreadFocus() {
   _novaLetterJumpHasFocus = FALSE;
-  _AbortComposition();
   try {
     _AbortComposition();
   } catch (...) {
@@ -297,14 +285,13 @@ STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
     return S_OK;
   }
 
-  if (isActivated) {
-    _ShowLanguageBar(TRUE);
-    _UpdateLanguageBar(_status);
-  } else {
+  if (!isActivated) {
     _novaLetterJumpAborted = TRUE;
+    _novaKeyCapture = {};
+    _novaLetterJumpCandidates = {};
+    _RefreshLetterJumpKeyHook();
     _RefreshLetterJumpPreservedKeys();
-    _DeleteCandidateList();
-    _ShowLanguageBar(FALSE);
+  }
   try {
     if (isActivated) {
       _ShowLanguageBar(TRUE);

@@ -36,9 +36,18 @@ def normalize_data(root, check_only=False):
         text = manifest.read_text(encoding="utf-8-sig")
         if not re.search(r"^type:\s*aux\s*$", text, re.M):
             continue
-        match = re.search(r"^  aux\.tsv:\s*([a-fA-F0-9]{64})\s*$", text, re.M)
-        if not match:
-            raise ValueError(f"Missing auxiliary table digest: {manifest}")
+        matches = re.findall(r"^  (aux\.tsv|codes\.tsv):[ \t]*([a-fA-F0-9]{64})[ \t]*$", text, re.M)
+        if len(matches) != 1:
+            raise ValueError(f"Missing or ambiguous auxiliary table digest: {manifest}")
+        filename, expected = matches[0]
+        if filename == "codes.tsv":
+            table = manifest.parent / filename
+            if not stat.S_ISREG(regular(table).st_mode):
+                raise ValueError(f"Not a regular table: {table}")
+            data = table.read_bytes()
+            if not data or hashlib.sha256(data).hexdigest() != expected.lower():
+                raise ValueError(f"Auxiliary table digest mismatch: {table}")
+            continue
         old, safe = manifest.parent / "aux.tsv", manifest.parent / "_aux.tsv"
         # Enumerate names instead of probing AUX through ordinary Win32 APIs.
         names = {p.name: p for p in manifest.parent.iterdir()}
@@ -56,7 +65,7 @@ def normalize_data(root, check_only=False):
         if not stat.S_ISREG(regular(table).st_mode):
             raise ValueError(f"Not a regular table: {table}")
         data = table.read_bytes()
-        if not data or hashlib.sha256(data).hexdigest() != match[1].lower():
+        if not data or hashlib.sha256(data).hexdigest() != expected.lower():
             raise ValueError(f"Auxiliary table digest mismatch: {table}")
     for path in paths:
         if not windows_name(path.name) and path not in renames:

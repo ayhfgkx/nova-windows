@@ -111,29 +111,11 @@ HRESULT DeviceResources::EnsureInitialized() {
     nova_diag::LogIfChanged("d2d.CreateDXGIFactory2",
                             nova_diag::Format("failed hr=0x%08lX", hr));
     return hr;
-  // Do NOT raise the D2D debug level here. The D2D debug layer
-  // (d2d1debug3.dll) raises a DebugBreak() for any D2D object it still
-  // sees outstanding, and that break terminates the whole host process
-  // (the weasel panel is created inside the host app). Keep this at
-  // D2D1_DEBUG_LEVEL_NONE so the debug layer is never loaded.
-  D2D1_FACTORY_OPTIONS const options = {D2D1_DEBUG_LEVEL_NONE};
   }
-  D2D1_FACTORY_OPTIONS options = {
-#ifdef _DEBUG
-      D2D1_DEBUG_LEVEL_INFORMATION
-#else
-      D2D1_DEBUG_LEVEL_NONE
-#endif
-  };
+  // Debug-layer breaks must never terminate the host process.
+  D2D1_FACTORY_OPTIONS const options = {D2D1_DEBUG_LEVEL_NONE};
   hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, options,
                          d2Factory.ReleaseAndGetAddressOf());
-#ifdef _DEBUG
-  if (FAILED(hr)) {
-    options.debugLevel = D2D1_DEBUG_LEVEL_NONE;
-    hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, options,
-                           d2Factory.ReleaseAndGetAddressOf());
-  }
-#endif
   if (FAILED(hr)) {
     nova_diag::LogIfChanged("d2d.D2D1CreateFactory",
                             nova_diag::Format("failed hr=0x%08lX", hr));
@@ -185,6 +167,8 @@ HRESULT DeviceResources::EnsureInitialized() {
 }
 
 void DeviceResources::Reset() {
+  if (IsLoaderLockHeld())
+    return;
   // Release the shared device resources so they can be recreated.
   // The order is dependency order: a child object is always released before
   // its parent. Releasing d2Factory before d2Device leaves the device alive
@@ -199,11 +183,6 @@ void DeviceResources::Reset() {
                  dxgiDevice,      // parent of d2Device / dcompDevice
                  dxFactory,       // parent of the swap chains
                  direct3dDevice); // root
-  if (IsLoaderLockHeld())
-    return;
-  // release shared device resources so they can be recreated
-  SafeReleaseAll(direct3dDevice, dxgiDevice, dxFactory, d2Factory, d2Device,
-                 dcompDevice, m_pWriteFactory, wicFactory);
   initialized = false;
 }
 
@@ -293,6 +272,18 @@ void D2D::AttachWindow(HWND hwnd) {
 }
 
 D2D::~D2D() {
+  if (DeviceResources::IsProcessTerminating() || IsLoaderLockHeld()) {
+    for (auto& kv : textFormatCache)
+      DetachWithoutRelease(kv.second.format);
+    textFormatCache.clear();
+    DetachAllWithoutRelease(direct3dDevice, dxgiDevice, dxFactory, swapChain,
+                            d2Factory, d2Device, dc, surface, bitmap,
+                            dcompDevice, target, visual, pPreeditFormat,
+                            pLabelFormat, pTextFormat, pCommentFormat,
+                            m_pWriteFactory, m_pBrush, cachedIconBitmap,
+                            blurEffect, blurBitmap, blurRenderTarget);
+    return;
+  }
   // The cached text formats are children of the write factory: drop them
   // before the factory itself is released.
   {
@@ -325,31 +316,6 @@ D2D::~D2D() {
                  dxgiDevice,         // child of direct3dDevice
                  dxFactory,
                  direct3dDevice);
-}
-
-void D2D::InitDirect2D() {
-  // Release everything that was created from the previous device before the
-  // shared device objects are adopted below: the device context, the
-  // bitmaps and the swap chain are children of those shared objects and
-  // must not outlive them.
-  ReleaseDeviceDependentObjects();
-  if (DeviceResources::IsProcessTerminating() || IsLoaderLockHeld()) {
-    for (auto& kv : textFormatCache) {
-      DetachWithoutRelease(kv.second.format);
-    }
-    textFormatCache.clear();
-    DetachAllWithoutRelease(direct3dDevice, dxgiDevice, dxFactory, swapChain,
-                            d2Factory, d2Device, dc, surface, bitmap,
-                            dcompDevice, target, visual, pPreeditFormat,
-                            pLabelFormat, pTextFormat, pCommentFormat,
-                            m_pWriteFactory, m_pBrush, cachedIconBitmap);
-    return;
-  }
-  SafeReleaseAll(direct3dDevice, dxgiDevice, dxFactory, swapChain, d2Factory,
-                 d2Device, dc, surface, bitmap, dcompDevice, target, visual,
-                 pPreeditFormat, pLabelFormat, pTextFormat, pCommentFormat,
-                 m_pWriteFactory, m_pBrush, cachedIconBitmap);
-  textFormatCache.clear();
 }
 
 void D2D::InitDirect2D() {

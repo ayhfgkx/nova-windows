@@ -70,6 +70,19 @@ def contract_check():
     if "D2D1_DEBUG_LEVEL_NONE" not in cpp:
         problems.append("WeaselUI/d2d.cpp must keep D2D1_DEBUG_LEVEL_NONE")
 
+    # Reject the merge residue that duplicated InitDirect2D and moved cleanup
+    # ahead of loader-lock guards (a duplicate definition cannot compile).
+    if cpp.count("void D2D::InitDirect2D() {") != 1:
+        problems.append("expected exactly one InitDirect2D definition")
+    for signature in ("void DeviceResources::Reset() {", "D2D::~D2D() {"):
+        body = cpp.split(signature, 1)[-1]
+        guard, release = body.find("IsLoaderLockHeld()"), body.find("SafeReleaseAll(")
+        if guard < 0 or release < 0 or guard > release:
+            problems.append(signature + " must guard the loader lock before releasing objects")
+    destructor_body = cpp.split("D2D::~D2D() {", 1)[-1].split("void D2D::InitDirect2D() {", 1)[0]
+    if "DetachAllWithoutRelease" not in destructor_body or "blurEffect, blurBitmap, blurRenderTarget" not in destructor_body:
+        problems.append("loader-lock teardown must detach the cached blur resources as well")
+
     lists = release_lists(cpp)
     if len(lists) < 2:
         problems.append("expected the D2D release lists in WeaselUI/d2d.cpp")

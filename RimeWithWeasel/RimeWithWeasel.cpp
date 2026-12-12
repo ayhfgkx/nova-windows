@@ -13,8 +13,9 @@
 #include <regex>
 #include <rime_api.h>
 #include <NovaOptions.h>
+#include <NovaLetterJumpTrace.h>
 #include <NovaPlugins.h>
-#include <NovaLetterJump.h>
+#include <NovaLetterCursorMigration.h>
 #include <NovaWireCodec.h>
 
 #define TRANSPARENT_COLOR 0x00000000
@@ -41,6 +42,7 @@ static bool NovaProperty(RimeSessionId session_id,
 // Returns true (and fills `nova`) when the Nova schema is driving this session.
 static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
   nova.clear();
+  NovaProperty(session_id, "nova_key_capture", 64, nova.key_capture);
   nova.has_tree = NovaProperty(session_id, "nova_tree", 8192, nova.tree);
   nova.has_list = NovaProperty(session_id, "nova_list", 1024, nova.list);
   // 标点暂存：只有暂存前文、还没开始打下一句时（没有树也没有列表），仍按 Nova 面板显示前文。
@@ -54,10 +56,8 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
       is_nova_schema = status.schema_id && strcmp(status.schema_id, "nova") == 0;
       rime_api->free_status(&status);
     }
-    if (!is_nova_schema) {
-      nova.clear();
+    if (!is_nova_schema)
       return false;
-    }
   }
   nova.has_cursor = NovaProperty(session_id, "nova_cursor", 32, nova.cursor);
   nova.has_raw = NovaProperty(session_id, "nova_qp_raw", 4096, nova.qp_raw);
@@ -350,13 +350,8 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
     _SetActiveSession(ipc_id);
     return TRUE;
   }
-  Bool handled =
-      (keyEvent.mask & (ibus::Modifier::CONTROL_MASK | ibus::Modifier::ALT_MASK)) &&
-      nova::HandleLetterJump(rime_api, session_id, keyEvent.keycode, keyEvent.mask,
-                             nova::letter_jump_modifier(), nova::letter_jump_mode());
-  if (!handled)
-    handled = rime_api->process_key(session_id, keyEvent.keycode,
-                                    expand_ibus_modifier(keyEvent.mask));
+  Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
+                                       expand_ibus_modifier(keyEvent.mask));
   // vim_mode when keydown only
   if (!handled && !(keyEvent.mask & ibus::Modifier::RELEASE_MASK)) {
     bool isVimBackInCommandMode =
@@ -852,6 +847,8 @@ void RimeWithWeaselHandler::EndMaintenance() {
 void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
   if (!session_id)
     return;
+  rime_api->set_property(session_id, "nova_navigation_trace",
+                         nova::trace::Enabled() ? "1" : "");
   _NovaResolveLayout();
   const std::string& cur = m_nova_layout;
   rime_api->set_option(session_id, "zrm", Bool(cur == "zrm"));
@@ -964,6 +961,13 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
         m_nova_dicts += '\n';
       m_nova_dicts += NovaLuaPath(p.dir);
     } else if (p.type == "hook") {
+      if (p.id == "keymap-letter-cursor") {
+        const auto migration = nova::MigrateLetterCursorSettings(user_root, true);
+        if (migration.saved && migration.legacy_ctrl_alt_disabled)
+          nova::trace::Composition("legacy_ctrl_alt_disabled", 0, 0);
+        else if (migration.changed && !migration.saved)
+          nova::trace::Composition("legacy_settings_save_failed", 0, 0);
+      }
       if (!m_nova_hooks.empty())
         m_nova_hooks += '\n';
       m_nova_hooks += NovaLuaPath(p.dir);
@@ -1671,9 +1675,14 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
           .append(nova_wire::EncodeCandidateInfo(cinfo))
           .append(L"\n");
     }
-    if (is_composing && !session_status.oop_ui) {
+    if (is_composing) {
       NovaData nova;
-      if (FillNovaData(session_id, nova)) {
+      const bool has_nova_ui = FillNovaData(session_id, nova);
+      // Capture is independent of schema identity and in/out-of-process rendering.
+      body.append(L"ctx.nova.key_capture=")
+          .append(escape_string(nova.key_capture))
+          .append(L"\n");
+      if (has_nova_ui && !session_status.oop_ui) {
         body.append(L"ctx.nova.input=")
             .append(escape_string(nova.input))
             .append(L"\n");

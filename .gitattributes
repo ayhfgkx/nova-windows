@@ -1,0 +1,4 @@
+# Sealed plugin hashes and the shared patch bind exact bytes, including newlines.
+nova/plugins/** -text
+nova/patches/*.patch -text
+output/*.novaplugin -text

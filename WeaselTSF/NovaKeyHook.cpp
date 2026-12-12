@@ -22,13 +22,6 @@ namespace nova {
 namespace keyhook {
 namespace {
 
-#ifndef KEY_WOW64_64KEY
-#define KEY_WOW64_64KEY 0x0100
-#endif
-#ifndef KEY_WOW64_32KEY
-#define KEY_WOW64_32KEY 0x0200
-#endif
-
 constexpr DWORD kMsgInstall = WM_APP + 0x61;
 constexpr DWORD kMsgRearm = WM_APP + 0x62;
 constexpr DWORD kMsgUninstall = WM_APP + 0x63;
@@ -94,25 +87,11 @@ void TrackModifier(unsigned vk, bool extended, bool keyUp) {
   g_physical.store(physical, std::memory_order_relaxed);
 }
 
-// 开关:HKCU\Software\Nova\NovaLetterJumpPriority = 1 才启用。
+std::atomic<bool> g_enabled{false};
+
 bool PriorityEnabled() {
-  const DWORD views[2] = {KEY_WOW64_64KEY, KEY_WOW64_32KEY};
-  for (int i = 0; i < 2; ++i) {
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Nova", 0,
-                      KEY_QUERY_VALUE | views[i], &key) != ERROR_SUCCESS)
-      continue;
-    DWORD value = 0;
-    DWORD size = sizeof(value);
-    DWORD type = 0;
-    const LSTATUS status =
-        RegQueryValueExW(key, L"NovaLetterJumpPriority", nullptr, &type,
-                         reinterpret_cast<LPBYTE>(&value), &size);
-    RegCloseKey(key);
-    if (status == ERROR_SUCCESS && type == REG_DWORD && size == sizeof(value))
-      return value == 1;
-  }
-  return false;
+  return g_enabled.load(std::memory_order_relaxed) &&
+         g_state.armed.load(std::memory_order_relaxed);
 }
 
 unsigned SeedPhysicalFromSystem() {
@@ -137,11 +116,16 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
       message != WM_KEYUP && message != WM_SYSKEYUP)
     return CallNextHookEx(nullptr, code, wParam, lParam);
 
+  const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+  if (key->flags & LLKHF_INJECTED)
+    return CallNextHookEx(nullptr, code, wParam, lParam);
   Event event;
-  event.vk = static_cast<unsigned>(LOWORD(lParam));
-  event.extended = (lParam & 0x01000000u) != 0;
-  event.keyUp = (lParam & 0x80000000u) != 0;
-  event.repeat = (lParam & 0x40000000u) != 0;
+  event.vk = key->vkCode;
+  event.extended = (key->flags & LLKHF_EXTENDED) != 0;
+  event.keyUp = (key->flags & LLKHF_UP) != 0;
+  event.repeat = event.vk >= 'A' && event.vk <= 'Z' &&
+      (g_held_letters.load(std::memory_order_relaxed) &
+       (1u << (event.vk - 'A'))) != 0;
   TrackModifier(event.vk, event.extended, event.keyUp);
   event.physical = g_physical.load(std::memory_order_relaxed);
 
@@ -285,8 +269,6 @@ Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask) {
     // 别的修饰键(Shift/Win/AltGr 等)一律放行。
     if ((configured & group) == 0)
       return decision;
-    if (event.physical != configured)
-      return decision;  // 修饰键必须精确等于配置值(多按 Shift/Win 一律放行)
     const unsigned owned = OwnedEdgeMask().load(std::memory_order_relaxed);
     if (event.keyUp) {
       if ((owned & group) == 0)
@@ -297,6 +279,8 @@ Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask) {
       decision.modifier = group;
       return decision;
     }
+    if (event.physical != configured)
+      return decision;  // Extra Shift/Win/AltGr belongs to the application.
     decision.swallow = true;
     decision.edge = true;
     decision.release = false;
@@ -328,8 +312,8 @@ Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask) {
     decision.letter = true;
     decision.index = static_cast<int>(index);
     decision.modifier = configured;
-    // 只有集合内的字母才是真正的定位目标;scope=1 的"无命中"只吞键不动作。
-    decision.chord = inCandidateSet;
+    // The plugin receives every captured chord, including scope-all misses.
+    decision.chord = true;
     return decision;
   }
 
@@ -383,7 +367,9 @@ void Stop() {
 }
 
 void UpdateArmed(bool armed, unsigned configuredModifier, unsigned scope,
-                 unsigned candidateMask) {
+                 unsigned candidateMask, bool enabled) {
+  g_enabled.store(enabled, std::memory_order_relaxed);
+  armed = armed && enabled;
   g_state.configured.store(configuredModifier, std::memory_order_relaxed);
   g_state.scope.store(scope, std::memory_order_relaxed);
   g_state.candidateMask.store(candidateMask, std::memory_order_relaxed);

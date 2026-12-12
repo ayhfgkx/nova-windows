@@ -14,6 +14,7 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Window
 $Deployer = (Resolve-Path -LiteralPath $Deployer).Path
 $Receipt = [IO.Path]::GetFullPath($Receipt)
 if ([IO.Path]::GetFileName($Deployer) -cne 'WeaselDeployer.exe') { throw 'Expected WeaselDeployer.exe.' }
+$Plugins = (Resolve-Path -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($Deployer)) 'NovaPlugins.exe')).Path
 
 Add-Type -TypeDefinition @'
 using System;
@@ -28,7 +29,6 @@ public static class NovaSettingsSmoke {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int count);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern int MapWindowPoints(IntPtr from, IntPtr to, ref Rect rect, uint count);
@@ -43,10 +43,10 @@ public static class NovaSettingsSmoke {
             throw new InvalidOperationException("SendMessageTimeout failed: " + msg);
         return result.ToInt64();
     }
-    public static IntPtr Window(uint expectedPid) {
+    public static IntPtr Window(uint expectedPid, string expectedClass) {
         IntPtr found = IntPtr.Zero;
         EnumWindows((h, d) => { uint pid; GetWindowThreadProcessId(h, out pid);
-            if (pid == expectedPid && Class(h) == "NovaSettingsWindow") found = h;
+            if (pid == expectedPid && Class(h) == expectedClass) found = h;
             return true; }, IntPtr.Zero);
         return found;
     }
@@ -61,6 +61,11 @@ public static class NovaSettingsSmoke {
         if (SendTextTimeout(hwnd, 0xD, new IntPtr(text.Capacity), text, 2, 5000, out result) == IntPtr.Zero)
             throw new InvalidOperationException("Cannot read window/control text");
         return text.ToString();
+    }
+    public static void SetText(IntPtr hwnd, string value) {
+        var text = new StringBuilder(value); IntPtr result;
+        if (SendTextTimeout(hwnd, 0xC, IntPtr.Zero, text, 2, 5000, out result) == IntPtr.Zero || result == IntPtr.Zero)
+            throw new InvalidOperationException("Cannot set search text");
     }
     public static string[] Entries(IntPtr combo) {
         int count = checked((int)Send(combo, 0x146, 0, 0));
@@ -91,117 +96,145 @@ function Assert-InClient([IntPtr]$Window, [IntPtr]$Control) {
     [void][NovaSettingsSmoke]::MapWindowPoints([IntPtr]::Zero, $Window, [ref]$rect, 2)
     Assert-True ($rect.Left -ge 0 -and $rect.Top -ge 0 -and $rect.Right -le $client.Right -and $rect.Bottom -le $client.Bottom -and $rect.Right -gt $rect.Left -and $rect.Bottom -gt $rect.Top) "Control outside client: $([NovaSettingsSmoke]::Text($Control))"
 }
-function Open-Settings {
-    $script:process = Start-Process -FilePath $Deployer -ArgumentList '/nova' -PassThru
+function Open-Window([string]$Exe, [string]$Arguments, [string]$Class, [string]$Title) {
+    $script:process = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
-        $window = [NovaSettingsSmoke]::Window([uint32]$script:process.Id)
+        $window = [NovaSettingsSmoke]::Window([uint32]$script:process.Id, $Class)
         if ($window -ne [IntPtr]::Zero -and [NovaSettingsSmoke]::IsWindowVisible($window)) { break }
-        if ($script:process.HasExited) { throw "Deployer exited before creating settings: $($script:process.ExitCode)" }
+        if ($script:process.HasExited) { throw "Process exited before creating $Class : $($script:process.ExitCode)" }
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $deadline)
-    Assert-True ($window -ne [IntPtr]::Zero) 'Settings window did not appear.'
-    Assert-True ([NovaSettingsSmoke]::Text($window) -eq 'Nova 星语 设置') 'Wrong settings window title.'
-    $scope = [NovaSettingsSmoke]::GetDlgItem($window, 175)
-    Assert-True ($scope -ne [IntPtr]::Zero -and ![NovaSettingsSmoke]::IsWindowVisible($scope)) 'Locator scope dropdown should be hidden on the input page.'
-    $tab = [NovaSettingsSmoke]::GetDlgItem($window, 100)
-    Assert-True ([NovaSettingsSmoke]::Send($tab, 0x130B, 0, 0) -eq 0) 'Default page changed unexpectedly.'
-    [void][NovaSettingsSmoke]::SetFocus($tab)
-    [void][NovaSettingsSmoke]::Send($tab, 0x100, 0x27, 0)
-    [void][NovaSettingsSmoke]::Send($tab, 0x101, 0x27, 0)
-    Assert-True ([NovaSettingsSmoke]::Send($tab, 0x130B, 0, 0) -eq 1) 'Tab navigation did not select letter settings.'
-    $visible = @([NovaSettingsSmoke]::Children($window) | Where-Object { [NovaSettingsSmoke]::IsWindowVisible($_) })
-    foreach ($text in @('字母定位', '修饰键：', '定位方式：', '接管范围：')) {
-        Assert-True (@($visible | Where-Object { [NovaSettingsSmoke]::Text($_) -eq $text }).Count -eq 1) "Missing visible label: $text"
-    }
-    foreach ($control in $visible) { Assert-InClient $window $control }
-    $combos = @($visible | Where-Object { [NovaSettingsSmoke]::Class($_) -eq 'ComboBox' })
-    $modifierCombo = [NovaSettingsSmoke]::GetDlgItem($window, 173)
-    $modeCombo = [NovaSettingsSmoke]::GetDlgItem($window, 174)
-    $scopeCombo = [NovaSettingsSmoke]::GetDlgItem($window, 175)
-    $priorityToggle = [NovaSettingsSmoke]::GetDlgItem($window, 176)
-    Assert-True ($priorityToggle -ne [IntPtr]::Zero -and [NovaSettingsSmoke]::IsWindowVisible($priorityToggle)) 'Missing visible highest-priority toggle.'
-    Assert-True ($combos.Count -eq 4) 'Expected overview plus three locator dropdowns.'
-    Assert-True ($combos -contains $modifierCombo -and $combos -contains $modeCombo -and $combos -contains $scopeCombo) 'All locator dropdowns must be visible on the options page.'
+    Assert-True ($window -ne [IntPtr]::Zero -and [NovaSettingsSmoke]::IsWindowVisible($window)) "$Class did not appear."
+    Assert-True ([NovaSettingsSmoke]::Text($window) -ceq $Title) "Wrong $Class title."
     return $window
 }
-function Close-Settings([IntPtr]$Window) {
+function Close-Window([IntPtr]$Window) {
     [void][NovaSettingsSmoke]::Send($Window, 0x10, 0, 0)
-    Assert-True ($script:process.WaitForExit(10000)) 'Settings did not close.'
-    Assert-True ($script:process.ExitCode -eq 0) 'Settings returned a failure code.'
+    # NovaPlugins joins its automatic background market fetch when the window closes.
+    Assert-True ($script:process.WaitForExit(60000)) 'Settings process did not close within 60 seconds.'
+    Assert-True ($script:process.ExitCode -eq 0) 'Settings process returned a failure code.'
     $script:process.Dispose()
     $script:process = $null
 }
-function Select-Option([IntPtr]$Window, [int]$Id, [int]$Index, [string]$Name, [int]$Expected) {
-    $combo = [NovaSettingsSmoke]::GetDlgItem($Window, $Id)
-    Assert-True ([NovaSettingsSmoke]::Send($combo, 0x14E, $Index, 0) -eq $Index) 'Cannot select dropdown entry.'
-    [void][NovaSettingsSmoke]::Send($Window, 0x111, (0x10000 -bor $Id), $combo.ToInt64())
-    Assert-True ($script:registry.GetValue($Name, -1) -eq $Expected) "Real save handler did not persist $Name=$Expected"
-    if ($Name -eq 'NovaLetterJumpModifier' -or $Name -eq 'NovaLetterJumpScope') {
-        foreach ($view in @([Microsoft.Win32.RegistryView]::Registry32, [Microsoft.Win32.RegistryView]::Registry64)) {
-            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, $view)
-            $key = $null
-            try {
-                $key = $base.OpenSubKey('Software\Nova')
-                Assert-True ($null -ne $key -and $key.GetValue($Name, -1) -eq $Expected) "Save handler did not persist $Name=$Expected in $view"
-            } finally {
-                if ($null -ne $key) { $key.Dispose() }
-                $base.Dispose()
-            }
-        }
+function Open-PluginSettings {
+    $window = Open-Window $Plugins '/plugins' 'NovaPluginsCenterWindow' 'Nova 插件中心'
+    [void][NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3001), 0xF5, 0, 0) # BM_CLICK: installed page
+    $category = [NovaSettingsSmoke]::GetDlgItem($window, 3003)
+    $hookCategory = [Array]::IndexOf([NovaSettingsSmoke]::Entries($category), '功能钩子')
+    Assert-True ($hookCategory -ge 0) 'Hook category is missing.'
+    [void][NovaSettingsSmoke]::Send($category, 0x14E, $hookCategory, 0)
+    [void][NovaSettingsSmoke]::Send($window, 0x111, (0x10000 -bor 3003), $category.ToInt64()) # CBN_SELCHANGE
+    $search = [NovaSettingsSmoke]::GetDlgItem($window, 3004)
+    [NovaSettingsSmoke]::SetText($search, 'keymap-letter-cursor')
+    Assert-True ([NovaSettingsSmoke]::Text($search) -ceq 'keymap-letter-cursor') 'Plugin ID search failed.'
+    $list = [NovaSettingsSmoke]::GetDlgItem($window, 3010)
+    # A nonempty category removes owner-drawn group headers; the ID filter must leave exactly one plugin.
+    Assert-True ([NovaSettingsSmoke]::Send($list, 0x18B, 0, 0) -eq 1) 'Expected exactly one installed letter-cursor hook plugin.'
+    Assert-True ([NovaSettingsSmoke]::Send($list, 0x186, 0, 0) -eq 0) 'Cannot select the filtered plugin.'
+    [void][NovaSettingsSmoke]::Send($window, 0x111, (0x10000 -bor 3010), $list.ToInt64()) # LBN_SELCHANGE
+    $visible = @([NovaSettingsSmoke]::Children($window) | Where-Object { [NovaSettingsSmoke]::IsWindowVisible($_) })
+    Assert-True (@($visible | Where-Object { [NovaSettingsSmoke]::Class($_) -eq 'Static' -and [NovaSettingsSmoke]::Text($_) -match 'ID：keymap-letter-cursor(?:\s|$)' }).Count -eq 1) 'Plugin details do not identify keymap-letter-cursor.'
+    foreach ($text in @('插件设置', '修饰键', '定位方式', '处理范围')) {
+        Assert-True (@($visible | Where-Object { [NovaSettingsSmoke]::Text($_) -ceq $text }).Count -eq 1) "Missing plugin setting label: $text"
     }
+    foreach ($setting in $settings) {
+        $control = [NovaSettingsSmoke]::GetDlgItem($window, $setting.id)
+        Assert-True ([NovaSettingsSmoke]::Class($control) -eq 'ComboBox') "Missing dropdown: $($setting.key)"
+        Assert-InClient $window $control
+        $entries = @([NovaSettingsSmoke]::Entries($control))
+        Assert-True (($entries -join '|') -ceq ($setting.entries -join '|')) "Wrong $($setting.key) entries: $($entries -join '|')"
+        Assert-True (@($entries | Where-Object { $_ -match 'Ctrl\s*\+?\s*Alt|默认' }).Count -eq 0) 'Plugin dropdown contains obsolete CtrlAlt/default text.'
+        $result[$setting.key + '_entries'] = $entries
+    }
+    $hook = [NovaSettingsSmoke]::GetDlgItem($window, 3203)
+    Assert-True ([NovaSettingsSmoke]::Class($hook) -eq 'Button' -and [NovaSettingsSmoke]::Text($hook) -ceq '启用普通窗口按键钩子') 'Missing hook checkbox.'
+    Assert-InClient $window $hook
+    return $window
+}
+function Assert-Saved([string]$Key, [string]$Value) {
+    Assert-True (Test-Path -LiteralPath $settingsPath -PathType Leaf) 'The real settings handler did not create the plugin TSV.'
+    $rows = @([IO.File]::ReadAllLines($settingsPath, [Text.Encoding]::UTF8) | Where-Object { $_.StartsWith($Key + "`t", [StringComparison]::Ordinal) })
+    Assert-True ($rows.Count -eq 1 -and $rows[0] -ceq ($Key + "`t" + $Value)) "Plugin TSV did not persist $Key=$Value"
 }
 $script:checks = 0
 $script:process = $null
-$script:registry = $null
-$original = @{}
-$scopeViews = @()
-$result = [ordered]@{ status = 'running'; deployer = $Deployer; sha256 = (Get-FileHash -LiteralPath $Deployer).Hash; checks = 0; error = $null; scope = 'Real settings window, visible controls and client bounds, dropdown contents, defaults, save handlers and reopen persistence. Does not validate candidate navigation or visual pixels.' }
+$settings = @(
+    @{ id = 3200; key = 'modifier'; entries = @('Ctrl', 'Alt', '关闭'); values = @('ctrl', 'alt', 'off'); default = 0 },
+    @{ id = 3201; key = 'mode'; entries = @('任意字母后', '片段前', '片段后'); values = @('any', 'before', 'after'); default = 1 },
+    @{ id = 3202; key = 'scope'; entries = @('仅命中字母', '全部字母'); values = @('matched', 'all'); default = 0 }
+)
+# Match WeaselUserDataPath(): REG_SZ RimeUserDir, otherwise %AppData%\Nova. Read only; no legacy locator DWORD fixtures.
+$userRoot = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Nova'
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Nova')
+if ($null -ne $key) {
+    try {
+        if ($key.GetValueNames() -contains 'RimeUserDir' -and $key.GetValueKind('RimeUserDir') -eq [Microsoft.Win32.RegistryValueKind]::String) {
+            $configured = [string]$key.GetValue('RimeUserDir')
+            if ($configured.Length -gt 0) { $userRoot = $configured }
+        }
+    } finally { $key.Dispose() }
+}
+$settingsPath = [IO.Path]::GetFullPath((Join-Path $userRoot 'plugin_settings/keymap-letter-cursor.tsv'))
+$originalSettings = $null
+$settingsPrepared = $false
+$result = [ordered]@{
+    status = 'running'; deployer = $Deployer; sha256 = (Get-FileHash -LiteralPath $Deployer).Hash
+    plugins = $Plugins; plugins_sha256 = (Get-FileHash -LiteralPath $Plugins).Hash
+    plugin_id = 'keymap-letter-cursor'; settings_path = $settingsPath; checks = 0; error = $null
+    scope = 'Real core input/options pages and absence of builtin locator labels; installed keymap-letter-cursor hook details, visible controls/client bounds, exact dropdown entries, manifest defaults, real save handlers to plugin TSV, and process reopen persistence including hook bool. Does not validate migration, candidate navigation, hook capture or visual pixels.'
+}
 try {
-    $script:registry = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\Nova')
-    foreach ($name in @('NovaLetterJumpModifier', 'NovaLetterJumpMode')) {
-        if ($script:registry.GetValueNames() -contains $name) { $original[$name] = @{ value = $script:registry.GetValue($name); kind = $script:registry.GetValueKind($name) } }
-        $script:registry.DeleteValue($name, $false)
+    $window = Open-Window $Deployer '/nova' 'NovaSettingsWindow' 'Nova 星语 设置'
+    $manage = [NovaSettingsSmoke]::GetDlgItem($window, 161)
+    Assert-True ([NovaSettingsSmoke]::Text($manage) -ceq '打开插件中心…') 'Missing input-page plugin center entry.'
+    Assert-InClient $window $manage
+    Assert-True (![NovaSettingsSmoke]::IsWindowVisible([NovaSettingsSmoke]::GetDlgItem($window, 120))) 'Options must initially be hidden.'
+    [void][NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 102), 0xF5, 0, 0) # Core pages are owner-drawn buttons, not a tab control.
+    foreach ($id in @(120, 121, 122, 162, 170, 171, 172, 173)) {
+        $control = [NovaSettingsSmoke]::GetDlgItem($window, $id)
+        Assert-True ([NovaSettingsSmoke]::Class($control) -eq 'Button') "Missing core option button: $id"
+        Assert-InClient $window $control
     }
-    foreach ($view in @([Microsoft.Win32.RegistryView]::Registry32, [Microsoft.Win32.RegistryView]::Registry64)) {
-        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::CurrentUser, $view)
-        try { $key = $base.CreateSubKey('Software\Nova') } finally { $base.Dispose() }
-        $originalScope = $null
-        if ($key.GetValueNames() -contains 'NovaLetterJumpScope') { $originalScope = @{ value = $key.GetValue('NovaLetterJumpScope'); kind = $key.GetValueKind('NovaLetterJumpScope') } }
-        $scopeViews += @{ key = $key; original = $originalScope }
+    $visibleText = @([NovaSettingsSmoke]::Children($window) | Where-Object { [NovaSettingsSmoke]::IsWindowVisible($_) } | ForEach-Object { [NovaSettingsSmoke]::Text($_) })
+    foreach ($obsolete in @('字母定位', '修饰键：', '定位方式：', '接管范围：')) {
+        Assert-True ($visibleText -cnotcontains $obsolete) "Obsolete builtin locator label remains: $obsolete"
     }
-    foreach ($view in $scopeViews) { $view.key.DeleteValue('NovaLetterJumpScope', $false) }
-    $window = Open-Settings
-    $modifier = [NovaSettingsSmoke]::GetDlgItem($window, 173)
-    $mode = [NovaSettingsSmoke]::GetDlgItem($window, 174)
-    $scope = [NovaSettingsSmoke]::GetDlgItem($window, 175)
-    $result.modifier_entries = @([NovaSettingsSmoke]::Entries($modifier))
-    $result.mode_entries = @([NovaSettingsSmoke]::Entries($mode))
-    $result.scope_entries = @([NovaSettingsSmoke]::Entries($scope))
-    Assert-True (($result.modifier_entries -join '|') -ceq 'Ctrl（默认）|Alt|Ctrl+Alt|关闭') 'Wrong modifier entries.'
-    Assert-True (($result.mode_entries -join '|') -ceq '任意字母|音节首字母 → 音节前（默认）|音节首字母 → 整个音节后') 'Wrong mode entries.'
-    Assert-True (($result.scope_entries -join '|') -ceq '当前候选可定位字母（其余整条快捷键放行，默认）|全部 A-Z（无匹配也拦截）') 'Wrong scope entries.'
-    Assert-True ([NovaSettingsSmoke]::Send($modifier, 0x147, 0, 0) -eq 0) 'Default modifier is not Ctrl.'
-    Assert-True ([NovaSettingsSmoke]::Send($mode, 0x147, 0, 0) -eq 1) 'Default mode is not syllable-before.'
-    Assert-True ([NovaSettingsSmoke]::Send($scope, 0x147, 0, 0) -eq 0) 'Default scope is not current mode candidate letters.'
-    $values = @(4, 8, 12, 0)
-    for ($i = 0; $i -lt 4; $i++) { Select-Option $window 173 $i 'NovaLetterJumpModifier' $values[$i] }
-    for ($i = 0; $i -lt 3; $i++) { Select-Option $window 174 $i 'NovaLetterJumpMode' $i }
-    for ($i = 0; $i -lt 2; $i++) { Select-Option $window 175 $i 'NovaLetterJumpScope' $i }
-    Close-Settings $window
-    $window = Open-Settings
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 173), 0x147, 0, 0) -eq 3) 'Modifier did not persist after reopen.'
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 174), 0x147, 0, 0) -eq 2) 'Mode did not persist after reopen.'
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 175), 0x147, 0, 0) -eq 1) 'Scope did not persist after reopen.'
-    Close-Settings $window
-    $script:registry.SetValue('NovaLetterJumpModifier', 99, [Microsoft.Win32.RegistryValueKind]::DWord)
-    $script:registry.SetValue('NovaLetterJumpMode', 99, [Microsoft.Win32.RegistryValueKind]::DWord)
-    foreach ($view in $scopeViews) { $view.key.SetValue('NovaLetterJumpScope', 99, [Microsoft.Win32.RegistryValueKind]::DWord) }
-    $window = Open-Settings
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 173), 0x147, 0, 0) -eq 0) 'Invalid modifier did not fall back to Ctrl.'
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 174), 0x147, 0, 0) -eq 1) 'Invalid mode did not fall back to syllable-before.'
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 175), 0x147, 0, 0) -eq 0) 'Invalid scope did not fall back to current mode candidate letters.'
-    Close-Settings $window
+    Close-Window $window
+
+    # Use absent settings to exercise manifest defaults, then restore the exact original bytes in finally.
+    if (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
+        $originalSettings = @{ bytes = [IO.File]::ReadAllBytes($settingsPath) }
+        Remove-Item -LiteralPath $settingsPath
+    }
+    $settingsPrepared = $true
+    $window = Open-PluginSettings
+    foreach ($setting in $settings) {
+        Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, $setting.id), 0x147, 0, 0) -eq $setting.default) "Wrong manifest default: $($setting.key)"
+    }
+    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 0) 'Hook should default to false.'
+    foreach ($setting in $settings) {
+        $combo = [NovaSettingsSmoke]::GetDlgItem($window, $setting.id)
+        for ($i = 0; $i -lt $setting.values.Count; $i++) {
+            Assert-True ([NovaSettingsSmoke]::Send($combo, 0x14E, $i, 0) -eq $i) "Cannot select $($setting.key) index $i"
+            [void][NovaSettingsSmoke]::Send($window, 0x111, (0x10000 -bor $setting.id), $combo.ToInt64()) # CBN_SELCHANGE
+            Assert-Saved $setting.key $setting.values[$i]
+        }
+    }
+    $hook = [NovaSettingsSmoke]::GetDlgItem($window, 3203)
+    foreach ($value in @('true', 'false', 'true')) {
+        [void][NovaSettingsSmoke]::Send($hook, 0xF5, 0, 0) # BM_CLICK runs the real BS_AUTOCHECKBOX/BN_CLICKED path.
+        Assert-Saved 'hook' $value
+    }
+    Close-Window $window
+    $window = Open-PluginSettings
+    foreach ($setting in $settings) {
+        Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, $setting.id), 0x147, 0, 0) -eq ($setting.values.Count - 1)) "$($setting.key) did not persist after reopen."
+        Assert-Saved $setting.key $setting.values[-1]
+    }
+    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 1) 'Hook did not persist after reopen.'
+    Assert-Saved 'hook' 'true'
+    Close-Window $window
     $result.status = 'passed'
 } catch {
     $result.status = 'failed'
@@ -213,18 +246,9 @@ try {
         if (!$script:process.HasExited) { $script:process.Kill(); $script:process.WaitForExit() }
         $script:process.Dispose()
     }
-    if ($null -ne $script:registry) {
-        foreach ($name in @('NovaLetterJumpModifier', 'NovaLetterJumpMode')) {
-            if ($original.ContainsKey($name)) { $script:registry.SetValue($name, $original[$name].value, $original[$name].kind) }
-            else { $script:registry.DeleteValue($name, $false) }
-        }
-        $script:registry.Dispose()
-    }
-    foreach ($view in $scopeViews) {
-        try {
-            if ($null -ne $view.original) { $view.key.SetValue('NovaLetterJumpScope', $view.original.value, $view.original.kind) }
-            else { $view.key.DeleteValue('NovaLetterJumpScope', $false) }
-        } finally { $view.key.Dispose() }
+    if ($settingsPrepared) {
+        if ($null -ne $originalSettings) { [IO.File]::WriteAllBytes($settingsPath, $originalSettings.bytes) }
+        elseif (Test-Path -LiteralPath $settingsPath -PathType Leaf) { Remove-Item -LiteralPath $settingsPath }
     }
     $result.checks = $script:checks
     New-Item -ItemType Directory -Force ([IO.Path]::GetDirectoryName($Receipt)) | Out-Null

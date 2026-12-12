@@ -20,7 +20,7 @@
 //   * 字母不是目标(接管范围=0 且不在候选集合里):钩子放行,交给 TSF 层按原有逻辑
 //     补注入整条快捷键,应用不会收到裸字母。
 //
-// 开关:HKCU\Software\Nova\NovaLetterJumpPriority = 1 才启用(缺省关闭)。
+// 仅由插件会话 capture 的 hook opt-in 启用(缺省关闭)。
 //
 // 隐私:钩子只处理 A-Z 与修饰键,不记录按键内容。
 #ifndef NOVA_KEY_HOOK_H
@@ -66,7 +66,7 @@ void Stop();
 
 // 发布武装状态(任意线程调用,只写原子)。
 void UpdateArmed(bool armed, unsigned configuredModifier, unsigned scope,
-                 unsigned candidateMask);
+                 unsigned candidateMask, bool enabled = false);
 
 // 武装状态下用户按下了配置的那个修饰键:装上/换手钩子,并把该修饰键记进钩子
 // 自己的按键状态机(装钩子时异步键状态可能还没更新)。

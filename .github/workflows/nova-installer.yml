@@ -19,6 +19,7 @@ jobs:
       - name: Test mainline data and source contracts
         run: |
           python3 -B -I nova/tests/run_installer_data_tests.py
+          python3 -B -I nova/tests/run_stage_navigation_runtime_tests.py
           python3 -B -I nova/tests/run_official_tsf_input_test.py --self-test
           python3 -B -I nova/tests/run_letter_jump_tsf_test.py --self-test
           python3 -B -I nova/tests/run_letter_jump_tsf_boundary_test.py --self-test
@@ -36,10 +37,14 @@ jobs:
         working-directory: nova-build/nova-windows
     env:
       NOVA_ROOT: ${{ github.workspace }}\nova-build
-      NOVA_VERSION: 1.0.5.16-locator
-      NOVA_VI_VERSION: 1.0.5.16
-      NOVA_MACOS_COMMIT: 189a5dba2676e959496fc9e4c7659256d2ff5049
+      NOVA_VERSION: 1.0.6.1-letter-cursor
+      NOVA_VI_VERSION: 1.0.6.1
+      NOVA_MACOS_COMMIT: 834ce7de64f49086585a72f4ec306c12dda0a91a
     steps:
+      - name: Keep build checkouts byte-stable
+        working-directory: ${{ github.workspace }}
+        run: git config --global core.autocrlf false
+
       - name: Check out mainline-based locator source
         uses: actions/checkout@v4
         with:
@@ -104,6 +109,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python -B -I nova/tests/run_key_hook_decision_test.py --arch x64
           if ($LASTEXITCODE -ne 0) { throw 'Key hook decision regression failed' }
+          cl /nologo /std:c++17 /EHsc /W4 /WX /utf-8 /UNDEBUG /Iinclude test/nova_key_capture_test.cpp /Fo:build/capture-parser.obj /Fe:build/capture-parser.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Capture parser compilation failed' }
+          & ./build/capture-parser.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Capture parser regression failed' }
+          cl /nologo /std:c++17 /EHsc /W4 /WX /wd4310 /utf-8 /Iinclude /Iresource nova/tests/letter_cursor_migration_test.cpp advapi32.lib /Fo:build/cursor-migration.obj /Fe:build/cursor-migration.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Settings migration compilation failed' }
+          & ./build/cursor-migration.exe "$env:NOVA_ROOT/migration-test-user"
+          if ($LASTEXITCODE -ne 0) { throw 'Settings migration regression failed' }
 
       - name: Build x64 and Win32 binaries from this commit
         run: |
@@ -111,15 +124,18 @@ jobs:
           & ./nova/win-setup/setup.bat *>&1 | Tee-Object "$env:NOVA_ROOT/logs/setup.log"
           if ($LASTEXITCODE -ne 0) { throw 'Nova dependency/binary build failed' }
 
-      - name: Test locator with the built Rime engine
+      - name: Test plugin navigation with the built Rime engine
         run: |
           $ErrorActionPreference = 'Stop'
-          $shared = Join-Path (Get-Location).Path 'output/nova-data'
-          $freshUser = Join-Path $env:NOVA_ROOT 'rime-engine-test-user'
-          $runtime = Join-Path (Get-Location).Path 'output'
-          if (Test-Path -LiteralPath $freshUser) { throw 'Rime engine test user directory must be fresh' }
-          & ./nova/tests/run_letter_jump_engine.bat $shared $freshUser $runtime
-          if ($LASTEXITCODE -ne 0) { throw 'Built Rime locator integration test failed' }
+          python -X utf8 -B nova/tests/run_letter_cursor_plugin_engine.py --installed output --data output/nova-data --lua-dir output/nova-data/lua --plugin-dir nova/plugins/keymap-letter-cursor
+          if ($LASTEXITCODE -ne 0) { throw 'Built Rime plugin navigation integration failed' }
+          Push-Location ../nova-macos
+          try {
+            foreach ($test in @('../nova-windows/nova/tests/lua/test-navigation.lua', '../nova-windows/nova/tests/lua/test-navigation-hooks.lua', 'scripts/test-hooks.lua', 'scripts/test-hooks-sessions.lua')) {
+              python -X utf8 ../nova-windows/nova/tests/run_lua_script.py $test --dll ../nova-windows/output/rime.dll --fixture-filesystem
+              if ($LASTEXITCODE -ne 0) { throw "Shared Lua regression failed: $test" }
+            }
+          } finally { Pop-Location }
 
       - name: Package installer and build provenance
         run: ./nova/win-setup/package-installer.ps1
@@ -128,22 +144,23 @@ jobs:
         timeout-minutes: 5
         run: >-
           ./nova/tests/installer_smoke.ps1
-          -Installer ./output/archives/Nova-1.0.5.16-locator-installer.exe
+          -Installer "./output/archives/Nova-$env:NOVA_VERSION-installer.exe"
           -BuildSources ./output/archives/BUILD-SOURCES.json
+          -Version "$env:NOVA_VERSION"
 
-      - name: Verify locator settings UI and persistence
+      - name: Verify plugin settings UI and persistence
         timeout-minutes: 3
         run: >-
           ./nova/tests/settings_ui_smoke.ps1
-          -Deployer "$env:RUNNER_TEMP/Nova Installer Acceptance/nova-1.0.5.16-locator/WeaselDeployer.exe"
+          -Deployer "$env:RUNNER_TEMP/Nova Installer Acceptance/nova-$env:NOVA_VERSION/WeaselDeployer.exe"
           -Receipt "$env:NOVA_ROOT/logs/settings-ui-smoke.json"
 
       - name: Upload installer, checksum and build sources
         uses: actions/upload-artifact@v4
         with:
-          name: Nova-1.0.5.16-locator-${{ github.sha }}
+          name: Nova-${{ env.NOVA_VERSION }}-${{ github.sha }}
           path: |
-            nova-build/nova-windows/output/archives/Nova-1.0.5.16-locator-installer.exe
+            nova-build/nova-windows/output/archives/Nova-${{ env.NOVA_VERSION }}-installer.exe
             nova-build/nova-windows/output/archives/SHA256SUMS
             nova-build/nova-windows/output/archives/BUILD-SOURCES.json
           if-no-files-found: error

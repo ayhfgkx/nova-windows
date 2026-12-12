@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Installer,
     [Parameter(Mandatory = $true)]
-    [string]$BuildSources
+    [string]$BuildSources,
+    [ValidateNotNullOrEmpty()][string]$Version = $env:NOVA_VERSION
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -94,7 +95,7 @@ try {
     } finally { $registry.Dispose() }
     if (@(Get-Process -Name NovaServer -ErrorAction SilentlyContinue).Count -ne 0) { throw 'NovaServer is already running; runner is not fresh.' }
     $sources = Get-Content -LiteralPath $BuildSources -Raw | ConvertFrom-Json
-    if ($sources.version -cne $env:NOVA_VERSION) { throw 'Build manifest version differs from this workflow.' }
+    if ($sources.version -cne $Version) { throw 'Build manifest version differs from the selected smoke version.' }
     $installedRoot = Join-Path $installBase ('nova-' + $sources.version)
     $receipt.installed_root = $installedRoot
     Assert-Hash $Installer $sources.installer.sha256
@@ -103,9 +104,9 @@ try {
     $dataRows = @($sources.data_files)
     $nativeRows = @($sources.native_binaries)
     if ($dataRows.Count -eq 0) { throw 'Build sources has no data_files.' }
-    $expectedBinaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
+    $expectedBinaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
     if (@(Compare-Object $expectedBinaries @($nativeRows | ForEach-Object { $_.path })).Count -ne 0) {
-        throw 'Build sources native_binaries does not match the seven required binaries.'
+        throw "Build sources native_binaries does not match the $($expectedBinaries.Count) required binaries."
     }
     $seen = @{}
     foreach ($row in $dataRows) {
@@ -126,8 +127,8 @@ try {
     $receipt.installer_exit_code = Invoke-BoundedProcess $Installer $arguments 180000
     if ($receipt.installer_exit_code -ne 0) { throw "Installer failed: $($receipt.installer_exit_code)" }
     if (!(Test-Path -LiteralPath $installedRoot -PathType Container)) { throw "Expected versioned installation directory is missing: $installedRoot" }
-    $aux = Join-Path $installedRoot 'data/plugins/aux-flypy/_aux.tsv'
-    if (!(Test-Path -LiteralPath $aux -PathType Leaf)) { throw 'Installed aux-flypy/_aux.tsv is missing.' }
+    $aux = Join-Path $installedRoot 'data/plugins/aux-flypy/codes.tsv'
+    if (!(Test-Path -LiteralPath $aux -PathType Leaf)) { throw 'Installed aux-flypy/codes.tsv is missing.' }
     $installedData = Join-Path $installedRoot 'data'
     foreach ($row in $dataRows) {
         Assert-Hash (Get-ManifestPath $installedData $row.path) $row.sha256

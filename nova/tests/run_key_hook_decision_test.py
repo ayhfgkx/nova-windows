@@ -3,7 +3,7 @@
 The test (nova/tests/key_hook_decision_test.cpp) compiles the **production**
 implementation (WeaselTSF/NovaKeyHook.cpp) against a stub stdafx.h and exercises
 the pure decision function: armed/unarmed, exact modifier match, AltGr,
-scope 0/1, modifier edges, release pairing, Ctrl+Alt and left/right symmetry.
+scope 0/1, modifier edges, release pairing and left/right Ctrl/Alt symmetry.
 
 No hook is installed and no IME is registered: the test only calls the pure
 decision function.
@@ -30,20 +30,21 @@ def contract_check():
     header = HEADER.read_text(encoding="utf-8-sig")
     source = SOURCE.read_text(encoding="utf-8-sig")
     problems = []
-    # the mode must be opt-in
-    if "NovaLetterJumpPriority" not in source:
-        problems.append("the NovaLetterJumpPriority switch is missing")
-    if "KEY_WOW64_64KEY" not in source or "KEY_WOW64_32KEY" not in source:
-        problems.append("the switch must read both WOW64 registry views")
+    # Only a valid plugin snapshot may enable the optional hook.
+    if "g_enabled{false}" not in source or "armed = armed && enabled;" not in source:
+        problems.append("the hook must default off and require the plugin snapshot opt-in")
+    if "NovaLetterJumpPriority" in source or "RegOpenKey" in source:
+        problems.append("runtime hook policy must use the plugin snapshot, not legacy registry settings")
     # the hook must be a low level hook (the only tier that can outrank other
     # global hooks) and must chain to the next hook
     if "WH_KEYBOARD_LL" not in source:
         problems.append("the hook must use WH_KEYBOARD_LL")
     if "CallNextHookEx" not in source:
         problems.append("the hook must chain with CallNextHookEx")
-    # the rearm must install the new hook before dropping the old one
-    if source.find("SetWindowsHookExW") > source.find("UnhookWindowsHookEx"):
-        problems.append("the rearm must install the fresh hook before dropping the old one")
+    # Rearming is serialized on the dedicated message thread.
+    rearm = source[source.index("void RearmOnHookThread()"):source.index("void UninstallOnHookThread()")]
+    if rearm.index("UnhookWindowsHookEx") > rearm.index("InstallOnHookThread();"):
+        problems.append("rearm must remove the previous hook before reinstalling it")
     # fail open: every non-swallowed path has to chain to the next hook
     if "return 1;" not in source:
         problems.append("the hook must be able to swallow a key")
@@ -59,9 +60,7 @@ def build_and_run(arch):
         raise ValueError("cl required; run from a VS Developer Command Prompt")
     BUILD.mkdir(parents=True, exist_ok=True)
     # the production file only needs windows.h; the real stdafx.h pulls in ATL.
-    # The stub has to provide what the real stdafx.h provides: the SDK
-    # only exposes KEY_WOW64_32KEY / KEY_WOW64_64KEY when _WIN32_WINNT is
-    # declared, and the production file reads the switch through both views.
+    # Keep the same Windows SDK declarations as the production precompiled header.
     (BUILD / "stdafx.h").write_text(
         "#pragma once\n"
         "#ifndef _WIN32_WINNT\n"
@@ -99,8 +98,8 @@ def main():
         for problem in problems:
             print("CONTRACT-FAIL: " + problem)
         raise SystemExit("highest priority mode contract violated")
-    print("PASS: source contract check (opt-in switch, both WOW64 views, "
-          "WH_KEYBOARD_LL, CallNextHookEx chaining, install-before-unhook rearm, "
+    print("PASS: source contract check (plugin snapshot opt-in, "
+          "WH_KEYBOARD_LL, CallNextHookEx chaining, dedicated-thread rearm, "
           "atomic snapshot)")
 
     if args.self_test:

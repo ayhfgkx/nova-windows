@@ -221,7 +221,7 @@ void WeaselTSF::_StartComposition(com_ptr<ITfContext> pContext,
   if (nova::trace::Enabled())
     nova::trace::Composition(
         "composition_start",
-        nova::trace::MaskFromIbus(nova::letter_jump_modifier()),
+        _novaKeyCapture.tsfModifier(),
         nova::trace::LetterSetSize(_LetterJumpLetters()));
   com_ptr<CStartCompositionEditSession> pStartCompositionEditSession;
   pStartCompositionEditSession.Attach(
@@ -817,17 +817,17 @@ STDMETHODIMP WeaselTSF::OnCompositionTerminated(TfEditCookie ecWrite,
 }
 
 void WeaselTSF::_AbortComposition(bool clear) {
-  // Nova 最高优先级模式:组字中止时拆掉低层钩子。
-  _RefreshLetterJumpKeyHook();
   // Nova trace: 组字中止（只有计数和修饰键掩码，没有输入内容）。
   if (nova::trace::Enabled())
     nova::trace::Composition(
         "composition_abort",
-        nova::trace::MaskFromIbus(nova::letter_jump_modifier()),
+        _novaKeyCapture.tsfModifier(),
         nova::trace::LetterSetSize(_LetterJumpLetters()));
   _novaLetterJumpAborted = TRUE;
   _novaLetterJumpContext = nullptr;
+  _novaKeyCapture = {};
   _novaLetterJumpCandidates = {};
+  _RefreshLetterJumpKeyHook();
   // Already consumed key-downs retain their T/R/P and key-up debt through abort.
   _RefreshLetterJumpPreservedKeys();
   _hasPendingUI = false;

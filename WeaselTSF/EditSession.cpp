@@ -1,9 +1,8 @@
 #include "stdafx.h"
 #include "WeaselTSF.h"
 #include "CandidateList.h"
-#include <NovaOptions.h>
-#include <NovaLetterJumpTrace.h>
 #include "ResponseParser.h"
+#include <NovaLetterJumpTrace.h>
 
 STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
   struct EditScope {
@@ -20,43 +19,19 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
     weasel::ResponseParser parser(&commit, context.get(), &_status, &config,
                                   &_cand->style());
 
-  _novaLetterJumpCandidates =
-      ok && _status.composing
-          ? nova::tsf::LetterJumpCandidateLetters(
-                context->nova.tree, context->nova.input, context->nova.qp_raw,
-                context->nova.qp_map)
-          : nova::tsf::LetterJumpCandidateSets{};
-  // Nova 最高优先级模式:候选集合变了 → 刷新钩子状态(装上/拆掉低层钩子)。
-  _RefreshLetterJumpKeyHook();
-  _RefreshLetterJumpPreservedKeys();
-  _UpdateLanguageBar(_status);
-
-  bool compositionEnded = false;
-  if (ok && _status.composing) {
-    _pendingUIContext = context;
-    _pendingUIStatus = _status;
-    _hasPendingUI = true;
-  }
-  if (ok) {
-    _inlinePreedit = config.inline_preedit;
-    compositionEnded = false;
-    if (!commit.empty()) {
-      // Nova trace: 提交（不记录提交内容，只记计数和修饰键掩码）。
-      if (nova::trace::Enabled())
-        nova::trace::Composition(
-            "composition_commit",
-            nova::trace::MaskFromIbus(nova::letter_jump_modifier()),
-            nova::trace::LetterSetSize(_LetterJumpLetters()));
-      // For auto-selecting, commit and preedit can both exist.
-      // Commit the old TSF composition. If Rime immediately has a new
-      // preedit (top-word input), _EndComposition() drops the local pointer
-      // synchronously, so the following state check starts a new TSF
-      // composition instead of observing the old one.
-      if (!_IsComposing()) {
-        _StartComposition(_pEditSessionContext,
-                          _fCUASWorkaroundEnabled && !config.inline_preedit);
     bool ok = m_client.GetResponseData(std::ref(parser));
 
+    _novaKeyCapture = ok && _status.composing
+                          ? nova::ParseKeyCapture(context->nova.key_capture)
+                          : nova::KeyCapture{};
+    _novaLetterJumpCandidates = _novaKeyCapture.letters();
+    nova::trace::Composition(
+        _novaKeyCapture.valid ? "capture_received"
+        : context->nova.key_capture.empty() ? "capture_cleared" : "capture_invalid",
+        _novaKeyCapture.tsfModifier(),
+        nova::trace::LetterSetSize(_novaLetterJumpCandidates));
+    _RefreshLetterJumpKeyHook();
+    _RefreshLetterJumpPreservedKeys();
     _UpdateLanguageBar(_status);
 
     if (ok && _status.composing) {
@@ -135,6 +110,10 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
 
     return S_OK;
   } catch (...) {
+    _novaKeyCapture = {};
+    _novaLetterJumpCandidates = {};
+    _RefreshLetterJumpKeyHook();
+    _RefreshLetterJumpPreservedKeys();
     return E_FAIL;
   }
 }

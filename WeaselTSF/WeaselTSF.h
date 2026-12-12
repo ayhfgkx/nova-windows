@@ -5,6 +5,7 @@
 #include <WeaselIPCData.h>
 #include <NovaCapsShift.h>
 #include <NovaLetterJumpTSF.h>
+#include <NovaKeyCapture.h>
 #include <NovaLetterJumpReinject.h>
 
 class CCandidateList;
@@ -277,7 +278,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _novaLetterJumpAborted = TRUE;
   com_ptr<ITfContext> _novaLetterJumpContext;
   nova::tsf::LetterJumpDispatch _novaLetterJumpDispatch;
-  nova::tsf::LetterJumpCandidateSets _novaLetterJumpCandidates;
+  nova::KeyCapture _novaKeyCapture;
+  std::array<bool, 26> _novaLetterJumpCandidates{};
   DWORD _novaLetterJumpAppliedModifier = static_cast<DWORD>(-1);
   DWORD _novaLetterJumpAppliedScope = static_cast<DWORD>(-1);
   std::array<bool, 26> _novaLetterJumpAppliedLetters = {};
@@ -294,14 +296,16 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   bool _novaModifierEdgeJudged[12] = {};
 
   // Nova 最高优先级模式:把「武装状态 + 候选集合 + 配置修饰键」发布给低层钩子。
-  // 只在有候选框的窗口期装上钩子,组字结束就拆掉;默认关闭(注册表开关)。
+  // 只在有候选框的窗口期装上钩子,组字结束就拆掉;默认关闭(插件 capture opt-in)。
   struct LetterJumpHookState {
     bool armed = false;
+    bool enabled = false;
     unsigned configured = 0;
     unsigned scope = 0;
     unsigned candidateMask = 0;
     bool operator==(const LetterJumpHookState& other) const {
-      return armed == other.armed && configured == other.configured &&
+      return armed == other.armed && enabled == other.enabled &&
+             configured == other.configured &&
              scope == other.scope && candidateMask == other.candidateMask;
     }
   };

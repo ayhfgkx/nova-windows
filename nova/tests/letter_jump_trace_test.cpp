@@ -23,6 +23,8 @@
 #include <vector>
 
 #include <NovaLetterJumpTSF.h>
+#include <NovaKeyCapture.h>
+#include <functional>
 #include <NovaLetterJumpTrace.h>
 #include <NovaLetterJumpReinject.h>
 
@@ -99,7 +101,7 @@ struct ITfThreadMgr {
   }
 };
 
-static DWORD configuredOption = 4;  // 4=Ctrl, 8=Alt, 12=Ctrl+Alt
+static DWORD configuredOption = 4;  // plugin capture: 4=Ctrl, 8=Alt
 static DWORD configuredScope = 0;   // 0=只有候选首字母, 1=全部 A-Z
 
 namespace nova {
@@ -114,14 +116,18 @@ namespace keyhook {
   inline void Stop() {}
   constexpr unsigned kJumpMessage = 0x8000 + 0x51;
 }  // namespace keyhook
-inline DWORD letter_jump_modifier() { return configuredOption; }
-inline DWORD letter_jump_scope() { return configuredScope; }
-inline DWORD letter_jump_mode() { return 1; }
 }  // namespace nova
 
 namespace weasel {
+struct KeyEvent { unsigned key, mask; KeyEvent(unsigned k, unsigned m) : key(k), mask(m) {} };
+struct ResponseParser { template<class S, class T> ResponseParser(void*, void*, S*, void*, T*) {} };
 struct Client {
   unsigned focusIn = 0, focusOut = 0;
+  unsigned* engineCalls = nullptr;
+  bool ProcessKeyEvent(KeyEvent) { if (engineCalls) ++*engineCalls; return true; }
+  bool ProcessKeyEvent(int) { return true; }
+  bool Echo() { return false; }
+  template<class T> bool GetResponseData(T) { return false; }
   void FocusIn() { ++focusIn; }
   void FocusOut() { ++focusOut; }
 };
@@ -133,7 +139,8 @@ class WeaselTSF {
   com_ptr<ITfThreadMgr> _pThreadMgr;
   com_ptr<ITfKeystrokeMgr> _novaLetterJumpMgr;
   bool _novaLetterJumpOwned[3][26]{};
-  nova::tsf::LetterJumpCandidateSets _novaLetterJumpCandidates{};
+  nova::KeyCapture _novaKeyCapture;
+  std::array<bool, 26> _novaLetterJumpCandidates{};
   DWORD _novaLetterJumpAppliedModifier = static_cast<DWORD>(-1);
   DWORD _novaLetterJumpAppliedScope = static_cast<DWORD>(-1);
   std::array<bool, 26> _novaLetterJumpAppliedLetters{};
@@ -161,6 +168,12 @@ class WeaselTSF {
   unsigned engineCalls = 0;
   unsigned compositionUpdates = 0;
   weasel::Client m_client;
+  WeaselTSF() { m_client.engineCalls = &engineCalls; }
+  bool _needSurroundingSync=false, _hadExternalEdit=false, _focusResetPending=false;
+  bool _shiftHeld=false, _shiftMouseClicked=false;
+  struct Candidate { int value=0; int& style() { return value; } } candidate;
+  Candidate* _cand = &candidate;
+  void _UpdateLanguageBar(Status&) {}
 
   bool _IsKeyboardDisabled() { return false; }
   bool _IsKeyboardOpen() { return true; }
@@ -189,7 +202,11 @@ class WeaselTSF {
       return armed==o.armed&&configured==o.configured&&scope==o.scope&&candidateMask==o.candidateMask; }
   };
   LetterJumpHookState _novaLetterJumpHookState;
-  void _RefreshLetterJumpKeyHook(){}
+  void _RefreshLetterJumpKeyHook(){
+    unsigned mask=0;
+    for (unsigned i=0; i<26; ++i) if (_novaLetterJumpCandidates[i]) mask |= 1u << i;
+    _novaKeyCapture = nova::ParseKeyCapture(L"v1,"+std::to_wstring(configuredOption)+L","+std::to_wstring(configuredScope)+L","+std::to_wstring(mask)+L",0,0");
+  }
   void _NovaNoteHookOwnedEdge(){}
 };
 
@@ -321,7 +338,7 @@ static const char* const kEventValues[] = {
     "session_header",  "session_summary", "key_entry",   "route_decision",
     "dispatch",        "dispatch_skipped", "preserved",  "preserve_counts",
     "focus_change",    "composition_start", "composition_commit",
-    "composition_abort"};
+    "composition_abort", "key_route_dispatch", "key_route_hit", "key_route_miss", "key_route_replay"};
 
 static const char* const kPhaseValues[] = {"Test", "Real", "Preserved"};
 static const char* const kKeyClassValues[] = {"letter", "modifier", "other"};
@@ -532,7 +549,7 @@ static void RunSequence(WeaselTSF& ime, ITfContext& context) {
   ime._status.composing = false;
   ime._RouteLetterJumpKey(&context, VK_MENU, 0x38, &eaten, false);
   ime._status.composing = true;
-  // 7) 全部 A-Z 范围下不在候选集合里的字母：吞掉但不派发。
+  // 7) scope all still dispatches an unmatched letter to the plugin.
   ime._novaLetterJumpDispatch.clear();
   configuredScope = 1;
   ime._RouteLetterJumpKey(&context, 'Z', static_cast<LPARAM>(0x2C) << 16, &eaten,
@@ -540,6 +557,8 @@ static void RunSequence(WeaselTSF& ime, ITfContext& context) {
   configuredScope = 0;
   // 8) 焦点迁移。
   ime.OnSetFocus(TRUE);
+  ime._novaLetterJumpDispatch.clear();
+  ime.OnPreservedKey(&context, LetterJumpGuid(0, 'Q' - 'A'), &eaten);
 }
 
 int main() {
@@ -576,9 +595,9 @@ int main() {
   configuredOption = 4;       // Ctrl
   configuredScope = 0;
   // 候选集合正好是三个特征字母（trace 只会写 setsize=3）。
-  ime._novaLetterJumpCandidates.initials['Q' - 'A'] = true;
-  ime._novaLetterJumpCandidates.initials['J' - 'A'] = true;
-  ime._novaLetterJumpCandidates.initials['X' - 'A'] = true;
+  ime._novaLetterJumpCandidates['Q' - 'A'] = true;
+  ime._novaLetterJumpCandidates['J' - 'A'] = true;
+  ime._novaLetterJumpCandidates['X' - 'A'] = true;
 
   // --- 场景一：开关为 0（等价于注册表里没有这个值） ---
   SetTraceSwitch(false);
@@ -659,8 +678,8 @@ int main() {
         "trace must record the Test dispatch phase");
   check(content.find("dispatch_phase=Preserved") != std::string::npos,
         "trace must record the Preserved dispatch phase");
-  check(content.find("dispatch_skipped=not_in_candidate_set") != std::string::npos,
-        "trace must record the skipped dispatch");
+  check(content.find("key_route_dispatch") != std::string::npos,
+        "trace must record plugin dispatch, including scope-all misses");
   check(content.find("keyclass=letter") != std::string::npos,
         "trace must classify letters without naming them");
   check(content.find("session_summary") != std::string::npos,

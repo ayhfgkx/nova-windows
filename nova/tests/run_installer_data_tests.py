@@ -96,6 +96,31 @@ class InstallerDataTests(unittest.TestCase):
             f"id: aux-flypy\ntype: aux\nfiles:\n  aux.tsv: {digest}\n", encoding="utf-8")
         return plugin
 
+    def test_modern_codes_table_is_verified_and_preserved(self):
+        for bad in (False, True):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                plugin = self.fixture(root, "codes.tsv", digest="0" * 64 if bad else None)
+                manifest = plugin / "manifest.yaml"
+                manifest.write_bytes(manifest.read_bytes().replace(b"aux.tsv:", b"codes.tsv:"))
+                before = {p.name: p.read_bytes() for p in plugin.iterdir()}
+                if bad:
+                    with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                        module.normalize_data(root)
+                else:
+                    self.assertEqual(module.normalize_data(root), 0)
+                    self.assertEqual(module.normalize_data(root, check_only=True), 0)
+                self.assertEqual(before, {p.name: p.read_bytes() for p in plugin.iterdir()})
+
+    def test_ambiguous_table_manifest_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plugin = self.fixture(root)
+            manifest = plugin / "manifest.yaml"
+            manifest.write_bytes(manifest.read_bytes() + b"  codes.tsv: " + b"0" * 64 + b"\n")
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                module.normalize_data(root)
+
     def test_existing_safe_filename_and_manifest_are_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

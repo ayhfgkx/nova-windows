@@ -7,8 +7,11 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($Version -ne '1.0.5.16-locator' -or $ViVersion -ne '1.0.5.16') {
-    throw 'Expected the mainline locator acceptance version 1.0.5.16-locator / 1.0.5.16.'
+if ($Version -notmatch '^1[.]0[.]6[.](0|[1-9][0-9]{0,4})-letter-cursor$') {
+    throw 'Expected an unpublished 1.0.6.x-letter-cursor acceptance version.'
+}
+if ($ViVersion -ne $Version.Replace('-letter-cursor', '') -or [int]$Matches[1] -gt 65535) {
+    throw 'Windows version must match the numeric four-part acceptance version (revision <= 65535).'
 }
 if (!$env:NOVA_ROOT) { throw 'NOVA_ROOT is required' }
 $repo = (Resolve-Path "$PSScriptRoot/../..").Path
@@ -27,9 +30,17 @@ function Get-Digest([string]$Path) {
 }
 try {
     $sharedCommit = Get-Commit "$root/nova-macos"
-    if ($sharedCommit -ne '189a5dba2676e959496fc9e4c7659256d2ff5049') { throw 'Unpinned shared sources' }
+    if ($sharedCommit -ne '834ce7de64f49086585a72f4ec306c12dda0a91a') { throw 'Unpinned shared sources' }
     $sourceCommit = Get-Commit $repo
     if ($env:GITHUB_SHA -and $sourceCommit -ne $env:GITHUB_SHA) { throw 'Build source does not match selected workflow revision' }
+    if (!(Test-Path -LiteralPath "$output/navigation-runtime-source.json" -PathType Leaf)) { throw 'Prepare the verified navigation runtime first' }
+    $runtimeSource = & python -B -I "$PSScriptRoot/stage_navigation_runtime.py" --shared "$root/nova-macos" --data "$output/nova-data" --plugin "$repo/nova/plugins/keymap-letter-cursor" --patch "$repo/nova/patches/shared-navigation.patch"
+    if ($LASTEXITCODE -ne 0) { throw 'Navigation runtime no longer matches its build inputs' }
+    $runtimeSource = $runtimeSource | ConvertFrom-Json
+    $dataSource = Get-Content -LiteralPath "$logs/data-source.json" -Raw | ConvertFrom-Json
+    if (($dataSource.runtime | ConvertTo-Json -Depth 12 -Compress) -cne ($runtimeSource | ConvertTo-Json -Depth 12 -Compress)) {
+        throw 'Static data provenance differs from the verified navigation runtime'
+    }
     Copy-Item -LiteralPath "$root/src/librime/dist/bin/rime_deployer.exe" -Destination "$output/rime_deployer.exe" -Force
     Copy-Item -LiteralPath "$repo/LICENSE.txt" -Destination "$output/LICENSE.txt" -Force
     Copy-Item -LiteralPath "$repo/WeaselSetup/WeaselLanguageProfile.ps1" -Destination "$output/WeaselLanguageProfile.ps1" -Force
@@ -41,7 +52,7 @@ start "" "%~dp0NovaServer.exe"
 @echo off
 "%~dp0NovaServer.exe" /q
 '@ -replace "`r?`n", "`r`n" | Set-Content -LiteralPath "$output/stop_service.bat" -Encoding ascii
-    $binaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
+    $binaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
     foreach ($name in $binaries + @('start_service.bat', 'stop_service.bat', 'WeaselLanguageProfile.ps1', 'LICENSE.txt')) {
         $file = Get-Item -LiteralPath (Join-Path $output $name)
         if ($file.PSIsContainer -or $file.Length -eq 0) { throw "Missing package input: $name" }
@@ -132,7 +143,7 @@ start "" "%~dp0NovaServer.exe"
         dependency_commits = $dependencies
         dependency_contract = $versions
         dependency_contract_sha256 = Get-Digest "$PSScriptRoot/versions.bat"
-        static_data_source = Get-Content -LiteralPath "$logs/data-source.json" -Raw | ConvertFrom-Json
+        static_data_source = $dataSource
         packaging_script_sha256 = Get-Digest $PSCommandPath
         nsis_script_sha256 = Get-Digest "$output/nova.nsi"
         nsis_compiler = (Get-Item -LiteralPath $MakeNsis).VersionInfo.FileVersion

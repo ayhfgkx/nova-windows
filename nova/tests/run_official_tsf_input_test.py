@@ -10,7 +10,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "37e3628a46896d6776471246630daf16d79a55ed"
+BASE = "ebfff51"  # Reviewed upstream: same-key pending and surrounding sync.
 NAMES = ("OnTestKeyDown", "OnKeyDown", "OnTestKeyUp", "OnKeyUp")
 
 
@@ -20,15 +20,16 @@ def extract(source, name):
         raise ValueError(name + ": expected exactly one official callback")
     start = matches[0].start()
     end = matches[0].end()
+    # Mask literals/comments for brace balancing without changing source offsets.
+    tokens = r'''//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' '''.rstrip()
+    structural = re.sub(tokens, lambda m: " " * len(m.group()), source)
     depth = 1
     while end < len(source) and depth:
-        depth += (source[end] == "{") - (source[end] == "}")
+        depth += (structural[end] == "{") - (structural[end] == "}")
         end += 1
     if depth:
         raise ValueError(name + ": unbalanced official callback")
     body = source[start:end]
-    if "#" in body or '"' in body or "/*" in body or "//" in body:
-        raise ValueError(name + ": callback changed; review extraction")
     return body
 
 
@@ -37,12 +38,26 @@ HARNESS = r'''
 #include <cassert>
 #include <cstdio>
 #include <string>
+static ULONGLONG testTick = 100;
+static ULONGLONG FakeGetTickCount64() { return testTick; }
+static SHORT FakeGetKeyState(int) { return 0; }
+#define GetTickCount64 FakeGetTickCount64
+#define GetKeyState FakeGetKeyState
+static bool IsShiftKey(WPARAM k) { return k == VK_SHIFT || k == VK_LSHIFT || k == VK_RSHIFT; }
+static bool IsOtherModifier(WPARAM k) { return k == VK_CONTROL || k == VK_MENU || k == VK_LWIN || k == VK_RWIN || k == VK_CAPITAL; }
 struct ITfContext {};
 class WeaselTSF {
  public:
   BOOL _fTestKeyDownPending = FALSE, _fTestKeyUpPending = FALSE;
   BOOL _async_edit = FALSE;
-  bool preservedRoute = false;
+  bool preservedRoute = false, accept = true, composing = false;
+  bool _needSurroundingSync = true, _hadExternalEdit = false;
+  struct { bool composing = false, ascii_mode = false; } _status;
+  WPARAM _testKeyDownWParam = 0, _testKeyUpWParam = 0;
+  ULONGLONG _testKeyDownTick = 0, _testKeyUpTick = 0;
+  unsigned syncs = 0;
+  bool _IsComposing() { return composing; }
+  void _SyncSurroundingContext(ITfContext*) { ++syncs; _needSurroundingSync = false; }
   unsigned calls = 0, downCalls = 0, updates = 0;
   LONG messageTime = 100;
   std::string keys;
@@ -57,7 +72,7 @@ class WeaselTSF {
       ++downCalls;
       keys += static_cast<char>(key + 'a' - 'A');
     }
-    *eaten = TRUE;  // Test accepted: host should subsequently call Real.
+    *eaten = accept;  // Test accepted: host should subsequently call Real.
   }
   void _UpdateComposition(ITfContext*, bool) { ++updates; messageTime += 7; }
   STDMETHODIMP OnTestKeyDown(ITfContext*, WPARAM, LPARAM, BOOL*);
@@ -105,7 +120,41 @@ int main() {
   release.OnTestKeyUp(&context, 'N', static_cast<LPARAM>(0x80000001u), &eaten);
   release.OnKeyUp(&context, 'N', static_cast<LPARAM>(0x80000001u), &eaten);
   assert(release.calls == 1 && release.keys.empty());
-  std::puts("PASS: official Test/Real ni=ni, repeated Test, Real-only, held repeat and keyup (fake boundaries)");
+  WeaselTSF changedKey;
+  changedKey.OnTestKeyDown(&context, 'N', 1, &eaten);
+  changedKey.OnTestKeyDown(&context, 'I', 1, &eaten);
+  assert(changedKey.keys == "ni");
+  changedKey.OnKeyDown(&context, 'N', 1, &eaten);
+  assert(changedKey.keys == "nin");
+  WeaselTSF expired;
+  expired.OnTestKeyDown(&context, 'N', 1, &eaten);
+  testTick += 201;
+  expired.OnTestKeyDown(&context, 'N', 1, &eaten);
+  assert(expired.downCalls == 2);
+  testTick += 251;
+  expired.OnKeyDown(&context, 'N', 1, &eaten);
+  assert(expired.downCalls == 3);
+  WeaselTSF upPending;
+  upPending.OnTestKeyUp(&context, 'N', static_cast<LPARAM>(0x80000001u), &eaten);
+  upPending.OnTestKeyUp(&context, 'N', static_cast<LPARAM>(0x80000001u), &eaten);
+  assert(upPending.calls == 1);
+  upPending.OnTestKeyUp(&context, 'I', static_cast<LPARAM>(0x80000001u), &eaten);
+  assert(upPending.calls == 2);
+  testTick += 251;
+  upPending.OnKeyUp(&context, 'I', static_cast<LPARAM>(0x80000001u), &eaten);
+  assert(upPending.calls == 3);
+  WeaselTSF passthrough;
+  passthrough.accept = false;
+  passthrough.OnTestKeyDown(&context, 'N', 1, &eaten);
+  assert(!eaten && passthrough.updates == 0 && passthrough.syncs == 1);
+  assert(passthrough._needSurroundingSync && passthrough._hadExternalEdit);
+  passthrough.OnTestKeyDown(&context, VK_SHIFT, 1, &eaten);
+  assert(!eaten && passthrough.updates == 1);
+  WeaselTSF english;
+  english.accept = false; english._status.ascii_mode = true;
+  english.OnKeyDown(&context, 'N', 1, &eaten);
+  assert(!eaten && english.syncs == 0 && english.updates == 0);
+  std::puts("PASS: official Test/Real ni=ni, repeated Test, Real-only, held repeat, keyup, same-key pending expiry and ordinary surrounding/pass-through (fake boundaries)");
 }
 '''
 
@@ -114,6 +163,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
+    probe = 'STDMETHODIMP WeaselTSF::Probe() { /* } */ const char* s = "}"; // }\n return S_OK; }\n'
+    assert extract(probe, "Probe").endswith("return S_OK; }")
     source = (ROOT / "WeaselTSF/KeyEventSink.cpp").read_text(encoding="utf-8-sig")
     official = subprocess.check_output(
         ["git", "show", BASE + ":WeaselTSF/KeyEventSink.cpp"],
