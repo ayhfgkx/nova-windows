@@ -374,6 +374,16 @@ def extract(source, name, prefix=r"(?:STDMETHODIMP|bool|unsigned|void|BOOL|GUID)
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument("--self-test",action="store_true");args=ap.parse_args()
     source=SOURCE.read_text(encoding="utf-8-sig");policy=POLICY.read_text(encoding="utf-8-sig")
+    # 生产结构体被三处 harness 各自内联一份：字段不同步时只有 CI 编译才会发现，
+    # 所以在这里用源码契约把它们钉在一起。
+    def hook_state_fields(text):
+        body=re.search(r"struct LetterJumpHookState \{(.*?)\n  \};",text,re.S)
+        assert body,"LetterJumpHookState not found"
+        return sorted(m[1] for m in re.findall(r"\b(bool|unsigned)\s+(\w+)\s*=",body.group(1)))
+    production=hook_state_fields((ROOT/"WeaselTSF/WeaselTSF.h").read_text(encoding="utf-8-sig"))
+    for stub in ("run_letter_jump_tsf_test.py","letter_jump_trace_test.cpp"):
+        assert hook_state_fields((ROOT/"nova/tests" / stub).read_text(encoding="utf-8-sig"))==production,stub
+    assert hook_state_fields(HARNESS)==production,"boundary stub"
     names=("_LetterJumpPhysicalModifiers","_LetterJumpAuthorized","_LetterJumpArmed","_RefreshLetterJumpPreservedKeys","_InitPreservedKey","_UninitPreservedKey","_DispatchLetterJump","_RouteLetterJumpKey","OnPreservedKey")
     methods="\n\n".join(extract(source,n) for n in names)
     methods+="\n\n"+extract(source,"_LetterJumpLetters",prefix=r"const std::array<bool, 26>& WeaselTSF::")

@@ -199,9 +199,9 @@ class WeaselTSF {
   STDMETHODIMP OnSetFocus(BOOL fForeground);
   // Nova 最高优先级模式:钩子状态发布(测试里不需要真实钩子)。
   struct LetterJumpHookState {
-    bool armed=false; unsigned configured=0; unsigned scope=0; unsigned candidateMask=0;
+    bool armed=false; bool enabled=false; unsigned configured=0; unsigned scope=0; unsigned candidateMask=0;
     bool operator==(const LetterJumpHookState& o) const {
-      return armed==o.armed&&configured==o.configured&&scope==o.scope&&candidateMask==o.candidateMask; }
+      return armed==o.armed&&enabled==o.enabled&&configured==o.configured&&scope==o.scope&&candidateMask==o.candidateMask; }
   };
   LetterJumpHookState _novaLetterJumpHookState;
   void _RefreshLetterJumpKeyHook(){
