@@ -61,9 +61,9 @@ if "%SIGN_ENABLED%"=="1" (
 echo [pack] == makensis %VERSION% (%VI_VERSION%)
 pushd "%OUT%" || goto fail
 if "%SIGN_ENABLED%"=="1" (
-  "%MAKENSIS%" /V2 "/DNOVA_VERSION=%VERSION%" "/DNOVA_VI_VERSION=%VI_VERSION%" "/DNOVA_SIGN_UNINST=%SIGN_BAT%" nova.nsi > "%R%\pack-nsis.log" 2>&1
+  "%MAKENSIS%" /V2 -INPUTCHARSET UTF8 "/DNOVA_VERSION=%VERSION%" "/DNOVA_VI_VERSION=%VI_VERSION%" "/DNOVA_SIGN_UNINST=%SIGN_BAT%" nova.nsi > "%R%\pack-nsis.log" 2>&1
 ) else (
-  "%MAKENSIS%" /V2 "/DNOVA_VERSION=%VERSION%" "/DNOVA_VI_VERSION=%VI_VERSION%" nova.nsi > "%R%\pack-nsis.log" 2>&1
+  "%MAKENSIS%" /V2 -INPUTCHARSET UTF8 "/DNOVA_VERSION=%VERSION%" "/DNOVA_VI_VERSION=%VI_VERSION%" nova.nsi > "%R%\pack-nsis.log" 2>&1
 )
 set "NSIS_RC=%ERRORLEVEL%"
 popd

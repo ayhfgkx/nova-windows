@@ -116,7 +116,32 @@ unsigned SeedPhysicalFromSystem() {
   return physical;
 }
 
+
+// 独立于 trace 的探针：trace 关闭或字段被过滤时，仍能确认"线程活了没有、
+// 回调有没有进来"。只写几个关键节点，正常使用几乎无开销。
+void Probe(const char* tag) {
+  wchar_t path[MAX_PATH] = {};
+  if (GetTempPathW(MAX_PATH, path) == 0)
+    return;
+  wcscat_s(path, L"nova_hook_probe.log");
+  HANDLE file = CreateFileW(path, FILE_APPEND_DATA,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (file == INVALID_HANDLE_VALUE)
+    return;
+  char line[160] = {};
+  const int count = sprintf_s(line, "%s pid=%lu thread=%lu ts=%llu\r\n", tag,
+                              GetCurrentProcessId(), GetCurrentThreadId(),
+                              static_cast<unsigned long long>(GetTickCount64()));
+  DWORD written = 0;
+  if (count > 0)
+    WriteFile(file, line, static_cast<DWORD>(count), &written, nullptr);
+  CloseHandle(file);
+}
 LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
+  static std::atomic<bool> first_call{true};
+  if (first_call.exchange(false))
+    Probe("hook_first_call");
   if (code < 0)
     return CallNextHookEx(nullptr, code, wParam, lParam);
   const int message = static_cast<int>(wParam);
@@ -208,6 +233,7 @@ void InstallOnHookThread() {
     return;
   }
   g_hook = hook;
+  Probe("hook_install_ok");
   nova::trace::Composition("hook_install_ok", 0, 0);
 }
 
@@ -239,6 +265,7 @@ DWORD WINAPI HookThreadProc(LPVOID) {
   MSG msg;
   PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
   g_thread_id = GetCurrentThreadId();
+  Probe("hook_thread_start");
   if (g_ready != nullptr)
     SetEvent(g_ready);
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -382,6 +409,7 @@ bool Start() {
 void Stop() {
   if (g_thread == nullptr)
     return;
+  Probe("hook_thread_stop");
   PostToHookThread(kMsgQuit);
   WaitForSingleObject(g_thread, 5000);
   CloseHandle(g_thread);

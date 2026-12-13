@@ -806,6 +806,8 @@ bool save_single_setting(const std::string& plugin_id,
     vals[key] = "false";
     np::save_plugin_settings(user_root, plugin_id, vals);
     nova::bump_plugins_gen();
+    // 联动可能已经把 hook 写成 true，这里必须回读刷新，否则界面显示没联动。
+    sync_letter_cursor_checks();
     return false;
   }
   nova::bump_plugins_gen();

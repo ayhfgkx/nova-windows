@@ -21,6 +21,8 @@ namespace {
 
 std::atomic<nova::elevated::State> g_state;
 std::atomic<unsigned> g_held{0};
+std::atomic<unsigned> g_physical{0};
+std::atomic<DWORD> g_main_thread{0};
 HHOOK g_hook = nullptr;
 
 bool SwallowLetter(unsigned vk, unsigned physical, bool repeat,
@@ -39,17 +41,42 @@ bool SwallowLetter(unsigned vk, unsigned physical, bool repeat,
 }
 
 unsigned PhysicalModifiers() {
-  unsigned physical = 0;
-  if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0)
-    physical |= 4;
-  if ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0)
-    physical |= 8;
-  if ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0)
-    physical |= 1;
-  if ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 ||
-      (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0)
-    physical |= 2;
-  return physical;
+  return g_physical.load(std::memory_order_relaxed);
+}
+
+// 修饰键边沿自己记：LL 回调里 GetAsyncKeyState 反映的是"上一个状态"，
+// 用它判断当前组合键会随机失败。
+void TrackModifier(unsigned vk, bool up) {
+  unsigned group = 0;
+  switch (vk) {
+    case VK_CONTROL:
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+      group = 4;
+      break;
+    case VK_MENU:
+    case VK_LMENU:
+    case VK_RMENU:
+      group = 8;
+      break;
+    case VK_SHIFT:
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+      group = 1;
+      break;
+    case VK_LWIN:
+    case VK_RWIN:
+      group = 2;
+      break;
+    default:
+      return;
+  }
+  unsigned physical = g_physical.load(std::memory_order_relaxed);
+  if (up)
+    physical &= ~group;
+  else
+    physical |= group;
+  g_physical.store(physical, std::memory_order_relaxed);
 }
 
 LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
@@ -64,10 +91,11 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(nullptr, code, wParam, lParam);
 
   const unsigned vk = key->vkCode;
+  const bool up = (key->flags & LLKHF_UP) != 0;
+  TrackModifier(vk, up);
   if (vk < 'A' || vk > 'Z')
     return CallNextHookEx(nullptr, code, wParam, lParam);
   const unsigned bit = 1u << (vk - 'A');
-  const bool up = (key->flags & LLKHF_UP) != 0;
   const nova::elevated::State state = g_state.load();
 
   if (up) {
@@ -79,10 +107,18 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   const bool repeat = (g_held.load() & bit) != 0;
   if (!SwallowLetter(vk, PhysicalModifiers(), repeat, state))
     return CallNextHookEx(nullptr, code, wParam, lParam);
+  // 目标窗口必须属于当前前台进程：切换应用后旧窗口句柄还没刷新时，
+  // 吞掉按键只会让消息投给已经失焦的应用，等于把键丢了。
+  const HWND target = reinterpret_cast<HWND>(static_cast<ULONG_PTR>(state.window));
+  const HWND foreground = GetForegroundWindow();
+  DWORD target_pid = 0, foreground_pid = 0;
+  GetWindowThreadProcessId(target, &target_pid);
+  GetWindowThreadProcessId(foreground, &foreground_pid);
+  if (target_pid == 0 || foreground_pid == 0 || target_pid != foreground_pid)
+    return CallNextHookEx(nullptr, code, wParam, lParam);
   // 投递失败就不要吞：宁可让应用拿到这个键，也不能让按键凭空消失。
-  if (PostMessageW(reinterpret_cast<HWND>(static_cast<ULONG_PTR>(state.window)),
-                   nova::keyhook::kJumpMessage, static_cast<WPARAM>(vk - 'A'),
-                   0) == 0)
+  if (PostMessageW(target, nova::keyhook::kJumpMessage,
+                   static_cast<WPARAM>(vk - 'A'), 0) == 0)
     return CallNextHookEx(nullptr, code, wParam, lParam);
   g_held.fetch_or(bit);
   return 1;
@@ -90,8 +126,13 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
 
 DWORD WINAPI PollProc(void*) {
   for (;;) {
-    if (nova::elevated::ReadStop())
+    if (nova::elevated::ReadStop()) {
+      // 只让轮询线程返回不会结束进程：主线程还在 GetMessage 里等消息。
+      const DWORD main_thread = g_main_thread.load();
+      if (main_thread != 0)
+        PostThreadMessageW(main_thread, WM_QUIT, 0, 0);
       return 0;
+    }
     g_state.store(nova::elevated::ReadState());
     Sleep(40);
   }
@@ -124,6 +165,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\NovaElevatedHookHost");
   if (mutex == nullptr || GetLastError() == ERROR_ALREADY_EXISTS)
     return 0;
+  g_main_thread.store(GetCurrentThreadId());
   nova::elevated::State initial;
   initial.armed = 0;
   g_state.store(initial);

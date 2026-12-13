@@ -60,7 +60,7 @@ try {
     New-Item -ItemType Directory -Force $archives | Out-Null
     Push-Location $output
     try {
-        & $MakeNsis /V3 "/DNOVA_VERSION=$Version" "/DNOVA_VI_VERSION=$ViVersion" nova.nsi
+        & $MakeNsis /V3 -INPUTCHARSET UTF8 "/DNOVA_VERSION=$Version" "/DNOVA_VI_VERSION=$ViVersion" nova.nsi
         if ($LASTEXITCODE -ne 0) { throw 'Nova NSIS compilation failed' }
     } finally { Pop-Location }
     $installer = Join-Path $archives "Nova-$Version-installer.exe"

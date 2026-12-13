@@ -45,6 +45,18 @@ class InstallerDataTests(unittest.TestCase):
                                         capture_output=True, text=True, check=True)
                 self.assertEqual(expected, result.stdout.strip())
 
+    def test_nsi_keeps_utf8_bom_and_makensis_reads_utf8(self):
+        # NSIS 只有在脚本带 BOM 或显式 -INPUTCHARSET 时才按 UTF-8 解码；否则
+        # 按系统 ANSI 码页解析，安装界面的中文会变成乱码。
+        root = SOURCE.parents[2]
+        data = (root / "output" / "nova.nsi").read_bytes()
+        self.assertTrue(
+            data.startswith(b"\xef\xbb\xbf"),
+            "output/nova.nsi lost its UTF-8 BOM; NSIS would decode it as ANSI",
+        )
+        for script in ("pack.bat", "package-installer.ps1"):
+            text = (SOURCE.parent / script).read_text(encoding="utf-8")
+            self.assertIn("-INPUTCHARSET UTF8", text, script)
     def test_elevated_helper_is_built_and_shipped(self):
         build = (SOURCE.parent / "build.bat").read_text(encoding="utf-8")
         pack = (SOURCE.parent / "pack.bat").read_text(encoding="utf-8")
