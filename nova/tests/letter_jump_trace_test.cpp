@@ -15,6 +15,7 @@
 #include <io.h>
 
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -106,7 +107,7 @@ static DWORD configuredScope = 0;   // 0=只有候选首字母, 1=全部 A-Z
 
 namespace nova {
 namespace keyhook {
-  inline unsigned OwnedEdgeMask() { return 0; }
+  inline std::atomic<unsigned>& OwnedEdgeMask() { static std::atomic<unsigned> mask{0}; return mask; }
   inline unsigned OwnedEdgeVk() { return 0; }
   inline bool OwnedEdgeExtended() { return false; }
   inline void OnModifierPressed(unsigned) {}
