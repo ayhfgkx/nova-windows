@@ -60,6 +60,26 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn('!insertmacro SafeFile "NovaKeyHookHost.exe"', nsi)
         self.assertEqual(2, nsi.count('/IM NovaKeyHookHost.exe'))
 
+    def test_letter_cursor_is_distributed_separately(self):
+        repo = SOURCE.parents[2]
+        prepare = (SOURCE.parent / "prepare-installer-data.ps1").read_text(encoding="utf-8")
+        package = (SOURCE.parent / "package-installer.ps1").read_text(encoding="utf-8")
+        smoke = (repo / "nova/tests/installer_smoke.ps1").read_text(encoding="utf-8")
+        workflow = (repo / ".github/workflows/nova-installer.yml").read_text(encoding="utf-8")
+        for text in (prepare, package):
+            self.assertNotIn("--plugin ", text)
+            self.assertNotIn("nova/plugins/keymap-letter-cursor", text)
+        self.assertIn("must not bundle", package)
+        self.assertIn("letter_cursor_plugin_bundled", smoke)
+        self.assertIn("Fresh host installation unexpectedly bundled", smoke)
+        self.assertIn("plugin-package:", workflow)
+        self.assertIn("NOVA_PLUGINS_COMMIT", workflow)
+        self.assertIn("actions/download-artifact@v4", workflow)
+        self.assertIn("-PluginPackage", workflow)
+        self.assertIn("--plugin-dir ../independent-plugin/extracted", workflow)
+        self.assertFalse((repo / "nova/plugins/keymap-letter-cursor").exists())
+        self.assertFalse((repo / "output/keymap-letter-cursor-1.0.0.novaplugin").exists())
+
     def test_syllable_focus_patch_is_exact_and_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

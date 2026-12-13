@@ -2,13 +2,15 @@
 
 ## 当前结论
 
-用户已安装基础版并反馈“我测试了好像初步没什么问题”，随后要求接通管理员助手。管理员助手现已接通并完成本地双架构编译与回归：Windows `c6d0647beea5a46752b819dd4e6800c001bb2188`，已合入最新上游 `2b5859d49cb65b7dcb2f3db5a4c54776d6c47627`。新 `1.0.6.2-letter-cursor` 的首次运行 [49061423739](https://github.com/ayhfgkx/nova-windows/actions/runs/49061423739) 源码门禁、完整双架构构建、助手生产回归、真实 Rime、打包及一次性安装均通过（100 数据文件、9 个二进制哈希核验）；**安装后 IPC 在测试器创建 restricted-medium token 的 `set_real_medium_integrity` 处以 Win32=5 失败，后续 x86 IPC/UI 未运行，不能交付或沿用基础版 [48986598505](https://github.com/ayhfgkx/nova-windows/actions/runs/48986598505) 的绿灯。物理 UAC/AHK 竞争另需实机验收。原版 1.0.6 无新增导航桥，单装插件不能启用。** 尚无上游 PR 或正式发布。
+用户已安装基础版并反馈“我测试了好像初步没什么问题”，随后要求接通管理员助手，并按官方方式拆分分发：主程序不捆绑字母定位插件，插件独立编译以便向 plugins 仓库提交 PR。宿主保留受控导航/捕获和显式授权助手，插件拥有行为及设置。三个上游已先同步，独立插件已提交至个人 fork，新的 `1.0.6.3-letter-cursor` 分发接线与本地测试已完成，**完整新 CI 仍待验收，当前不能交付为通过版本。** 旧捆绑 `1.0.6.2` 的 [49063310090](https://github.com/ayhfgkx/nova-windows/actions/runs/49063310090) 在中权限测试进程启动处失败，不能沿用其构建/新装通过记录替代新版验收。真实 UAC/AHK 竞争须另实机确认；原版 1.0.6 无导航桥，单装插件不能启用。尚无上游 PR 或正式发布。
 
 用户约束：
 - “能插件做的就插件做, 不能插件做的才合并到主程序pr”。
 - “记得多加日志锚点, 到时候测试用.”
 - “修饰键只用保留ctrl或者alt就行, 不用ctrl+alt的方案.”
 - 定位单位是字母行显示的输入片段，不是中文候选词块。
+- “我想和官方一样了, 官方主程序就不直接打包字母定位插件了, 插件单独编译, 后面方便pr到plugins仓库”。
+- “记得先同步上游解决潜在冲突”。
 
 ## 源码及建议 PR 拆分
 
@@ -17,11 +19,19 @@
 | 插件 PR | [hook.lua](../nova-plugins/plugins/keymap-letter-cursor/hook.lua)、[manifest.yaml](../nova-plugins/plugins/keymap-letter-cursor/manifest.yaml)、[插件测试](../nova-plugins/scripts/test_letter_cursor_plugin.lua) | 字母搜索、首字母选择、循环、Ctrl/Alt/off、any/before/after、matched/all 和 hook 设置 |
 | 共享宿主 PR | [导航实现](../nova-macos-upstream/nova-schema/lua/nova_navigation.lua)、[会话关联](../nova-macos-upstream/nova-schema/lua/nova_navigation_session.lua)、hooks/quanpin/tree_keys/sentences 接线 | 复用内部 raw/code 映射、对齐 LetterBreaks 分段、受控移动/焦点/刷新、快照失效与日志 |
 | Windows 宿主 PR | [快照解析](include/NovaKeyCapture.h)、[旧配置迁移](include/NovaLetterCursorMigration.h)、TSF/IPC/server 接线 | 原键交给 Lua，验证并转送插件接管快照，维护修饰键所有权、回放、可选普通钩子及生命周期 |
-| 分支构建配套 | [共享补丁](nova/patches/shared-navigation.patch)、[运行时暂存](nova/win-setup/stage_navigation_runtime.py)、[CI](.github/workflows/nova-installer.yml) | 固定官方 1.0.6 静态数据载体，补丁化共享 Lua，携带插件与来源回执 |
+| 分支构建配套 | [共享补丁](nova/patches/shared-navigation.patch)、[运行时暂存](nova/win-setup/stage_navigation_runtime.py)、[CI](.github/workflows/nova-installer.yml) | 固定官方 1.0.6 静态数据载体，补丁化最新共享 Lua；宿主不携带字母插件，CI 独立构建插件并真实导入验收 |
 
-基线：Windows `ebfff516a1b22947bf555afb5b4b587796f123c7`；共享 `834ce7de64f49086585a72f4ec306c12dda0a91a`；插件 `ca466f336d9fbe7509aa6feacc4a0a79ce0cb88e`。Windows 已有合并提交 `c87b973`，本轮 Windows 实现提交为 `29082ea`，共享与插件独立工作树仍保留未提交改动；Windows 提交已携带共享补丁和密封插件。旧 stash 保持不动。
+当前上游：Windows `2b5859d49cb65b7dcb2f3db5a4c54776d6c47627`（本轮重新 fetch，behind=0），plugins `8e06dc64b06aec1645dc00013c6180a691dea7a2`（先快进同步，无冲突），共享 `4af06f5d864857d03e3358f6442782ea8d57ba07`（8 新提交）。共享导航先保存 `97f1482` 再合并，feature `fcbe28ff511234a2dac791eae37c4487e1c44f74`；唯一 tree_keys 导出冲突同时保留 clear_clause 与 set_cursor/navigation_enabled。独立插件提交 `a94f7a9c909873824003e0a08ef1d8ec24e6d3aa` 已推个人 fork 功能分支，未发正式 PR。主仓的插件源码/旧包副本已移除，旧 stash 未动。
 
 官方 Vim 插件提供静态键位映射；动态按字母查找使用 hook，复用相同的“插件决定行为、宿主执行动作”边界。主程序不再在 `rime_api->process_key` 前调用旧 `HandleLetterJump`；目标掩码和落点均来自插件。旧原生定位头文件/历史测试不代表新生产路径，准备真实上游 PR 时应按上述范围选取，不能把整个历史分支差异不加区分地提交。
+
+## 2026-12-13 独立分发与最新上游追加验收
+
+- 主程序、plugins、共享Lua均先fetch同步：Windows无落后；plugins快进无冲突；共享唯一tree_keys导出冲突已解决。
+- 合并共享4af06f5与独立插件后的真实Rime/GPT-2为 **6402 checks / 0 failures**；[stdout](<build/letter-cursor-plugin-engine/run-20261213-115646-431750/stdout.log>)，读取已安装DLL/数据，写入仅隔离用户fixture。
+- 合并后14组共享Lua回归通过；额外test-learned第489排序断言失败已在纯上游4af06f5同值复现，非导航回归；test-rmb-uppercase因跨checkout fixture路径被runner拒绝，未绕过，均不列PASS。
+- 独立包已推个人fork的feat/letter-cursor-v106，未创建PR。新CI中插件包单独job构建/上传，不并入宿主安装器。
+- 提交前重新fetch三个官方上游，Windows/plugins/shared均behind=0。新增真实导入检查保留fresh、自有窗口、manifest/idle/目标详情与逐文件hash；市场回调会覆盖状态文案，故文案只作诊断，不是完成条件。源契约9项及PowerShell AST通过。
 
 ## 行为和安全边界
 
@@ -42,7 +52,8 @@ aux/typo 的候选保护与 add_alts 拒绝逻辑保留；作者关于 aux/typo�
 - 捕获需当前 TSF 上下文授权，matched+空目标不得武装；快照 250ms 刷新，1s 到期撤销，失焦/安全桌面/退出清理。按键匹配、模式及循环仍由插件决定；助手不执行命令、不提供任意输入注入、不记录键值。首次 ARM 等提交确认后才报告 ready；授权 STOP 不因回执超时失效。
 - 本地真实 MSVC x64/x86 编译并执行 helper 共享生产 kernel、自检、14 项注册表视图验证；抽取生产 TSF 的 104 项断言和设置 UI 的 13 场景均通过。新真实 Rime/GPT-2 链为 **6394 checks / 0 failures**，插件 Lua 123 断言；[引擎证据](build/letter-cursor-plugin-engine/run-20261213-093515-563783/stdout.log)。新增生产通信 glue 抽取回归在 x64/x86 各 40 项通过，覆盖最终回执读取后断管、ACK/期限失败、精确 epoch 回收与不可撤销 STOP；client receipt 顺序另有源码契约。模拟 OS 边界不替代真实 IPC、UAC 或物理键盘验收。
 - 2026-12-13 再次 fetch 后发现上游新增暂存标点失焦提交与中文词库 ID 修复，已合入 upstream/nova **2b5859d49cb65b7dcb2f3db5a4c54776d6c47627**，合并 **92a4770debce8616ce73ad7e96ef5e4fc5ed547e**。完整头文件换行冲突保留本地导航/助手字段并补齐上游三个方法；ordinary callback 基线同步，trace fixture 增加新 _LeaveComposition 边界。首次CI后再fetch仍behind=0。
-- 首次实装IPC测试器失败根因：CreateRestrictedToken返回句柄沿用源句柄权限；原mask缺SetTokenInformation所需TOKEN_ADJUST_DEFAULT，也缺后续CreateProcessWithTokenW所需TOKEN_ASSIGN_PRIMARY。只在fixture的OpenProcessToken补齐这两项，保留低权限核对与失败即停，不改生产边界、不skip；修复后真实MSVC x64/x86 fixture编译及--self-test均成功。下一次CI仍需验证实际restricted-medium fallback。
+- 首次CI [49061423739](https://github.com/ayhfgkx/nova-windows/actions/runs/49061423739) 在降IL失败：CreateRestrictedToken沿用源句柄权限，缺TOKEN_ADJUST_DEFAULT/ASSIGN_PRIMARY；fixture补齐后，最新旧版CI [49063310090](https://github.com/ayhfgkx/nova-windows/actions/runs/49063310090) 已过降IL，但在spawn_real_medium_probe_or_fail_unavailable失败（catch时Win32=5，不能断言原始API错误根因）。
+- 本次只改fixture：自己的restricted primary路线用CreateProcessAsUserW，linked UAC token仍用WithTokenW；按路线强检caller quota/impersonate privilege的BOOL及NOT_ALL_ASSIGNED，传实际Unicode环境，立即保存失败错误并记spawn API/privilege状态。仍强制子进程真实medium且非elevated、helper身份及只读RPC，无skip、无ACL放宽。纯源码契约5项通过，MSVC /W4 /WX x64/x86编译和--self-test均exit0；[日志](<build/medium-spawn-verify.log>)。这不证明live spawn或中权限ARM，实际spawn待新CI。
 
 ## 验证结果
 
@@ -53,14 +64,14 @@ aux/typo 的候选保护与 add_alts 拒绝逻辑保留；作者关于 aux/typo�
 | 官方 hooks/sessions/hotkeys/learning/layout 回归 | 89 / 23 / 94 / 147 / 866 项通过 |
 | Windows 模拟路由及编译 | ordinary/route/boundary/hook 的 x64/x86 基线通过；6 个 TSF 生产编译单元双架构语法检查通过 |
 | 协议/迁移 | 严格解析及生产 hook Decide 测试通过；迁移 x64/x86 各 50 项 |
-| stage fixture | 17 项通过（新增 CRLF 载体的来源回执/精确复制和幂等验证；来源、哈希、拒绝错误输入、保护模型/字典） |
-| installer-data fixture | 当前16项，Windows本地3项条件跳过，其余通过；codes.tsv 原样验证/错误哈希及歧义manifest拒绝，新增helper构建/安装载荷契约；CI源码门禁通过 |
+| stage fixture | 新版24项通过；仅shared/data/patch接口，旧plugin参数/receipt拒绝，载体已有该插件（含大小写及空目录）写入前拒绝，精确复制/幂等/数据保护保留 |
+| installer-data fixture | 新版17项，Windows本地3项条件跳过，其余通过；新增主仓无插件源码/包、prepare/package无plugin输入、CI独立包及真实导入契约 |
 | 日志回归 | 修复旧原生配置抽取 fixture，生产路由抽取后的匿名字段白名单/开关 x64、x86 均编译运行通过 |
 | D2D 既有合并残留 | 清理重复 InitDirect2D/Reset/debug 初始化，恢复释放前 loader-lock 守卫；源码契约及生产 d2d.cpp 双架构语法编译通过（有既有警告）；运行时 harness x64 编译通过但启动被 WinError 5 拒绝，未运行，不绕过 |
-| 插件密封及字节一致性 | 官方 checker 通过，插件源码与 Windows 随包副本逐文件 SHA256 相同；定向 -text 属性防止 Git 改写密封字节 |
+| 独立插件包 | 官方39个例子/插件checker、37市场registry checker及独立包测试通过；原33个dist SHA不变，新增包精确3文件，无exe/dll；Lua123通过。包SHA256 19f8a701fa2205d50f6b61f788e31484908ce5a184e8d40bf6fcccffadee87f4（5261 bytes） |
 | 最终独立离线 stage | **提权后通过**：真实固定版本隔离 checkout，两次 stage，29 Lua/3 插件文件；回执字节及写入元数据幂等，模型/字典哨兵保留，原安装 Lua 哈希/写入元数据未变（atime 因读取变化） |
 | 完整 Windows/安装/UI（基础版） | 同步后 `92df338` 的 CI `48986598505` 全部通过，数字 APP/VI 与包展示标签分离修复已验收；这不是新管理员助手的验收结果 |
-| 新管理员助手 | 本地 x64/x86 生产 kernel/协议自检、104 项 TSF 生命周期、13 场景 UI 与40 项 transport 回归通过；首次 CI 完整构建/新装通过，实装IPC在测试器restricted-medium令牌降IL处Win32=5失败，x86 IPC/UI未执行。修复权限后必须完整重跑，不跳过medium检查 |
+| 新管理员助手 | 本地x64/x86 kernel/协议自检、TSF104/UI13/transport40通过；两轮旧版CI build/新装通过但实装IPC先后卡降IL和spawn，x86 IPC/UI未执行。当前fixture路线/环境/即时错误已修，新版未捆绑CI必须完整跑通；不跳过medium |
 
 最终真实引擎证据：[stdout](build/letter-cursor-plugin-engine/run-20261212-214919-114061/stdout.log)、[运行时哈希](build/letter-cursor-plugin-engine/run-20261212-214919-114061/runtime-sha256.json)、[Lua 哈希](build/letter-cursor-plugin-engine/run-20261212-214919-114061/current-lua-sha256.json)。安装目录只作读取；runner 校验 DLL 哈希及数据文件大小/写入时间不变，不宣称所有 NTFS 元数据不变（读取可更新 atime）。
 
@@ -81,13 +92,13 @@ aux/typo 的候选保护与 add_alts 拒绝逻辑保留；作者关于 aux/typo�
 在 Windows 源码根目录运行（只写 build 隔离目录，勿改为真实 AppData）：
 
 ```powershell
-python -X utf8 -B nova/tests/run_letter_cursor_plugin_engine.py --installed "C:/Program Files/Nova/nova-1.0.6.99" --data "C:/Program Files/Nova/nova-1.0.6.99/data" --lua-dir ../nova-macos-upstream/nova-schema/lua --plugin-dir nova/plugins/keymap-letter-cursor
+python -X utf8 -B nova/tests/run_letter_cursor_plugin_engine.py --installed "C:/Program Files/Nova/nova-1.0.6.99" --data "C:/Program Files/Nova/nova-1.0.6.99/data" --lua-dir ../nova-macos-upstream/nova-schema/lua --plugin-dir ../nova-plugins/plugins/keymap-letter-cursor
 python -X utf8 -B nova/tests/run_stage_navigation_runtime_tests.py
 python -X utf8 -B nova/tests/run_installer_data_tests.py
 git -c core.whitespace=cr-at-eol diff --check
 ```
 
-打包必须使用约定的 `nova-build/nova-windows` 与同级 `nova-macos`；prepare 校验官方静态数据安装器 SHA256 `6b20a709560855a384a13e47126c9c9556d51b39d0ac5a00ecd8b788cd718573`，只抽取数据，再应用共享补丁并校验插件。共享补丁 SHA256 为 `88800c7f0213616230cd036a57161f2a7fb4cb71effd7b5d51f9968099688e6d`。已通过的基础版为 `1.0.6.1-letter-cursor` / ViVersion `1.0.6.1`；当前新增管理员助手拟构建 `1.0.6.2-letter-cursor` / APP/ViVersion `1.0.6.2`，仍是验收版本，不是已发布版本。
+打包使用约定的 nova-build/nova-windows 与同级 nova-macos；prepare 校验官方静态数据载体安装器 SHA256 6b20a709560855a384a13e47126c9c9556d51b39d0ac5a00ecd8b788cd718573，只抽取静态数据，再应用基于4af06f5的共享补丁（SHA256 1a00b608c867a465037f4ff86e9154b047ba0913a5e1af7e31b953cbb063e99b）。宿主构建不接受plugin输入，不带字母插件源/包；插件job单独checkout已固定SHA的plugins仓库，按官方registry生成的独立包上传，Windows验收只解包给隔离引擎并通过真实插件中心导入用户目录。新分发版为 1.0.6.3-letter-cursor / APP/ViVersion 1.0.6.3，区别旧捆绑1.0.6.2；仍是未发布验收版。
 
 ## 日志与下一轮实机验收
 
@@ -95,7 +106,7 @@ HKCU `Software/Nova` 的 DWORD `NovaLetterJumpTrace=1` 开日志，默认关闭�
 
 关键链：`capture_requested/published` → Windows `capture_received` → `key_route_dispatch` → `target_selected/navigation_requested` → `navigation_applied` 或 `move.apply`；未命中看 `target_miss/key_route_miss/key_route_replay`，关闭/失焦看 `capture_cleared/hook_disarm`。管理员助手就绪迁移看 `elevated_ready/elevated_unavailable/elevated_disarm`，只在相应迁移时记录；普通钩子与助手共用 `dispatch_phase=Hook`，单凭 Hook 不足以证明走了管理员助手。`miss_reinject` 表示拦原键以补送完整快捷键，不等于无条件吞键；回放日志也不能证明应用实际收到。Windows 字段受白名单约束，不记录具体字母、原始输入或候选正文；测试专用日志可包含固定 fixture 文本，不应混作生产隐私策略。
 
-启用步骤：托盘“插件…” → 插件中心“已安装” → “字母光标键位” → “插件设置”。先启用插件并勾选“启用普通窗口按键钩子”，再勾选“捕获高权限热键”，确认 UAC。成功提示“已授权助手；仅在有效组字期间请求捕获，不代表当前已捕获。”取消高权限、取消普通钩子或停用插件会停止助手；“修饰键：关闭”只撤销捕获请求，不能当作助手进程退出的证明。重启后若复选框仍开着，应先关再开以重新授权。遇“无法确认助手已停止”或“关闭设置未能保存”须保留提示并人工复核。
+启用步骤：先安装宿主，再通过插件中心“导入”或拖入独立 .novaplugin 包（不是只安装宿主就默认有插件）。托盘“插件…” → 插件中心“已安装” → “字母光标键位” → “插件设置”。先启用插件并勾选“启用普通窗口按键钩子”，再勾选“捕获高权限热键”，确认 UAC。成功提示“已授权助手；仅在有效组字期间请求捕获，不代表当前已捕获。”取消高权限、取消普通钩子或停用插件会停止助手；“修饰键：关闭”只撤销捕获请求，不能当作助手进程退出的证明。重启后若复选框仍开着，应先关再开以重新授权。遇“无法确认助手已停止”或“关闭设置未能保存”须保留提示并人工复核。
 
 本轮 CI 负责完整构建、一次性安装、真实 RPC/lease 与设置持久化；真实键盘仍按下列六项验收，不给绝对优先级保证：
 
@@ -108,4 +119,4 @@ HKCU `Software/Nova` 的 DWORD `NovaLetterJumpTrace=1` 开日志，默认关闭�
 
 ## 可交付文件
 
-[插件包](output/keymap-letter-cursor-1.0.0.novaplugin) 已生成并密封；hook/README payload 与源码逐字节一致，官方 pack 会把 manifest 的 CRLF 正规化为 LF（声明值与 files 哈希不变），**仅适用于带此导航桥的宿主，不是完整安装器**。不为安装原版 1.0.6 的用户推荐直接装包。基础版完整安装器的远端 CI 已通过；此处旧独立插件包未包含本轮管理员设置更新，不作当前独立交付。新管理员助手安装器仍待最终 CI；上游接受尚未取得。
+独立插件位于 [keymap-letter-cursor.novaplugin](<../nova-plugins/dist/keymap-letter-cursor.novaplugin>)，源码/manifest/registry与官方确定性ZIP测试通过；包内只有manifest、README、hook，不含助手exe/dll。主仓旧包及插件源码副本已删除。最终交付须提供不带插件的宿主安装器与独立插件包，以及各自来源清单/校验和；必须等待新分发版CI的未捆绑安装检查、真实独立导入、IPC及设置回执，不能沿用旧捆绑CI。插件依赖带导航桥的宿主，原版1.0.6不支持；尚无上游PR或正式发布。

@@ -97,6 +97,7 @@ try {
     if (@(Get-Process -Name NovaServer -ErrorAction SilentlyContinue).Count -ne 0) { throw 'NovaServer is already running; runner is not fresh.' }
     $sources = Get-Content -LiteralPath $BuildSources -Raw | ConvertFrom-Json
     if ($sources.version -cne $Version) { throw 'Build manifest version differs from the selected smoke version.' }
+    if ($sources.letter_cursor_plugin_bundled -cne $false) { throw 'Host provenance must declare the letter-cursor plugin unbundled.' }
     $installedRoot = Join-Path $installBase ('nova-' + $sources.version)
     $receipt.installed_root = $installedRoot
     Assert-Hash $Installer $sources.installer.sha256
@@ -104,6 +105,7 @@ try {
     $receipt['build_sources_sha256'] = Get-Digest $BuildSources
     $dataRows = @($sources.data_files)
     $nativeRows = @($sources.native_binaries)
+    if (@($dataRows | Where-Object { $_.path -match '^plugins[\\/]keymap-letter-cursor([\\/]|$)' }).Count) { throw 'Host manifest must not bundle the independently installed letter-cursor plugin.' }
     if ($dataRows.Count -eq 0) { throw 'Build sources has no data_files.' }
     $expectedBinaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'NovaKeyHookHost.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
     if (@(Compare-Object $expectedBinaries @($nativeRows | ForEach-Object { $_.path })).Count -ne 0) {
@@ -131,6 +133,8 @@ try {
     $aux = Join-Path $installedRoot 'data/plugins/aux-flypy/codes.tsv'
     if (!(Test-Path -LiteralPath $aux -PathType Leaf)) { throw 'Installed aux-flypy/codes.tsv is missing.' }
     $installedData = Join-Path $installedRoot 'data'
+    if (Test-Path -LiteralPath (Join-Path $installedData 'plugins/keymap-letter-cursor')) { throw 'Fresh host installation unexpectedly bundled the letter-cursor plugin.' }
+    $receipt['letter_cursor_plugin_bundled'] = $false
     foreach ($row in $dataRows) {
         Assert-Hash (Get-ManifestPath $installedData $row.path) $row.sha256
         $receipt.data_files_verified++

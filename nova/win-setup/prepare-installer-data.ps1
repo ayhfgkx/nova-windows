@@ -19,8 +19,7 @@ foreach ($path in @($root, $repo, (Join-Path $repo 'output'), (Join-Path $root '
 }
 $shared = Join-Path $root 'nova-macos'
 $patch = Join-Path $repo 'nova/patches/shared-navigation.patch'
-$plugin = Join-Path $repo 'nova/plugins/keymap-letter-cursor'
-foreach ($path in @($patch, "$plugin/manifest.yaml", "$plugin/hook.lua")) {
+foreach ($path in @($patch)) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing navigation runtime input: $path" }
 }
 $logs = Join-Path $root 'logs'
@@ -56,13 +55,12 @@ try {
     # Fix the Win32 AUX device basename; this step never changes the model or dictionaries.
     & python -I "$PSScriptRoot/normalize_data.py" $data
     if ($LASTEXITCODE -ne 0) { throw 'Static data normalization failed' }
-    $runtimeSource = & python -B -I "$PSScriptRoot/stage_navigation_runtime.py" --shared $shared --data $data --plugin $plugin --patch $patch
+    $runtimeSource = & python -B -I "$PSScriptRoot/stage_navigation_runtime.py" --shared $shared --data $data --patch $patch
     if ($LASTEXITCODE -ne 0) { throw 'Navigation runtime patch/staging failed' }
     $runtimeSource = $runtimeSource | ConvertFrom-Json
     Copy-Item -LiteralPath "$repo/nova/help.html" -Destination "$data/help.html" -Force
     $required = @(
         'nova.schema.yaml', 'weasel.yaml', 'lua/nova_quanpin.lua', 'lua/nova_hooks.lua', 'lua/nova_navigation.lua',
-        'plugins/keymap-letter-cursor/manifest.yaml', 'plugins/keymap-letter-cursor/hook.lua',
         'build/nova_wx.table.bin', 'build/nova.prism.bin',
         'nova_aux/nova_wx.base.txt', 'nova_lm/gpt2.gguf', 'nova_lm/charmap.tsv',
         'plugins/zrm/keys.tsv', 'plugins/flypy/keys.tsv',
@@ -92,7 +90,7 @@ try {
         preparation_script_sha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
         normalization_script_sha256 = (Get-FileHash -LiteralPath "$PSScriptRoot/normalize_data.py" -Algorithm SHA256).Hash.ToLowerInvariant()
         help_sha256 = (Get-FileHash -LiteralPath "$data/help.html" -Algorithm SHA256).Hash.ToLowerInvariant()
-        modifications = @('Win32 AUX filename normalization', 'runtime Lua from pinned shared checkout plus navigation patch', 'bundled keymap-letter-cursor with manifest SHA256 verification', 'help.html from current build checkout')
+        modifications = @('Win32 AUX filename normalization', 'runtime Lua from pinned shared checkout plus navigation patch', 'letter-cursor plugin excluded; install its independent package separately', 'help.html from current build checkout')
     } | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 "$logs/data-source.json"
     Write-Host 'Static Nova data prepared from verified v1.0.6 carrier; runtime overrides and hashes recorded in data-source.json.'
 } finally {

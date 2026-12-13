@@ -1,5 +1,5 @@
 """Offline runtime staging tests using disposable shared/build Git checkouts."""
-import hashlib
+import io
 import importlib.util
 import json
 from pathlib import Path
@@ -24,10 +24,9 @@ class RuntimeStagingTests(unittest.TestCase):
         self.repo = self.root / "nova-windows"
         self.shared = self.root / "nova-macos"
         self.data = self.repo / "output/nova-data"
-        self.plugin = self.repo / "nova/plugins/keymap-letter-cursor"
         self.patch = self.repo / "nova/patches/shared-navigation.patch"
         for path in (self.shared / "nova-schema/lua", self.data / "lua", self.data / "plugins",
-                     self.plugin, self.patch.parent):
+                     self.patch.parent):
             path.mkdir(parents=True, exist_ok=True)
         self.lua = self.shared / "nova-schema/lua/nova_quanpin.lua"
         self.original = b'local version = "official"\nreturn version\n'
@@ -52,10 +51,6 @@ class RuntimeStagingTests(unittest.TestCase):
                   "new file mode 100644\n--- /dev/null\n+++ b/nova-schema/lua/nova_navigation.lua\n"
                   "@@ -0,0 +1 @@\n+return { version = 2 }\n")
         self.patch.write_bytes(delta.encode())
-        self.package = {"hook.lua": b"return {}\n", "README.md": b"Test navigation package\n"}
-        self.write_manifest()
-        for name, content in self.package.items():
-            (self.plugin / name).write_bytes(content)
         (self.data / "lua/nova_quanpin.lua").write_bytes(self.original)
         (self.data / "lua/nova_hooks.lua").write_bytes(b"return {}\n")
         self.preserved = {"nova_lm/gpt2.gguf": b"unchanged model",
@@ -71,14 +66,8 @@ class RuntimeStagingTests(unittest.TestCase):
                                 text=True, encoding="utf-8", check=True)
         return result.stdout
 
-    def write_manifest(self, newline="\n"):
-        text = "id: keymap-letter-cursor\ntype: hook\nfiles:\n"
-        text += "".join(f"  {name}: {hashlib.sha256(content).hexdigest()}\n"
-                        for name, content in self.package.items())
-        (self.plugin / "manifest.yaml").write_bytes(text.replace("\n", newline).encode())
-
     def stage(self, **overrides):
-        args = dict(shared=self.shared, data=self.data, plugin=self.plugin, patch=self.patch)
+        args = dict(shared=self.shared, data=self.data, patch=self.patch)
         args.update(overrides)
         return runtime.stage(**args)
 
@@ -101,9 +90,10 @@ class RuntimeStagingTests(unittest.TestCase):
         for name, content in runtime.files_in(self.shared / "nova-schema/lua").items():
             self.assertEqual(content, (self.data / "lua" / name).read_bytes())
             self.assertEqual(runtime.digest(content), record["lua"][f"lua/{name}"])
-        for name, content in runtime.files_in(self.plugin).items():
-            self.assertEqual(content, (self.data / "plugins/keymap-letter-cursor" / name).read_bytes())
-            self.assertEqual(runtime.digest(content), record["plugin"]["files"][name])
+        self.assertFalse((self.repo / "nova/plugins/keymap-letter-cursor").exists())
+        self.assertFalse((self.data / "plugins/keymap-letter-cursor").exists())
+        self.assertNotIn("plugin", record)
+        self.assertTrue(all(row["path"].startswith("lua/") for row in record["modifications"]))
         for name, content in self.preserved.items():
             self.assertEqual(content, (self.data / name).read_bytes())
         receipt = json.loads((self.data.parent / "navigation-runtime-source.json").read_text(encoding="utf-8"))
@@ -131,23 +121,64 @@ class RuntimeStagingTests(unittest.TestCase):
         self.stage()
         self.assertTrue((self.data / "lua/nova_navigation.lua").is_file())
 
-    def test_plugin_hash_mismatch_refuses_before_patch_or_copy(self):
-        (self.plugin / "hook.lua").write_bytes(b"tampered hook")
-        self.assert_refused_without_writes("SHA256 mismatch")
+    def test_unverified_plugin_source_is_ignored_without_reading_or_copying_it(self):
+        source = self.repo / "nova/plugins/keymap-letter-cursor"
+        source.mkdir(parents=True)
+        (source / "manifest.yaml").write_bytes(b"invalid independent plugin manifest")
+        (source / "hook.lua").write_bytes(b"unverified independent plugin")
+        before = runtime.files_in(source)
+        record = self.stage()
+        self.assertEqual(before, runtime.files_in(source))
+        self.assertFalse((self.data / "plugins/keymap-letter-cursor").exists())
+        self.assertNotIn("plugin", record)
 
-    def test_missing_patch_manifest_and_payload_are_fail_closed(self):
-        for path in (self.patch, self.plugin / "manifest.yaml", self.plugin / "hook.lua"):
-            with self.subTest(path=path.name):
-                content = path.read_bytes()
-                path.unlink()
-                try:
-                    self.assert_refused_without_writes()
-                finally:
-                    path.write_bytes(content)
+    def test_stage_rejects_removed_plugin_argument(self):
+        with self.assertRaisesRegex(TypeError, "unexpected keyword argument .plugin."):
+            self.stage(plugin=self.root / "independent-plugin")
+        with self.assertRaises(TypeError):
+            runtime.stage(self.shared, self.data, self.root / "independent-plugin", self.patch)
+        self.assertEqual(self.original, self.lua.read_bytes())
+        self.assertFalse((self.data.parent / "navigation-runtime-source.json").exists())
 
-    def test_unlisted_plugin_file_is_not_copied(self):
-        (self.plugin / "extra.lua").write_bytes(b"unsealed")
-        self.assert_refused_without_writes("manifest hash mapping")
+    def test_cli_stages_with_only_shared_data_and_patch_arguments(self):
+        output = io.StringIO()
+        args = [str(SOURCE), "--shared", str(self.shared), "--data", str(self.data),
+                "--patch", str(self.patch)]
+        with mock.patch.object(sys, "argv", args), mock.patch.object(sys, "stdout", output):
+            runtime.main()
+        record = json.loads(output.getvalue())
+        self.assertNotIn("plugin", record)
+        self.assertTrue((self.data / "lua/nova_navigation.lua").is_file())
+        self.assertFalse((self.data / "plugins/keymap-letter-cursor").exists())
+
+    def test_cli_rejects_removed_plugin_option_before_staging(self):
+        args = [str(SOURCE), "--shared", str(self.shared), "--data", str(self.data),
+                "--patch", str(self.patch), "--plugin", str(self.root / "independent-plugin")]
+        error = io.StringIO()
+        with mock.patch.object(sys, "argv", args), mock.patch.object(sys, "stderr", error):
+            with self.assertRaises(SystemExit) as exit_status:
+                runtime.main()
+        self.assertEqual(2, exit_status.exception.code)
+        self.assertIn("unrecognized arguments: --plugin", error.getvalue())
+        self.assertEqual(self.original, self.lua.read_bytes())
+        self.assertFalse((self.data.parent / "navigation-runtime-source.json").exists())
+
+    def test_cli_help_does_not_advertise_plugin_option(self):
+        output = io.StringIO()
+        with mock.patch.object(sys, "argv", [str(SOURCE), "--help"]), mock.patch.object(sys, "stdout", output):
+            with self.assertRaises(SystemExit) as exit_status:
+                runtime.main()
+        self.assertEqual(0, exit_status.exception.code)
+        self.assertNotIn("--plugin", output.getvalue())
+        for name in ("--shared", "--data", "--patch"):
+            self.assertIn(name, output.getvalue())
+
+    def test_missing_patch_is_fail_closed(self):
+        self.assert_refused_without_writes(patch=self.patch.with_name("missing.patch"))
+
+    def test_empty_patch_is_fail_closed(self):
+        self.patch.write_bytes(b"")
+        self.assert_refused_without_writes("Missing/empty shared navigation patch")
 
     def test_wrong_shared_commit_is_rejected(self):
         with mock.patch.object(runtime, "SHARED_BASE", "0" * 40):
@@ -168,11 +199,20 @@ class RuntimeStagingTests(unittest.TestCase):
         self.assertEqual("", self.git(self.shared, "apply", "--reverse", "--check", str(self.patch)))
         self.assert_refused_without_writes("differs from pinned base")
 
-    def test_different_destination_plugin_is_not_overwritten(self):
+    def test_carrier_with_letter_plugin_is_rejected_without_patch_or_copy(self):
         target = self.data / "plugins/keymap-letter-cursor"
         target.mkdir()
-        (target / "hook.lua").write_bytes(b"different plugin")
-        self.assert_refused_without_writes("Refusing to overwrite")
+        (target / "manifest.yaml").write_bytes(b"id: keymap-letter-cursor\ntype: hook\n")
+        (target / "hook.lua").write_bytes(b"existing carrier plugin")
+        self.assert_refused_without_writes("keymap-letter-cursor plugin must not be bundled")
+
+    def test_empty_letter_plugin_directory_is_also_rejected(self):
+        (self.data / "plugins/keymap-letter-cursor").mkdir()
+        self.assert_refused_without_writes("keymap-letter-cursor plugin must not be bundled")
+
+    def test_case_variant_letter_plugin_entry_is_also_rejected(self):
+        (self.data / "plugins/KEYMAP-LETTER-CURSOR").write_bytes(b"unexpected carrier entry")
+        self.assert_refused_without_writes("keymap-letter-cursor plugin must not be bundled")
 
     def test_installed_data_path_is_rejected(self):
         installed = self.root / "installed/data"
@@ -199,11 +239,30 @@ class RuntimeStagingTests(unittest.TestCase):
             self.stage()
         self.assertEqual(b"changed after staging", path.read_bytes())
 
-    def test_crlf_manifest_is_valid_without_rewriting_it(self):
-        self.write_manifest("\r\n")
-        before = (self.plugin / "manifest.yaml").read_bytes()
-        self.stage()
-        self.assertEqual(before, (self.data / "plugins/keymap-letter-cursor/manifest.yaml").read_bytes())
+    def test_plugin_modification_in_provenance_is_rejected_not_returned(self):
+        record = self.stage()
+        record["modifications"].append({"path": "plugins/keymap-letter-cursor/hook.lua",
+                                        "sha256": "0" * 64})
+        receipt = self.data.parent / "navigation-runtime-source.json"
+        receipt.write_text(json.dumps(record), encoding="utf-8")
+        before = receipt.read_bytes()
+        data_before = runtime.files_in(self.data)
+        with self.assertRaisesRegex(ValueError, "Staged runtime/source changed"):
+            self.stage()
+        self.assertEqual(before, receipt.read_bytes())
+        self.assertEqual(data_before, runtime.files_in(self.data))
+
+    def test_legacy_plugin_provenance_is_rejected_not_returned(self):
+        record = self.stage()
+        record["plugin"] = {"destination": "plugins/keymap-letter-cursor", "files": {}}
+        receipt = self.data.parent / "navigation-runtime-source.json"
+        receipt.write_text(json.dumps(record), encoding="utf-8")
+        before = receipt.read_bytes()
+        data_before = runtime.files_in(self.data)
+        with self.assertRaisesRegex(ValueError, "Staged runtime/source changed"):
+            self.stage()
+        self.assertEqual(before, receipt.read_bytes())
+        self.assertEqual(data_before, runtime.files_in(self.data))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Deployer,
+    [Parameter(Mandatory = $true)][string]$PluginPackage,
     [Parameter(Mandatory = $true)][string]$Receipt
 )
 $ErrorActionPreference = 'Stop'
@@ -12,6 +13,7 @@ if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hos
 }
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Windows is required.' }
 $Deployer = (Resolve-Path -LiteralPath $Deployer).Path
+$PluginPackage = (Resolve-Path -LiteralPath $PluginPackage).Path
 $Receipt = [IO.Path]::GetFullPath($Receipt)
 if ([IO.Path]::GetFileName($Deployer) -cne 'WeaselDeployer.exe') { throw 'Expected WeaselDeployer.exe.' }
 $Plugins = (Resolve-Path -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($Deployer)) 'NovaPlugins.exe')).Path
@@ -29,6 +31,7 @@ public static class NovaSettingsSmoke {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int count);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern int MapWindowPoints(IntPtr from, IntPtr to, ref Rect rect, uint count);
@@ -97,6 +100,7 @@ function Assert-InClient([IntPtr]$Window, [IntPtr]$Control) {
     Assert-True ($rect.Left -ge 0 -and $rect.Top -ge 0 -and $rect.Right -le $client.Right -and $rect.Bottom -le $client.Bottom -and $rect.Right -gt $rect.Left -and $rect.Bottom -gt $rect.Top) "Control outside client: $([NovaSettingsSmoke]::Text($Control))"
 }
 function Open-Window([string]$Exe, [string]$Arguments, [string]$Class, [string]$Title) {
+    Assert-True ($null -eq $script:process) 'A test-owned process is still open.'
     $script:process = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
@@ -116,6 +120,79 @@ function Close-Window([IntPtr]$Window) {
     Assert-True ($script:process.ExitCode -eq 0) 'Settings process returned a failure code.'
     $script:process.Dispose()
     $script:process = $null
+}
+function Get-PackageFiles([string]$Path) {
+    Assert-True ([IO.Path]::GetExtension($Path) -ieq '.novaplugin') 'Expected an independent .novaplugin ZIP package.'
+    $expectedNames = @('README.md', 'hook.lua', 'manifest.yaml')
+    $files = [ordered]@{}
+    $archive = [IO.Compression.ZipFile]::OpenRead($Path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        Assert-True ($archive.Entries.Count -eq $expectedNames.Count) 'Letter-cursor package must contain exactly README.md, hook.lua and manifest.yaml; no executable or extra entries.'
+        foreach ($entry in $archive.Entries) {
+            $name = $entry.FullName
+            Assert-True ($expectedNames -ccontains $name -and !$files.Contains($name)) "Unexpected, duplicate or unsafe package entry: $name"
+            Assert-True ($entry.Length -gt 0 -and $entry.Length -le 2MB) "Invalid text payload length: $name"
+            $stream = $entry.Open()
+            $buffer = [IO.MemoryStream]::new()
+            try { $stream.CopyTo($buffer); $bytes = $buffer.ToArray() }
+            finally { $stream.Dispose(); $buffer.Dispose() }
+            Assert-True ($bytes.Length -eq $entry.Length) "ZIP length mismatch: $name"
+            $text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+            Assert-True ($text.IndexOf([char]0) -lt 0 -and !$text.StartsWith('MZ', [StringComparison]::Ordinal)) "Package entry is not plain UTF-8 data: $name"
+            if ($name -ceq 'manifest.yaml') {
+                Assert-True ($text -cmatch '(?m)^id:[ \t]*keymap-letter-cursor[ \t]*\r?$') 'Package manifest has the wrong plugin ID.'
+                Assert-True ($text -cmatch '(?m)^type:[ \t]*hook[ \t]*\r?$') 'Package manifest is not a hook plugin.'
+            }
+            $files[$name] = [ordered]@{ length = $bytes.Length; sha256 = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() }
+        }
+    } finally { $sha.Dispose(); $archive.Dispose() }
+    return $files
+}
+function Assert-FreshImport([string]$PluginDir, [string]$SettingsFile, [string]$BundledDir) {
+    Assert-True (!(Test-Path -LiteralPath $PluginDir)) "Refusing to overwrite an existing user plugin: $PluginDir"
+    Assert-True (!(Test-Path -LiteralPath $SettingsFile)) "Fresh settings smoke requires an absent TSV: $SettingsFile"
+    Assert-True (!(Test-Path -LiteralPath $BundledDir)) "Host must not contain the old bundled letter-cursor plugin directory: $BundledDir"
+}
+function Assert-ImportedPayload([string]$Directory, $Expected) {
+    Assert-True (Test-Path -LiteralPath $Directory -PathType Container) 'Local import did not create the user plugin directory.'
+    Assert-True (((Get-Item -LiteralPath $Directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) 'Imported plugin directory must not be a link.'
+    $items = @(Get-ChildItem -LiteralPath $Directory -Force)
+    Assert-True ($items.Count -eq $Expected.Count) 'Imported payload file set differs from the package.'
+    $verified = [ordered]@{}
+    foreach ($item in $items) {
+        Assert-True (!$item.PSIsContainer -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) "Imported payload must contain only regular data files: $($item.Name)"
+        Assert-True (@($Expected.Keys) -ccontains $item.Name) "Unexpected imported payload (executables are forbidden): $($item.Name)"
+        $digest = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        Assert-True ($item.Length -eq $Expected[$item.Name].length -and $digest -ceq $Expected[$item.Name].sha256) "Imported payload differs from ZIP bytes: $($item.Name)"
+        $verified[$item.Name] = [ordered]@{ length = $item.Length; package_sha256 = $Expected[$item.Name].sha256; installed_sha256 = $digest }
+    }
+    return $verified
+}
+function Wait-LocalImport([IntPtr]$Window, [string]$Manifest) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    do {
+        if ($script:process.HasExited) { throw "Import process exited before completion: $($script:process.ExitCode)" }
+        $ownedWindow = [NovaSettingsSmoke]::Window([uint32]$script:process.Id, 'NovaPluginsCenterWindow')
+        Assert-True ($ownedWindow -eq $Window -and [NovaSettingsSmoke]::IsWindowVisible($Window)) 'The test-owned import window disappeared.'
+        $result.import.status_text = [NovaSettingsSmoke]::Text([NovaSettingsSmoke]::GetDlgItem($Window, 3031))
+        $result.import.manifest_found = Test-Path -LiteralPath $Manifest -PathType Leaf
+        $result.import.toolbar_idle = [NovaSettingsSmoke]::IsWindowEnabled([NovaSettingsSmoke]::GetDlgItem($Window, 3007))
+        $details = @([NovaSettingsSmoke]::Children($Window) | Where-Object {
+            [NovaSettingsSmoke]::IsWindowVisible($_) -and [NovaSettingsSmoke]::Class($_) -eq 'Static' -and [NovaSettingsSmoke]::Text($_) -match 'ID：keymap-letter-cursor(?:\s|$)'
+        })
+        $result.import.selected_plugin_details = ($details.Count -eq 1)
+        if ($result.import.status_text.StartsWith('没有导入 ', [StringComparison]::Ordinal)) { throw $result.import.status_text }
+        # Market callbacks can replace the status text; completion uses import-owned state, then exact payload hashes.
+        if ($result.import.manifest_found -and $result.import.toolbar_idle -and $result.import.selected_plugin_details) {
+            $result.import.elapsed_ms = $timer.ElapsedMilliseconds
+            $result.import.status = 'completed'
+            return
+        }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Local import did not finish within 60 seconds; status: $($result.import.status_text)"
 }
 function Open-PluginSettings {
     $window = Open-Window $Plugins '/plugins' 'NovaPluginsCenterWindow' 'Nova 插件中心'
@@ -179,15 +256,38 @@ if ($null -ne $key) {
     } finally { $key.Dispose() }
 }
 $settingsPath = [IO.Path]::GetFullPath((Join-Path $userRoot 'plugin_settings/keymap-letter-cursor.tsv'))
-$originalSettings = $null
-$settingsPrepared = $false
+$pluginPath = [IO.Path]::GetFullPath((Join-Path $userRoot 'plugins/keymap-letter-cursor'))
+$manifestPath = Join-Path $pluginPath 'manifest.yaml'
+$bundledPluginPath = Join-Path ([IO.Path]::GetDirectoryName($Deployer)) 'data/plugins/keymap-letter-cursor'
 $result = [ordered]@{
     status = 'running'; deployer = $Deployer; sha256 = (Get-FileHash -LiteralPath $Deployer).Hash
     plugins = $Plugins; plugins_sha256 = (Get-FileHash -LiteralPath $Plugins).Hash
-    plugin_id = 'keymap-letter-cursor'; settings_path = $settingsPath; checks = 0; error = $null
-    scope = 'Real core input/options pages and installed letter-cursor settings: visible controls/client bounds, exact dropdowns, manifest defaults, TSV persistence and reopen. Elevated defaults off; enabling without hook is rejected before UAC, ordinary saves never start the helper. Never authorizes UAC; does not validate an already-authorized helper, capture, candidate navigation or visual pixels.'
+    plugin_id = 'keymap-letter-cursor'; plugin_path = $pluginPath; settings_path = $settingsPath; checks = 0; error = $null
+    plugin_package = $PluginPackage; plugin_package_sha256 = $null; package_files = $null; imported_files = $null
+    bundled_plugin_path = $bundledPluginPath; letter_cursor_plugin_bundled = $null; fresh_user_plugin = $false; fresh_settings = $false
+    import = [ordered]@{ status = 'not-started'; arguments = ('--import "' + $PluginPackage + '"'); pid = $null; timeout_seconds = 60; elapsed_ms = $null; status_text = $null; manifest_found = $false; toolbar_idle = $false; selected_plugin_details = $false; payload_sha256_matches = $false }
+    scope = 'Installed unbundled host imports the independent data-only .novaplugin through the real --import window; bounded completion and exact ZIP-to-user-payload SHA256. Real core/settings controls, manifest defaults, TSV persistence and reopen. Rejects existing target plugin/TSV; leaves this run''s fresh data on the disposable runner. Elevated defaults off; no-hook enabling is rejected before UAC, ordinary saves never start a helper. Never authorizes UAC; does not validate capture, candidate navigation or visual pixels.'
 }
 try {
+    Assert-FreshImport $pluginPath $settingsPath $bundledPluginPath
+    $result.fresh_user_plugin = $true
+    $result.fresh_settings = $true
+    $result.letter_cursor_plugin_bundled = $false
+    $result.plugin_package_sha256 = (Get-FileHash -LiteralPath $PluginPackage -Algorithm SHA256).Hash.ToLowerInvariant()
+    $packageFiles = Get-PackageFiles $PluginPackage
+    $result.package_files = $packageFiles
+    Assert-True (@(Get-Process -Name NovaPlugins, WeaselDeployer -ErrorAction SilentlyContinue).Count -eq 0) 'Runner already has a settings/plugin process; refusing singleton import forwarding.'
+    Assert-True (@(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue).Count -eq 0) 'Disposable runner must not already have an authorized helper.'
+    $result.import.status = 'running'
+    $window = Open-Window $Plugins $result.import.arguments 'NovaPluginsCenterWindow' 'Nova 插件中心'
+    $result.import.pid = $script:process.Id
+    Wait-LocalImport $window $manifestPath
+    $result.imported_files = Assert-ImportedPayload $pluginPath $packageFiles
+    $result.import.payload_sha256_matches = $true
+    Assert-True (!(Test-Path -LiteralPath $settingsPath)) 'Import must preserve absent settings for manifest-default checks.'
+    Assert-True (!(Test-Path -LiteralPath $bundledPluginPath)) 'Local import must not recreate the old bundled plugin directory.'
+    Close-Window $window
+
     $window = Open-Window $Deployer '/nova' 'NovaSettingsWindow' 'Nova 星语 设置'
     $manage = [NovaSettingsSmoke]::GetDlgItem($window, 161)
     Assert-True ([NovaSettingsSmoke]::Text($manage) -ceq '打开插件中心…') 'Missing input-page plugin center entry.'
@@ -205,12 +305,7 @@ try {
     }
     Close-Window $window
 
-    # Use absent settings to exercise manifest defaults, then restore the exact original bytes in finally.
-    if (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
-        $originalSettings = @{ bytes = [IO.File]::ReadAllBytes($settingsPath) }
-        Remove-Item -LiteralPath $settingsPath
-    }
-    $settingsPrepared = $true
+    Assert-True (!(Test-Path -LiteralPath $settingsPath)) 'Fresh settings were created before manifest defaults could be checked.'
     $window = Open-PluginSettings
     foreach ($setting in $settings) {
         Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, $setting.id), 0x147, 0, 0) -eq $setting.default) "Wrong manifest default: $($setting.key)"
@@ -254,17 +349,14 @@ try {
     $result.status = 'passed'
 } catch {
     $result.status = 'failed'
+    if ($result.import.status -eq 'running') { $result.import.status = 'failed' }
     $result.error = $_.Exception.Message
     throw
 } finally {
     if ($null -ne $script:process) {
         # Only this test's exact child may be stopped, and only behind the hosted-runner gate.
-        if (!$script:process.HasExited) { $script:process.Kill(); $script:process.WaitForExit() }
+        if (!$script:process.HasExited) { $script:process.Kill(); [void]$script:process.WaitForExit(10000) }
         $script:process.Dispose()
-    }
-    if ($settingsPrepared) {
-        if ($null -ne $originalSettings) { [IO.File]::WriteAllBytes($settingsPath, $originalSettings.bytes) }
-        elseif (Test-Path -LiteralPath $settingsPath -PathType Leaf) { Remove-Item -LiteralPath $settingsPath }
     }
     $result.checks = $script:checks
     New-Item -ItemType Directory -Force ([IO.Path]::GetDirectoryName($Receipt)) | Out-Null

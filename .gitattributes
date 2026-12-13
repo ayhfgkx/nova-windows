@@ -1,4 +1,2 @@
-# Sealed plugin hashes and the shared patch bind exact bytes, including newlines.
-nova/plugins/** -text
-nova/patches/*.patch -text
-output/*.novaplugin -text
+# The shared navigation bridge patch binds exact bytes, including newlines.
+nova/patches/*.patch -text -whitespace

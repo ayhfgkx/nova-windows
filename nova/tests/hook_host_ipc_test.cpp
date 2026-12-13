@@ -11,13 +11,16 @@ namespace kh = nova::keyhookhost;
 namespace {
 unsigned checks = 0, rejection_checks = 0, lifecycle_checks = 0;
 const char* medium_source = "unavailable";
+const char* spawn_api = "unavailable", *required_privilege = "unavailable";
+DWORD spawn_error = ERROR_SUCCESS, privilege_enable_error = ERROR_SUCCESS, failed_error = ERROR_SUCCESS;
+bool privilege_enabled = false;
 bool medium_verified = false;
 bool victim_finish = false;
 constexpr UINT kVictimFinish = WM_APP + 0x7f;
 const char* failed_check = "none";
-void Check(bool ok, const char* label, bool lifecycle = false) {
+void Check(bool ok, const char* label, bool lifecycle = false, DWORD error = ERROR_SUCCESS) {
   failed_check = label;
-  if (!ok) throw std::runtime_error(label);
+  if (!ok) { failed_error = error ? error : GetLastError(); throw std::runtime_error(label); }
   ++checks;
   if (lifecycle) ++lifecycle_checks;
 }
@@ -97,7 +100,8 @@ HMODULE LoadSystemNova(const wchar_t* root) {
   const auto path = std::wstring(system) + wchar_t(92) + L"nova.dll";
   HMODULE module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
       LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
-  RemoveDllDirectory(directory); Check(module != nullptr, "load_system_nova_dll_without_registration");
+  const DWORD load_error = module ? ERROR_SUCCESS : GetLastError();
+  RemoveDllDirectory(directory); Check(module != nullptr, "load_system_nova_dll_without_registration", false, load_error);
   return module;
 }
 int Victim(const wchar_t* root) {
@@ -155,12 +159,15 @@ int MediumProbe(DWORD expected_pid) {
 }
 void ProbeMedium(DWORD helper_pid) {
   struct Handles { HANDLE current = nullptr, low = nullptr, process = nullptr, thread = nullptr;
+    LPWCH environment = nullptr;
     ~Handles() { if (process) { if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT)
           TerminateProcess(process, ERROR_CANCELLED);
         WaitForSingleObject(process, 2000); CloseHandle(process); }
-      if (thread) CloseHandle(thread); if (low) CloseHandle(low); if (current) CloseHandle(current); }
+      if (thread) CloseHandle(thread); if (low) CloseHandle(low); if (current) CloseHandle(current);
+      if (environment) FreeEnvironmentStringsW(environment); }
   } handles;
-  // The restricted handle inherits these rights for SetTokenInformation and CreateProcessWithTokenW.
+  bool restricted_primary = false;
+  // The restricted handle inherits rights for SetTokenInformation and either spawn API.
   Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_PRIVILEGES |
         TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY, &handles.current) != FALSE,
         "open_admin_token_for_medium_probe");
@@ -182,25 +189,42 @@ void ProbeMedium(DWORD helper_pid) {
     SID_AND_ATTRIBUTES disabled{admin, 0};
     Check(CreateRestrictedToken(handles.current, DISABLE_MAX_PRIVILEGE, 1, &disabled, 0, nullptr,
           0, nullptr, &handles.low) != FALSE, "create_restricted_medium_token");
+    restricted_primary = true;
     SID_IDENTIFIER_AUTHORITY authority = SECURITY_MANDATORY_LABEL_AUTHORITY; PSID sid = nullptr;
     Check(AllocateAndInitializeSid(&authority, 1, SECURITY_MANDATORY_MEDIUM_RID, 0, 0, 0, 0, 0, 0, 0,
           &sid) != FALSE, "allocate_medium_integrity_sid");
     TOKEN_MANDATORY_LABEL label{}; label.Label.Attributes = SE_GROUP_INTEGRITY; label.Label.Sid = sid;
     const bool set = SetTokenInformation(handles.low, TokenIntegrityLevel, &label,
         static_cast<DWORD>(sizeof(label) + GetLengthSid(sid))) != FALSE;
-    FreeSid(sid); Check(set, "set_real_medium_integrity"); medium_source = "restricted-medium";
+    const DWORD set_error = set ? ERROR_SUCCESS : GetLastError();
+    FreeSid(sid); Check(set, "set_real_medium_integrity", false, set_error); medium_source = "restricted-medium";
   }
+  // Only our own restricted primary is exempt from SeAssignPrimaryTokenPrivilege for AsUser.
+  spawn_api = restricted_primary ? "CreateProcessAsUserW" : "CreateProcessWithTokenW";
+  required_privilege = restricted_primary ? "SeIncreaseQuotaPrivilege" : "SeImpersonatePrivilege";
   TOKEN_PRIVILEGES privileges{}; privileges.PrivilegeCount = 1;
-  Check(LookupPrivilegeValueW(nullptr, L"SeImpersonatePrivilege", &privileges.Privileges[0].Luid) != FALSE,
-        "resolve_impersonation_privilege");
+  Check(LookupPrivilegeValueW(nullptr, restricted_primary ? L"SeIncreaseQuotaPrivilege" : L"SeImpersonatePrivilege",
+        &privileges.Privileges[0].Luid) != FALSE, "resolve_medium_spawn_privilege");
   privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-  AdjustTokenPrivileges(handles.current, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
+  SetLastError(ERROR_SUCCESS);
+  const BOOL adjusted = AdjustTokenPrivileges(handles.current, FALSE, &privileges, sizeof(privileges), nullptr, nullptr);
+  privilege_enable_error = GetLastError();
+  privilege_enabled = adjusted != FALSE && privilege_enable_error != ERROR_NOT_ALL_ASSIGNED;
+  Check(privilege_enabled, "enable_medium_spawn_privilege", false, privilege_enable_error);
   wchar_t self[MAX_PATH]{}; Check(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0, "medium_fixture_path");
   std::wstring command = L"\"" + std::wstring(self) + L"\" --medium-probe " + std::to_wstring(helper_pid);
   STARTUPINFOW startup{}; startup.cb = sizeof(startup); PROCESS_INFORMATION child{};
   wchar_t desktop[] = L"winsta0\\default"; startup.lpDesktop = desktop;
-  Check(CreateProcessWithTokenW(handles.low, 0, self, &command[0], CREATE_NO_WINDOW, nullptr,
-        nullptr, &startup, &child) != FALSE, "spawn_real_medium_probe_or_fail_unavailable");
+  handles.environment = GetEnvironmentStringsW();
+  Check(handles.environment != nullptr, "inherit_medium_probe_environment");
+  const DWORD flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;
+  const BOOL spawned = restricted_primary
+      ? CreateProcessAsUserW(handles.low, self, &command[0], nullptr, nullptr, FALSE, flags,
+            handles.environment, nullptr, &startup, &child)
+      : CreateProcessWithTokenW(handles.low, 0, self, &command[0], flags, handles.environment,
+            nullptr, &startup, &child);
+  spawn_error = spawned ? ERROR_SUCCESS : GetLastError();
+  Check(spawned != FALSE, "spawn_real_medium_probe_or_fail_unavailable", false, spawn_error);
   handles.process = child.hProcess; handles.thread = child.hThread;
   Check(WaitForSingleObject(handles.process, 10000) == WAIT_OBJECT_0, "medium_probe_finishes");
   DWORD exit = 1; Check(GetExitCodeProcess(handles.process, &exit) != FALSE && exit == 0,
@@ -380,11 +404,14 @@ void Test(const wchar_t* root, DWORD expected_pid) {
 }
 void Result(const char* status) {
   std::printf("{\"status\":\"%s\",\"caller_arch\":\"%s\",\"medium_probe_verified\":%s,\"medium_token_source\":\"%s\",\"checks\":%u,\"rejection_checks\":%u,"
-      "\"lifecycle_checks\":%u,\"last_check\":\"%s\","
+      "\"lifecycle_checks\":%u,\"last_check\":\"%s\",\"spawn_api\":\"%s\",\"spawn_error\":%lu,"
+      "\"required_privilege\":\"%s\",\"privilege_enabled\":%s,\"privilege_enable_error\":%lu,"
       "\"scope\":\"installed elevated helper; kernel-authenticated local RPC auth/replay/nonce/stop rejection; "
       "system nova.dll load only; Client Update Ready Close; TTL/focus lease revocation; no generated keys; "
       "does not verify physical capture, navigation or UAC\",\"generated_key_events\":0}\n",
-      status, sizeof(void*) == 8 ? "x64" : "x86", medium_verified ? "true" : "false", medium_source, checks, rejection_checks, lifecycle_checks, failed_check);
+      status, sizeof(void*) == 8 ? "x64" : "x86", medium_verified ? "true" : "false", medium_source, checks,
+      rejection_checks, lifecycle_checks, failed_check, spawn_api, spawn_error, required_privilege,
+      privilege_enabled ? "true" : "false", privilege_enable_error);
 }
 }
 int wmain(int argc, wchar_t** argv) {
@@ -404,7 +431,7 @@ int wmain(int argc, wchar_t** argv) {
     Check(!wcscmp(argv[2], L"--installed-root") && pid && end && !*end, "valid_test_arguments");
     Test(argv[3], static_cast<DWORD>(pid)); Result("passed"); return 0;
   } catch (const std::exception& error) {
-    std::fprintf(stderr, "IPC smoke failed: %s (Win32=%lu)\n", error.what(), GetLastError());
+    std::fprintf(stderr, "IPC smoke failed: %s (Win32=%lu)\n", error.what(), failed_error);
     Result("failed"); return 1;
   }
 }

@@ -1,18 +1,16 @@
-"""Stage the pinned shared navigation runtime into build output, never installed data."""
+"""Stage only pinned shared Lua and its navigation bridge into build output, never installed data."""
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
-import re
 import stat
 import subprocess
 import tempfile
 
 
-SHARED_BASE = "834ce7de64f49086585a72f4ec306c12dda0a91a"
+SHARED_BASE = "4af06f5d864857d03e3358f6442782ea8d57ba07"
 BUILD_REPO = Path(__file__).resolve().parents[2]
-PLUGIN_ID = "keymap-letter-cursor"
 LUA_PATH = "nova-schema/lua"
 
 
@@ -44,47 +42,6 @@ def files_in(root):
     return files
 
 
-def plugin_files(plugin):
-    files = files_in(plugin)
-    if "manifest.yaml" not in files:
-        raise ValueError("Missing plugin manifest.yaml")
-    text = files["manifest.yaml"].decode("utf-8-sig").replace("\r\n", "\n")
-    for field, value in (("id", PLUGIN_ID), ("type", "hook")):
-        if re.findall(rf"^{field}: *([^\r\n]+)$", text, re.M) != [value]:
-            raise ValueError(f"Unexpected plugin {field}")
-    if len(re.findall(r"^files: *\r?$", text, re.M)) != 1:
-        raise ValueError("Expected one plugin files hash mapping")
-    hashes = {}
-    in_files = False
-    for line in text.splitlines():
-        if line.rstrip() == "files:":
-            in_files = True
-            continue
-        if not in_files or not line.strip() or line.lstrip().startswith("#"):
-            continue
-        if not line.startswith(" "):
-            in_files = False
-            continue
-        row = re.fullmatch(r"  ([A-Za-z0-9_. /-]+): *([a-fA-F0-9]{64}) *", line)
-        if not row:
-            raise ValueError(f"Unsupported plugin hash entry: {line}")
-        name, expected = row.groups()
-        relative = PurePosixPath(name)
-        if (name != relative.as_posix() or relative.is_absolute()
-                or any(part in (".", "..") or part.endswith((" ", "."))
-                       or re.match(r"^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:[.]|$)", part)
-                       for part in relative.parts)
-                or name in hashes or name == "manifest.yaml"):
-            raise ValueError(f"Unsafe/duplicate plugin path: {name}")
-        hashes[name] = expected.lower()
-    if "hook.lua" not in hashes or set(hashes) != set(files) - {"manifest.yaml"}:
-        raise ValueError("Plugin files differ from manifest hash mapping")
-    for name, expected in hashes.items():
-        if not files[name] or digest(files[name]) != expected:
-            raise ValueError(f"Plugin SHA256 mismatch: {name}")
-    return files
-
-
 def git(shared, *args, index=None, check=True):
     env = os.environ.copy()
     if index is not None:
@@ -113,15 +70,13 @@ def lua_matches(shared, paths, index=None, base=False):
     return actual == paths and result.returncode == 0
 
 
-def stage(shared, data, plugin, patch):
+def stage(shared, data, patch):
     repo = safe_path(BUILD_REPO, directory=True)
     shared = safe_path(shared, directory=True)
     data = safe_path(data, directory=True)
-    plugin = safe_path(plugin, directory=True)
     patch = safe_path(patch)
     expected_paths = ((shared, repo.parent / "nova-macos"),
                       (data, repo / "output/nova-data"),
-                      (plugin, repo / "nova/plugins" / PLUGIN_ID),
                       (patch, repo / "nova/patches/shared-navigation.patch"))
     for actual, expected in expected_paths:
         if actual != expected:
@@ -139,10 +94,9 @@ def stage(shared, data, plugin, patch):
     patch_content = patch.read_bytes()
     if not patch_content:
         raise ValueError("Missing/empty shared navigation patch")
-    package = plugin_files(plugin)
-    plugin_target = data / "plugins" / PLUGIN_ID
-    if plugin_target.exists() and files_in(plugin_target) != package:
-        raise ValueError(f"Refusing to overwrite a different plugin: {plugin_target}")
+    for path in (data / "plugins").iterdir():
+        if path.name.casefold().rstrip(" .") == "keymap-letter-cursor":
+            raise ValueError(f"Independent keymap-letter-cursor plugin must not be bundled in host data: {path}")
     receipt_path = data.parent / "navigation-runtime-source.json"
     previous = None
     if receipt_path.exists() or receipt_path.is_symlink():
@@ -194,12 +148,15 @@ def stage(shared, data, plugin, patch):
                                                    index=index).stdout.encode("utf-8")),
             },
             "lua": {f"lua/{name}": digest(content) for name, content in lua.items()},
-            "plugin": {"source": str(plugin), "destination": f"plugins/{PLUGIN_ID}",
-                       "files": {name: digest(content) for name, content in package.items()}},
         }
     if previous is not None:
-        if (any(previous.get(key) != value for key, value in record.items())
-                or existing != lua or not plugin_target.exists()):
+        if (not isinstance(previous, dict) or set(previous) != set(record) | {"modifications"}
+                or any(previous.get(key) != value for key, value in record.items())
+                or not isinstance(previous["modifications"], list)
+                or any(not isinstance(row, dict) or row.get("path") not in record["lua"]
+                       or row.get("sha256") != record["lua"][row["path"]]
+                       for row in previous["modifications"])
+                or existing != lua):
             raise ValueError("Staged runtime/source changed; use a fresh build data directory")
         return previous
     record["modifications"] = [
@@ -207,19 +164,10 @@ def stage(shared, data, plugin, patch):
          "sha256": digest(content)}
         for name, content in lua.items() if existing.get(name) != content
     ]
-    record["modifications"].extend(
-        {"path": f"plugins/{PLUGIN_ID}/{name}", "sha256": digest(content)}
-        for name, content in package.items() if not plugin_target.exists())
     for name, content in lua.items():
         if existing.get(name) != content:
             (data / "lua" / name).write_bytes(content)
-    if not plugin_target.exists():
-        plugin_target.mkdir()
-        for name, content in package.items():
-            target = plugin_target / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
-    if files_in(data / "lua") != lua or files_in(plugin_target) != package:
+    if files_in(data / "lua") != lua:
         raise ValueError("Staged runtime copy does not match source")
     receipt_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return record
@@ -227,11 +175,11 @@ def stage(shared, data, plugin, patch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("shared", "data", "plugin", "patch"):
+    for name in ("shared", "data", "patch"):
         parser.add_argument(f"--{name}", required=True, type=Path)
     args = parser.parse_args()
     try:
-        record = stage(args.shared, args.data, args.plugin, args.patch)
+        record = stage(args.shared, args.data, args.patch)
     except (ValueError, OSError) as error:
         parser.exit(1, f"Runtime staging refused: {error}\n")
     print(json.dumps(record, ensure_ascii=False))

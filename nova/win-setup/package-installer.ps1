@@ -30,11 +30,11 @@ function Get-Digest([string]$Path) {
 }
 try {
     $sharedCommit = Get-Commit "$root/nova-macos"
-    if ($sharedCommit -ne '834ce7de64f49086585a72f4ec306c12dda0a91a') { throw 'Unpinned shared sources' }
+    if ($sharedCommit -ne '4af06f5d864857d03e3358f6442782ea8d57ba07') { throw 'Unpinned shared sources' }
     $sourceCommit = Get-Commit $repo
     if ($env:GITHUB_SHA -and $sourceCommit -ne $env:GITHUB_SHA) { throw 'Build source does not match selected workflow revision' }
     if (!(Test-Path -LiteralPath "$output/navigation-runtime-source.json" -PathType Leaf)) { throw 'Prepare the verified navigation runtime first' }
-    $runtimeSource = & python -B -I "$PSScriptRoot/stage_navigation_runtime.py" --shared "$root/nova-macos" --data "$output/nova-data" --plugin "$repo/nova/plugins/keymap-letter-cursor" --patch "$repo/nova/patches/shared-navigation.patch"
+    $runtimeSource = & python -B -I "$PSScriptRoot/stage_navigation_runtime.py" --shared "$root/nova-macos" --data "$output/nova-data" --patch "$repo/nova/patches/shared-navigation.patch"
     if ($LASTEXITCODE -ne 0) { throw 'Navigation runtime no longer matches its build inputs' }
     $runtimeSource = $runtimeSource | ConvertFrom-Json
     $dataSource = Get-Content -LiteralPath "$logs/data-source.json" -Raw | ConvertFrom-Json
@@ -117,6 +117,7 @@ start "" "%~dp0NovaServer.exe"
     foreach ($name in @('ggml', 'librime', 'librime-lua', 'librime-lua/thirdparty', 'librime-octagram')) {
         $dependencies[$name] = Get-Commit "$root/src/$name"
     }
+    if (Test-Path -LiteralPath "$output/nova-data/plugins/keymap-letter-cursor") { throw 'Host installer must not bundle the independently distributed letter-cursor plugin' }
     $dataFiles = @(Get-ChildItem -LiteralPath "$output/nova-data" -File -Recurse | Sort-Object FullName | ForEach-Object {
         [ordered]@{
             path = [IO.Path]::GetRelativePath("$output/nova-data", $_.FullName).Replace('\', '/')
@@ -147,6 +148,8 @@ start "" "%~dp0NovaServer.exe"
         packaging_script_sha256 = Get-Digest $PSCommandPath
         nsis_script_sha256 = Get-Digest "$output/nova.nsi"
         nsis_compiler = (Get-Item -LiteralPath $MakeNsis).VersionInfo.FileVersion
+        letter_cursor_plugin_bundled = $false
+        plugin_distribution = 'independent .novaplugin; not an installer input'
         native_binaries = $binaryFiles
         data_files = $dataFiles
         installer = [ordered]@{ filename = (Split-Path $installer -Leaf); sha256 = Get-Digest $installer }
