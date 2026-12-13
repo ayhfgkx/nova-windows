@@ -160,8 +160,10 @@ void ProbeMedium(DWORD helper_pid) {
         WaitForSingleObject(process, 2000); CloseHandle(process); }
       if (thread) CloseHandle(thread); if (low) CloseHandle(low); if (current) CloseHandle(current); }
   } handles;
-  Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_PRIVILEGES,
-        &handles.current) != FALSE, "open_admin_token_for_medium_probe");
+  // The restricted handle inherits these rights for SetTokenInformation and CreateProcessWithTokenW.
+  Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_PRIVILEGES |
+        TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY, &handles.current) != FALSE,
+        "open_admin_token_for_medium_probe");
   TOKEN_LINKED_TOKEN linked{}; DWORD bytes = 0;
   if (GetTokenInformation(handles.current, TokenLinkedToken, &linked, sizeof(linked), &bytes)) {
     TOKEN_ELEVATION_TYPE type{};

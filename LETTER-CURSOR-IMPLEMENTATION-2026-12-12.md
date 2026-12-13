@@ -2,7 +2,7 @@
 
 ## 当前结论
 
-插件优先基础实现已经同步最新上游并通过完整 CI：Windows `92df3381426e9ce61fff80789e0c36507f76786f`，上游 `bf28279dbc2d22ad2af0d359e820367a8be47669`，运行 [48986598505](https://github.com/ayhfgkx/nova-windows/actions/runs/48986598505) 的双架构构建、真实引擎、安装及设置 UI 均成功。用户已安装 CI 产物并反馈“我测试了好像初步没什么问题”。**当前正在增加管理员助手；新助手与拟定 `1.0.6.2-letter-cursor` 尚未完成最终编译/CI/实机验收，不能沿用上述绿灯。原版 1.0.6 无新增导航桥，单装插件不能启用。** 尚无上游 PR 或正式发布。
+用户已安装基础版并反馈“我测试了好像初步没什么问题”，随后要求接通管理员助手。管理员助手现已接通并完成本地双架构编译与回归：Windows `c6d0647beea5a46752b819dd4e6800c001bb2188`，已合入最新上游 `2b5859d49cb65b7dcb2f3db5a4c54776d6c47627`。新 `1.0.6.2-letter-cursor` 的首次运行 [49061423739](https://github.com/ayhfgkx/nova-windows/actions/runs/49061423739) 源码门禁、完整双架构构建、助手生产回归、真实 Rime、打包及一次性安装均通过（100 数据文件、9 个二进制哈希核验）；**安装后 IPC 在测试器创建 restricted-medium token 的 `set_real_medium_integrity` 处以 Win32=5 失败，后续 x86 IPC/UI 未运行，不能交付或沿用基础版 [48986598505](https://github.com/ayhfgkx/nova-windows/actions/runs/48986598505) 的绿灯。物理 UAC/AHK 竞争另需实机验收。原版 1.0.6 无新增导航桥，单装插件不能启用。** 尚无上游 PR 或正式发布。
 
 用户约束：
 - “能插件做的就插件做, 不能插件做的才合并到主程序pr”。
@@ -41,7 +41,8 @@ aux/typo 的候选保护与 add_alts 拒绝逻辑保留；作者关于 aux/typo�
 - [客户端及协议](include/NovaKeyHookHost.h) 使用仅本机、同 SID/会话的命名管道。内核提供真实 caller/server PID；再核对进程创建时间、安装根、前台窗口/编辑焦点和系统 nova.dll。已弃用不能认证发送方的 WM_COPYDATA 入口。
 - 捕获需当前 TSF 上下文授权，matched+空目标不得武装；快照 250ms 刷新，1s 到期撤销，失焦/安全桌面/退出清理。按键匹配、模式及循环仍由插件决定；助手不执行命令、不提供任意输入注入、不记录键值。首次 ARM 等提交确认后才报告 ready；授权 STOP 不因回执超时失效。
 - 本地真实 MSVC x64/x86 编译并执行 helper 共享生产 kernel、自检、14 项注册表视图验证；抽取生产 TSF 的 104 项断言和设置 UI 的 13 场景均通过。新真实 Rime/GPT-2 链为 **6394 checks / 0 failures**，插件 Lua 123 断言；[引擎证据](build/letter-cursor-plugin-engine/run-20261213-093515-563783/stdout.log)。新增生产通信 glue 抽取回归在 x64/x86 各 40 项通过，覆盖最终回执读取后断管、ACK/期限失败、精确 epoch 回收与不可撤销 STOP；client receipt 顺序另有源码契约。模拟 OS 边界不替代真实 IPC、UAC 或物理键盘验收。
-- 2026-12-13 再次 fetch 后发现上游新增暂存标点失焦提交与中文词库 ID 修复，已合入 upstream/nova **2b5859d49cb65b7dcb2f3db5a4c54776d6c47627**，合并 **92a4770debce8616ce73ad7e96ef5e4fc5ed547e**。完整头文件换行冲突保留本地导航/助手字段并补齐上游三个方法；ordinary callback 基线同步，trace fixture 增加新 _LeaveComposition 边界。新安装包仍待本轮 CI 实装/真实 IPC 回执。
+- 2026-12-13 再次 fetch 后发现上游新增暂存标点失焦提交与中文词库 ID 修复，已合入 upstream/nova **2b5859d49cb65b7dcb2f3db5a4c54776d6c47627**，合并 **92a4770debce8616ce73ad7e96ef5e4fc5ed547e**。完整头文件换行冲突保留本地导航/助手字段并补齐上游三个方法；ordinary callback 基线同步，trace fixture 增加新 _LeaveComposition 边界。首次CI后再fetch仍behind=0。
+- 首次实装IPC测试器失败根因：CreateRestrictedToken返回句柄沿用源句柄权限；原mask缺SetTokenInformation所需TOKEN_ADJUST_DEFAULT，也缺后续CreateProcessWithTokenW所需TOKEN_ASSIGN_PRIMARY。只在fixture的OpenProcessToken补齐这两项，保留低权限核对与失败即停，不改生产边界、不skip；修复后真实MSVC x64/x86 fixture编译及--self-test均成功。下一次CI仍需验证实际restricted-medium fallback。
 
 ## 验证结果
 
@@ -53,13 +54,13 @@ aux/typo 的候选保护与 add_alts 拒绝逻辑保留；作者关于 aux/typo�
 | Windows 模拟路由及编译 | ordinary/route/boundary/hook 的 x64/x86 基线通过；6 个 TSF 生产编译单元双架构语法检查通过 |
 | 协议/迁移 | 严格解析及生产 hook Decide 测试通过；迁移 x64/x86 各 50 项 |
 | stage fixture | 17 项通过（新增 CRLF 载体的来源回执/精确复制和幂等验证；来源、哈希、拒绝错误输入、保护模型/字典） |
-| installer-data fixture | 14 项执行，3 项按 Windows 条件跳过，其余通过；新增 codes.tsv 原样验证/错误哈希及歧义 manifest 拒绝，安装数据只读 --check 通过 |
+| installer-data fixture | 当前16项，Windows本地3项条件跳过，其余通过；codes.tsv 原样验证/错误哈希及歧义manifest拒绝，新增helper构建/安装载荷契约；CI源码门禁通过 |
 | 日志回归 | 修复旧原生配置抽取 fixture，生产路由抽取后的匿名字段白名单/开关 x64、x86 均编译运行通过 |
 | D2D 既有合并残留 | 清理重复 InitDirect2D/Reset/debug 初始化，恢复释放前 loader-lock 守卫；源码契约及生产 d2d.cpp 双架构语法编译通过（有既有警告）；运行时 harness x64 编译通过但启动被 WinError 5 拒绝，未运行，不绕过 |
 | 插件密封及字节一致性 | 官方 checker 通过，插件源码与 Windows 随包副本逐文件 SHA256 相同；定向 -text 属性防止 Git 改写密封字节 |
 | 最终独立离线 stage | **提权后通过**：真实固定版本隔离 checkout，两次 stage，29 Lua/3 插件文件；回执字节及写入元数据幂等，模型/字典哨兵保留，原安装 Lua 哈希/写入元数据未变（atime 因读取变化） |
 | 完整 Windows/安装/UI（基础版） | 同步后 `92df338` 的 CI `48986598505` 全部通过，数字 APP/VI 与包展示标签分离修复已验收；这不是新管理员助手的验收结果 |
-| 新管理员助手 | 本地 x64/x86 生产 kernel/协议自检、104 项 TSF 生命周期与13 场景 UI 回归通过；真实 installed helper 的双架构 caller IPC/medium 探针仅在 disposable CI 运行，尚待新结果 |
+| 新管理员助手 | 本地 x64/x86 生产 kernel/协议自检、104 项 TSF 生命周期、13 场景 UI 与40 项 transport 回归通过；首次 CI 完整构建/新装通过，实装IPC在测试器restricted-medium令牌降IL处Win32=5失败，x86 IPC/UI未执行。修复权限后必须完整重跑，不跳过medium检查 |
 
 最终真实引擎证据：[stdout](build/letter-cursor-plugin-engine/run-20261212-214919-114061/stdout.log)、[运行时哈希](build/letter-cursor-plugin-engine/run-20261212-214919-114061/runtime-sha256.json)、[Lua 哈希](build/letter-cursor-plugin-engine/run-20261212-214919-114061/current-lua-sha256.json)。安装目录只作读取；runner 校验 DLL 哈希及数据文件大小/写入时间不变，不宣称所有 NTFS 元数据不变（读取可更新 atime）。
 
@@ -92,9 +93,18 @@ git -c core.whitespace=cr-at-eol diff --check
 
 HKCU `Software/Nova` 的 DWORD `NovaLetterJumpTrace=1` 开日志，默认关闭；Windows 开关缓存最多 3 秒，Lua 会话需切换/刷新设置下发 `nova_navigation_trace=1`。TSF 写 `%TEMP%/rime.nova/nova_letter_trace.log`，目录不存在则不创建不写；Lua 通过 Rime INFO 日志搜索 `nova_navigation`。
 
-关键链：`capture_requested/published` → Windows `capture_received` → `key_route_dispatch` → `target_selected/navigation_requested` → `navigation_applied` 或 `move.apply`；未命中看 `target_miss/key_route_miss/key_route_replay`，关闭/失焦看 `capture_cleared/hook_disarm`。字段受白名单约束，不记录原始输入或候选正文；测试专用日志可包含固定 fixture 文本，不应混作生产隐私策略。
+关键链：`capture_requested/published` → Windows `capture_received` → `key_route_dispatch` → `target_selected/navigation_requested` → `navigation_applied` 或 `move.apply`；未命中看 `target_miss/key_route_miss/key_route_replay`，关闭/失焦看 `capture_cleared/hook_disarm`。管理员助手就绪迁移看 `elevated_ready/elevated_unavailable/elevated_disarm`，只在相应迁移时记录；普通钩子与助手共用 `dispatch_phase=Hook`，单凭 Hook 不足以证明走了管理员助手。`miss_reinject` 表示拦原键以补送完整快捷键，不等于无条件吞键；回放日志也不能证明应用实际收到。Windows 字段受白名单约束，不记录具体字母、原始输入或候选正文；测试专用日志可包含固定 fixture 文本，不应混作生产隐私策略。
 
-后续验收重点：编译完整 server/IPC/TSF；在一次性 hosted runner 上执行安装和设置持久化烟测；真实应用逐测左右 Ctrl/Alt、未命中完整回放、按住切换窗口、禁用/卸载/ASCII/提交、普通钩子开关；高权限和其他热键冲突单独记录，不给绝对优先级保证。
+启用步骤：托盘“插件…” → 插件中心“已安装” → “字母光标键位” → “插件设置”。先启用插件并勾选“启用普通窗口按键钩子”，再勾选“捕获高权限热键”，确认 UAC。成功提示“已授权助手；仅在有效组字期间请求捕获，不代表当前已捕获。”取消高权限、取消普通钩子或停用插件会停止助手；“修饰键：关闭”只撤销捕获请求，不能当作助手进程退出的证明。重启后若复选框仍开着，应先关再开以重新授权。遇“无法确认助手已停止”或“关闭设置未能保存”须保留提示并人工复核。
+
+本轮 CI 负责完整构建、一次性安装、真实 RPC/lease 与设置持久化；真实键盘仍按下列六项验收，不给绝对优先级保证：
+
+1. 管理员 AHK 配冲突快捷键，普通与管理员编辑器内分别测命中只跳转、不触发 AHK；AHK Reload/重装钩子后，重新按下修饰键复测。结束组字后应用快捷键恢复。
+2. 左右 Ctrl/Alt 以及双侧同时按住依次松开；不残留修饰键、不误弹 Alt 菜单；额外 Shift/Win、Ctrl+Alt/AltGr 不误当纯修饰键定位。
+3. “仅命中字母”的非命中组合完整交还一次，无裸字母、重复或卡键；“全部字母”下非命中不触发应用。
+4. 按住组合键切 Ctrl/Alt、范围、关闭捕获或停用插件；旧重复/松开不误派发，全部松开后新按下服从新设置。
+5. 按住切窗口、失焦、提交/取消/ASCII；不跨窗口沿用捕获，回原窗口重新组字恢复。
+6. UAC 取消后复选框回退且无助手遗留；重启不自动提权，关→开重新授权；关闭确认正常停止提示。
 
 ## 可交付文件
 
