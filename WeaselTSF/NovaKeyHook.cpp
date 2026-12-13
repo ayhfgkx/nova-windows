@@ -33,6 +33,8 @@ Snapshot g_state;
 
 // 钩子线程私有状态。
 HHOOK g_hook = nullptr;
+std::atomic<unsigned> g_seen{0};
+std::atomic<unsigned> g_swallowed{0};
 DWORD g_thread_id = 0;
 HANDLE g_thread = nullptr;
 HANDLE g_ready = nullptr;
@@ -139,9 +141,6 @@ void Probe(const char* tag) {
   CloseHandle(file);
 }
 LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
-  static std::atomic<bool> first_call{true};
-  if (first_call.exchange(false))
-    Probe("hook_first_call");
   if (code < 0)
     return CallNextHookEx(nullptr, code, wParam, lParam);
   const int message = static_cast<int>(wParam);
@@ -164,17 +163,11 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
 
   const unsigned held = g_held_letters.load(std::memory_order_relaxed);
   const Decision decision = Decide(event, g_state, held);
-  // 判定结果必须可见：钩子装上了却"不起作用"时，要能区分是"根本没收到这个键"
-  // （被更前面的钩子先吞了）还是"收到了但决定放行"。
-  // a = 类别*100 + 配置修饰键; b = 物理修饰键*10 + 是否吞。
-  if (nova::trace::Enabled()) {
-    const unsigned category = (event.vk >= 'A' && event.vk <= 'Z') ? 1
-                              : (GroupOfVk(event.vk) != 0 ? 2 : 3);
-    nova::trace::Composition(
-        "hook_seen",
-        category * 100 + g_state.configured.load(std::memory_order_relaxed),
-        event.physical * 10 + (decision.swallow ? 1u : 0u));
-  }
+  // 回调里绝对不能做文件 I/O：低层钩子超过 LowLevelHooksTimeout（默认 300ms）
+  // 会被系统静默摘掉，之后再也收不到按键。这里只累加计数，由线程循环择机落盘。
+  g_seen.fetch_add(1, std::memory_order_relaxed);
+  if (decision.swallow)
+    g_swallowed.fetch_add(1, std::memory_order_relaxed);
   if (!decision.swallow)
     return CallNextHookEx(nullptr, code, wParam, lParam);
 
@@ -268,28 +261,44 @@ DWORD WINAPI HookThreadProc(LPVOID) {
   Probe("hook_thread_start");
   if (g_ready != nullptr)
     SetEvent(g_ready);
-  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    switch (msg.message) {
-      case kMsgInstall:
-        InstallOnHookThread();
-        break;
-      case kMsgRearm:
-        RearmOnHookThread();
-        break;
-      case kMsgUninstall:
-        UninstallOnHookThread();
-        break;
-      case kMsgQuit:
+  for (;;) {
+    // 带超时地等消息：超时这一拍用来把回调里累加的计数落盘（文件 I/O 不能出现在
+    // 回调内，否则会超过 LowLevelHooksTimeout 被系统摘钩）。
+    const DWORD wait =
+        MsgWaitForMultipleObjectsEx(0, nullptr, 500, QS_ALLINPUT, 0);
+    if (wait != WAIT_OBJECT_0) {
+      const unsigned seen = g_seen.exchange(0, std::memory_order_relaxed);
+      const unsigned swallowed =
+          g_swallowed.exchange(0, std::memory_order_relaxed);
+      if (seen != 0)
+        nova::trace::Composition("hook_stats", seen, swallowed);
+      continue;
+    }
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      if (msg.message == WM_QUIT) {
         UninstallOnHookThread();
         return 0;
-      default:
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
-        break;
+      }
+      switch (msg.message) {
+        case kMsgInstall:
+          InstallOnHookThread();
+          break;
+        case kMsgRearm:
+          RearmOnHookThread();
+          break;
+        case kMsgUninstall:
+          UninstallOnHookThread();
+          break;
+        case kMsgQuit:
+          UninstallOnHookThread();
+          return 0;
+        default:
+          TranslateMessage(&msg);
+          DispatchMessageW(&msg);
+          break;
+      }
     }
   }
-  UninstallOnHookThread();
-  return 0;
 }
 
 void PostToHookThread(DWORD message) {
