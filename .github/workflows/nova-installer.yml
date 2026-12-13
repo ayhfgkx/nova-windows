@@ -95,7 +95,7 @@ jobs:
       NOVA_VERSION: 1.0.6.3-letter-cursor
       NOVA_VI_VERSION: 1.0.6.3
       NOVA_APP_VERSION: 1.0.6.3
-      NOVA_MACOS_COMMIT: 4af06f5d864857d03e3358f6442782ea8d57ba07
+      NOVA_MACOS_COMMIT: 47a98280196f20baf43b10354f30b3f8cf87a25a
     steps:
       - name: Keep build checkouts byte-stable
         working-directory: ${{ github.workspace }}

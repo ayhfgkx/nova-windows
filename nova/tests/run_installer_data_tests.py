@@ -93,6 +93,16 @@ class InstallerDataTests(unittest.TestCase):
         self.assertFalse((repo / "nova/plugins/keymap-letter-cursor").exists())
         self.assertFalse((repo / "output/keymap-letter-cursor-1.0.0.novaplugin").exists())
 
+    def test_shared_commit_matches_staging_packaging_and_ci(self):
+        import re
+        staging = (SOURCE.parent / 'stage_navigation_runtime.py').read_text(encoding='utf-8')
+        package = (SOURCE.parent / 'package-installer.ps1').read_text(encoding='utf-8')
+        workflow = (SOURCE.parents[2] / '.github/workflows/nova-installer.yml').read_text(encoding='utf-8')
+        pins = re.findall(r'^SHARED_BASE = "([0-9a-f]{40})"$', staging, re.MULTILINE)
+        self.assertEqual(len(pins), 1)
+        self.assertIn(f"if ($sharedCommit -ne '{pins[0]}')", package)
+        self.assertIn(f'NOVA_MACOS_COMMIT: {pins[0]}', workflow)
+
     def test_synced_weasel_config_is_staged_and_hashed(self):
         repo = SOURCE.parents[2]
         prepare = (SOURCE.parent / 'prepare-installer-data.ps1').read_text(encoding='utf-8')
