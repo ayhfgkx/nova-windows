@@ -93,12 +93,16 @@ class SettingsSmokeContracts(unittest.TestCase):
     def test_receipt_and_existing_ui_no_uac_assertions_remain(self):
         for field in ("plugin_package_sha256", "package_files", "imported_files", "letter_cursor_plugin_bundled", "fresh_user_plugin", "fresh_settings", "payload_sha256_matches", "elapsed_ms", "status_text"):
             self.assertIn(field, SOURCE)
-        for assertion in ("Wrong manifest default:", "Hook should default to false.", "did not persist after reopen."):
+        for assertion in ("Wrong manifest default:", "Hook should default to false.",
+                          "Elevated should default to false.",
+                          "Elevated must stay false unless authorized.",
+                          "did not persist after reopen."):
             self.assertIn(assertion, SOURCE)
         self.assertEqual(SOURCE.count("Send($hook, 0xF5, 0, 0)"), 1)
-        # 提权助手与高权限开关已移除：设置界面不再有该控件，也不再启动助手。
-        for removed in ("$elevated", "3204", "NovaKeyHookHost", "LaunchElevatedHost", "StopElevatedHost"):
-            self.assertNotIn(removed, SOURCE)
+        # 高权限开关回来了：设置界面必须有这个控件，且未授权时保持关闭。
+        self.assertIn("3204", SOURCE)
+        self.assertIn("捕获高权限热键", SOURCE)
+        self.assertNotIn("Skip", SOURCE)
         self.assertIn("$result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Receipt", SOURCE)
 
     def test_only_owned_process_is_closed_or_stopped(self):

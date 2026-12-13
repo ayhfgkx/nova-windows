@@ -1,4 +1,4 @@
-﻿; Nova 的 Windows 安装器。由 nova/package.sh 在 Windows 测试机上调用 makensis.exe 打包并验收后再回传。
+; Nova 的 Windows 安装器。由 nova/package.sh 在 Windows 测试机上调用 makensis.exe 打包并验收后再回传。
 ; 和小狼毫原来的 install.nsi 的区别：
 ; - 只装 x64（Windows 10 及以上），装到 Program Files\Nova\nova-<版本>。
 ; - 只带 Nova 方案。方案、Lua、GPT-2 模型和预编译好的词库都在 nova-data\，装进 data\。
@@ -256,6 +256,8 @@ FunctionEnd
 Function StopNovaProcesses
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaPlugins.exe'
   Pop $0
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaKeyHookHost.exe'
+  Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM WeaselDeployer.exe'
   Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaServer.exe'
@@ -270,6 +272,8 @@ FunctionEnd
 ; 卸载区不能直接 Call 安装区函数，提供 un. 前缀版本。
 Function un.StopNovaProcesses
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaPlugins.exe'
+  Pop $0
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaKeyHookHost.exe'
   Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM WeaselDeployer.exe'
   Pop $0
@@ -345,6 +349,7 @@ Section "Nova"
   !insertmacro SafeFile "weaselx64.dll"
   !insertmacro SafeFile "WeaselDeployer.exe"
   !insertmacro SafeFile "NovaPlugins.exe"
+  !insertmacro SafeFile "NovaKeyHookHost.exe"
   !insertmacro SafeFile "NovaServer.exe"
   !insertmacro SafeFile "WeaselSetup.exe"
   File "WeaselLanguageProfile.ps1"

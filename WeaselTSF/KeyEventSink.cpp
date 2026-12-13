@@ -6,6 +6,7 @@
 #include "ResponseParser.h"
 #include <NovaOptions.h>
 #include <NovaLetterJumpTrace.h>
+#include <NovaElevatedHook.h>
 #include <NovaKeyHook.h>
 #include <NovaLetterJumpReinject.h>
 #include <resource.h>
@@ -350,6 +351,15 @@ void WeaselTSF::_RefreshLetterJumpKeyHook() {
   // 预热钩子线程：等到第一次按下修饰键才建线程，会让首个组合键明显变慢。
   if (state.enabled)
     nova::keyhook::Start();
+  // 高权限助手需要的全部信息就这五个值；未授权时 armed=0，它只放行不吞键。
+  const unsigned elevatedArmed =
+      (state.armed && state.enabled && _novaKeyCapture.elevated &&
+       _novaLetterJumpWindow != nullptr)
+          ? 1u
+          : 0u;
+  nova::elevated::WriteState(
+      elevatedArmed, state.configured, state.scope, state.candidateMask,
+      reinterpret_cast<unsigned long long>(_novaLetterJumpWindow));
 }
 
 // 最高优先级模式:钩子吞掉了修饰键边沿时,把这条边沿登记给补注入状态机,

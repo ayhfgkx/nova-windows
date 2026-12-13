@@ -3,6 +3,7 @@
 #include "NovaMarketplace.h"
 #include "NovaPluginsResource.h"
 #include "NovaPluginStore.h"
+#include <NovaElevatedHook.h>
 #include <NovaOptions.h>
 #include <WeaselIPC.h>
 #include <WeaselUtility.h>
@@ -737,6 +738,34 @@ std::string format_slider_val(const np::PluginSetting& spec, double val) {
   return buf;
 }
 
+// 高权限助手的最小启停：启动走 UAC，停止只写一个请求位，助手自己退出。
+bool set_elevated_helper(bool enable) {
+  wchar_t exe[MAX_PATH] = {};
+  if (GetModuleFileNameW(nullptr, exe, MAX_PATH) == 0)
+    return false;
+  wchar_t* slash = wcsrchr(exe, L'\\');
+  if (slash == nullptr)
+    return false;
+  wcscpy_s(slash + 1, MAX_PATH - static_cast<size_t>(slash + 1 - exe),
+           L"NovaKeyHookHost.exe");
+  if (!enable) {
+    nova::elevated::RequestStop();
+    return true;
+  }
+  nova::elevated::ClearStop();
+  SHELLEXECUTEINFOW info = {sizeof(info)};
+  info.fMask = SEE_MASK_NOCLOSEPROCESS;
+  info.lpVerb = L"runas";
+  info.lpFile = exe;
+  info.nShow = SW_HIDE;
+  if (!ShellExecuteExW(&info)) {
+    set_status(L"未获得管理员授权，高权限接管未启用。", true);
+    return false;
+  }
+  if (info.hProcess != nullptr)
+    CloseHandle(info.hProcess);
+  return true;
+}
 bool save_single_setting(const std::string& plugin_id,
                          const std::string& key,
                          const std::string& val,
@@ -746,6 +775,14 @@ bool save_single_setting(const std::string& plugin_id,
   vals[key] = val;
   if (!np::save_plugin_settings(user_root, plugin_id, vals)) {
     set_status(L"设置保存失败，请检查用户目录的写入权限。", true);
+    return false;
+  }
+  // 高权限开关：勾选即请求 UAC 启动助手，取消即请它退出。
+  if (plugin_id == "keymap-letter-cursor" && key == "elevated" &&
+      !set_elevated_helper(val == "true")) {
+    vals[key] = "false";
+    np::save_plugin_settings(user_root, plugin_id, vals);
+    nova::bump_plugins_gen();
     return false;
   }
   nova::bump_plugins_gen();

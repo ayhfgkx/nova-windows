@@ -227,6 +227,9 @@ function Open-PluginSettings {
     $hook = [NovaSettingsSmoke]::GetDlgItem($window, 3203)
     Assert-True ([NovaSettingsSmoke]::Class($hook) -eq 'Button' -and [NovaSettingsSmoke]::Text($hook) -ceq '启用普通窗口按键钩子') 'Missing hook checkbox.'
     Assert-InClient $window $hook
+    $elevated = [NovaSettingsSmoke]::GetDlgItem($window, 3204)
+    Assert-True ([NovaSettingsSmoke]::Class($elevated) -eq 'Button' -and [NovaSettingsSmoke]::Text($elevated) -ceq '捕获高权限热键') 'Missing elevated checkbox.'
+    Assert-InClient $window $elevated
     return $window
 }
 function Assert-Saved([string]$Key, [string]$Value) {
@@ -307,6 +310,7 @@ try {
         Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, $setting.id), 0x147, 0, 0) -eq $setting.default) "Wrong manifest default: $($setting.key)"
     }
     Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 0) 'Hook should default to false.'
+    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3204), 0xF0, 0, 0) -eq 0) 'Elevated should default to false.'
     foreach ($setting in $settings) {
         $combo = [NovaSettingsSmoke]::GetDlgItem($window, $setting.id)
         for ($i = 0; $i -lt $setting.values.Count; $i++) {
@@ -328,6 +332,8 @@ try {
     }
     Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 1) 'Hook did not persist after reopen.'
     Assert-Saved 'hook' 'true'
+    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3204), 0xF0, 0, 0) -eq 0) 'Elevated must stay false unless authorized.'
+    Assert-Saved 'elevated' 'false'
     Close-Window $window
     $result.status = 'passed'
 } catch {
