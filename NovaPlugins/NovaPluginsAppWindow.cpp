@@ -3,7 +3,7 @@
 #include "NovaMarketplace.h"
 #include "NovaPluginsResource.h"
 #include "NovaPluginStore.h"
-#include <NovaElevatedHook.h>
+#include <NovaKeyHookHost.h>
 #include <NovaOptions.h>
 #include <WeaselIPC.h>
 #include <WeaselUtility.h>
@@ -740,31 +740,13 @@ std::string format_slider_val(const np::PluginSetting& spec, double val) {
 
 // 高权限助手的最小启停：启动走 UAC，停止只写一个请求位，助手自己退出。
 bool set_elevated_helper(bool enable) {
-  wchar_t exe[MAX_PATH] = {};
-  if (GetModuleFileNameW(nullptr, exe, MAX_PATH) == 0)
+  // 旧版助手的启停在 header 的客户端里：启动走 UAC 并等它 ready，停止走认证的
+  // STOP 请求；这里只做转发，状态判定的细节交给协议。
+  if (!g)
     return false;
-  wchar_t* slash = wcsrchr(exe, L'\\');
-  if (slash == nullptr)
-    return false;
-  wcscpy_s(slash + 1, MAX_PATH - static_cast<size_t>(slash + 1 - exe),
-           L"NovaKeyHookHost.exe");
-  if (!enable) {
-    nova::elevated::RequestStop();
-    return true;
-  }
-  nova::elevated::ClearStop();
-  SHELLEXECUTEINFOW info = {sizeof(info)};
-  info.fMask = SEE_MASK_NOCLOSEPROCESS;
-  info.lpVerb = L"runas";
-  info.lpFile = exe;
-  info.nShow = SW_HIDE;
-  if (!ShellExecuteExW(&info)) {
-    set_status(L"未获得管理员授权，高权限接管未启用。", true);
-    return false;
-  }
-  if (info.hProcess != nullptr)
-    CloseHandle(info.hProcess);
-  return true;
+  if (enable)
+    return nova::keyhookhost::LaunchElevatedHost(g->hwnd);
+  return nova::keyhookhost::StopElevatedHost(g->hwnd);
 }
 // 联动改写了另一个开关的值，界面要跟着刷新，否则勾选状态和实际设置不一致。
 void sync_letter_cursor_checks() {

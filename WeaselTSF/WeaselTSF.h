@@ -6,6 +6,7 @@
 #include <NovaCapsShift.h>
 #include <NovaLetterJumpTSF.h>
 #include <NovaKeyCapture.h>
+#include <NovaKeyHookHost.h>
 #include <NovaLetterJumpReinject.h>
 
 class CCandidateList;
@@ -320,6 +321,12 @@ class WeaselTSF : public ITfTextInputProcessorEx,
     }
   };
   void _RefreshLetterJumpKeyHook();
+  void _RefreshLetterJumpElevatedHook();
+  void _NovaElevatedOwnedEdge(unsigned vk, bool up, bool extended);
+  void _NovaClearElevatedOwnedEdges();
+  bool _novaElevatedOwnedEdges[12] = {};
+  nova::keyhookhost::Client _novaElevatedHook;
+  bool _novaElevatedReady = false;
   // 钩子吞掉字母后,钩子线程用自定义消息请 UI 线程执行跳转(TSF 上下文只能在
   // UI 线程操作)。
   void _NovaLetterJumpChord(int letterIndex);
