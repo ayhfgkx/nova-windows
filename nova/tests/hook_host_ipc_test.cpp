@@ -26,11 +26,19 @@ void Check(bool ok, const char* label, bool lifecycle = false, DWORD error = ERR
   if (lifecycle) ++lifecycle_checks;
 }
 void Reject(bool ok, const char* label) { Check(ok, label); ++rejection_checks; }
-bool Hosted() {
+bool HostedRunner() {
   wchar_t a[32]{}, b[32]{};
   return GetEnvironmentVariableW(L"GITHUB_ACTIONS", a, 32) && !wcscmp(a, L"true") &&
-      GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT", b, 32) && !wcscmp(b, L"github-hosted") &&
-      kh::detail::Elevated(GetCurrentProcess());
+      GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT", b, 32) && !wcscmp(b, L"github-hosted");
+}
+bool Hosted() {
+  return HostedRunner() && kh::detail::Elevated(GetCurrentProcess());
+}
+bool DefaultDesktop() {
+  wchar_t name[128]{};
+  DWORD size = 0;
+  return GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, name,
+                                   sizeof(name), &size) && !_wcsicmp(name, L"Default");
 }
 void Pump(DWORD duration) {
   const ULONGLONG end = GetTickCount64() + duration;
@@ -132,9 +140,7 @@ int Victim(const wchar_t* root) {
   return response == 1 ? 0 : 4;
 }
 int MediumProbe(DWORD expected_pid) {
-  if (!Hosted() && [] { wchar_t a[32]{}, b[32]{}; return
-      GetEnvironmentVariableW(L"GITHUB_ACTIONS", a, 32) && !wcscmp(a, L"true") &&
-      GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT", b, 32) && !wcscmp(b, L"github-hosted"); }()) {
+  if (HostedRunner()) {
     HANDLE token = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 31;
     DWORD bytes = 0; GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &bytes);
@@ -147,6 +153,7 @@ int MediumProbe(DWORD expected_pid) {
     if (!read) return 44;
     if (level < SECURITY_MANDATORY_MEDIUM_RID || level >= SECURITY_MANDATORY_HIGH_RID) return 45;
     if (kh::detail::Elevated(GetCurrentProcess())) return 32;
+    if (!DefaultDesktop()) return 47;
     const HWND helper = kh::detail::HelperWindow();
     HANDLE process = kh::detail::OpenHelper(helper);
     if (!process) {
@@ -230,7 +237,10 @@ void ProbeMedium(DWORD helper_pid) {
   wchar_t self[MAX_PATH]{}; Check(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0, "medium_fixture_path");
   std::wstring command = L"\"" + std::wstring(self) + L"\" --medium-probe " + std::to_wstring(helper_pid);
   STARTUPINFOW startup{}; startup.cb = sizeof(startup); PROCESS_INFORMATION child{};
-  wchar_t desktop[] = L"winsta0\\default"; startup.lpDesktop = desktop;
+  // The hosted runner already shares the installed helper's desktop. Do not
+  // force a new connection to a different window station by name.
+  Check(DefaultDesktop(), "medium_parent_on_default_desktop");
+  startup.lpDesktop = nullptr;
   handles.environment = GetEnvironmentStringsW();
   Check(handles.environment != nullptr, "inherit_medium_probe_environment");
   const DWORD flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;

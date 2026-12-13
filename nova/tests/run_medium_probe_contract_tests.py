@@ -56,8 +56,17 @@ class MediumProbeContracts(unittest.TestCase):
         wrapper = Path(__file__).with_name('run_hook_host_ipc_smoke.ps1').read_text(encoding='utf-8-sig')
         self.assertIn('$observation.medium_probe_exit_code -ne 0', wrapper)
 
+    def test_medium_inherits_the_hosted_default_desktop(self):
+        self.assertIn('Check(DefaultDesktop(), "medium_parent_on_default_desktop")', PROBE)
+        self.assertIn('startup.lpDesktop = nullptr;', PROBE)
+        self.assertNotIn('winsta0', PROBE.lower())
+        self.assertIn('if (!DefaultDesktop()) return 47;', MEDIUM)
+        self.assertIn('kh::detail::OpenHelper(helper)', MEDIUM)
+        self.assertNotIn('SetUserObjectSecurity', SOURCE)
+
     def test_medium_identity_and_readonly_rpc_stay_mandatory(self):
-        self.assertIn("if (!Hosted()", MEDIUM)
+        self.assertIn("if (HostedRunner())", MEDIUM)
+        self.assertIn('return HostedRunner() && kh::detail::Elevated(GetCurrentProcess());', SOURCE)
         self.assertIn("level < SECURITY_MANDATORY_MEDIUM_RID || level >= SECURITY_MANDATORY_HIGH_RID", MEDIUM)
         self.assertIn("kh::detail::Elevated(GetCurrentProcess())) return 32;", MEDIUM)
         self.assertIn("GetProcessId(process) == expected_pid", MEDIUM)
