@@ -93,16 +93,14 @@ class SettingsSmokeContracts(unittest.TestCase):
     def test_receipt_and_existing_ui_no_uac_assertions_remain(self):
         for field in ("plugin_package_sha256", "package_files", "imported_files", "letter_cursor_plugin_bundled", "fresh_user_plugin", "fresh_settings", "payload_sha256_matches", "elapsed_ms", "status_text"):
             self.assertIn(field, SOURCE)
-        for assertion in ("Wrong manifest default:", "Hook should default to false.",
-                          "Elevated should default to false.",
-                          "Turning the ordinary hook off must clear the elevated opt-in.",
-                          "Elevated must stay false unless authorized.",
+        for assertion in ("Wrong manifest default:",
                           "did not persist after reopen."):
             self.assertIn(assertion, SOURCE)
-        self.assertEqual(SOURCE.count("Send($hook, 0xF5, 0, 0)"), 1)
-        # 高权限开关回来了：设置界面必须有这个控件，且未授权时保持关闭。
-        self.assertIn("3204", SOURCE)
-        self.assertIn("启用高权限钩子", SOURCE)
+        # 钩子权限是单个下拉：禁用 / 普通权限 / 高级权限，烟测不得去选会弹 UAC 的那一项。
+        self.assertIn("禁用", SOURCE)
+        self.assertIn("普通权限", SOURCE)
+        self.assertIn("高级权限", SOURCE)
+        self.assertNotIn("3204", SOURCE)
         self.assertNotIn("Skip", SOURCE)
         self.assertIn("$result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Receipt", SOURCE)
 

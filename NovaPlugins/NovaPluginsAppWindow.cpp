@@ -748,56 +748,33 @@ bool set_elevated_helper(bool enable) {
     return nova::keyhookhost::LaunchElevatedHost(g->hwnd);
   return nova::keyhookhost::StopElevatedHost(g->hwnd);
 }
-// 联动改写了另一个开关的值，界面要跟着刷新，否则勾选状态和实际设置不一致。
-void sync_letter_cursor_checks() {
-  if (!g || g->setting_ctrls.empty())
-    return;
-  const auto saved = np::load_plugin_settings(WeaselUserDataPath(),
-                                              "keymap-letter-cursor");
-  for (auto& control : g->setting_ctrls) {
-    if (control.spec.type != "bool")
-      continue;
-    const auto it = saved.find(control.spec.key);
-    const bool on = it != saved.end() && it->second == "true";
-    Button_SetCheck(control.control, on ? BST_CHECKED : BST_UNCHECKED);
-  }
-}
 bool save_single_setting(const std::string& plugin_id,
                          const std::string& key,
                          const std::string& val,
                          bool notify) {
   const auto user_root = WeaselUserDataPath();
   auto vals = np::load_plugin_settings(user_root, plugin_id);
+  const auto previous = vals.find(key);
+  const std::string previous_value =
+      previous != vals.end() ? previous->second : std::string();
   vals[key] = val;
-  if (!np::save_plugin_settings(user_root, plugin_id, vals)) {
-    set_status(L"设置保存失败，请检查用户目录的写入权限。", true);
-    return false;
-  }
-  // 两个开关联动：高权限钩子以普通钩子为前提，所以勾高权限会顺带启用普通钩子，
-  // 关普通钩子会同时关掉高权限并让助手退出。
-  if (plugin_id == "keymap-letter-cursor") {
-    if (key == "elevated" && val == "true")
-      vals["hook"] = "true";
-    else if (key == "hook" && val == "false") {
-      vals["elevated"] = "false";
-      nova::elevated::RequestStop();
+  // 钩子权限是单个下拉：只有 elevated 才需要管理员助手，其余取值都要让它退出。
+  // 注意：助手启停必须在写盘之前完成，否则被拒时盘上会留下"已授权"的假状态。
+  if (plugin_id == "keymap-letter-cursor" && key == "hook") {
+    if (!set_elevated_helper(val == "elevated")) {
+      vals[key] = previous_value;
+      np::save_plugin_settings(user_root, plugin_id, vals);
+      nova::bump_plugins_gen();
+      return false;
     }
   }
-  if (plugin_id == "keymap-letter-cursor" && key == "elevated" &&
-      !set_elevated_helper(val == "true")) {
-    vals[key] = "false";
-    np::save_plugin_settings(user_root, plugin_id, vals);
-    nova::bump_plugins_gen();
-    // 联动可能已经把 hook 写成 true，这里必须回读刷新，否则界面显示没联动。
-    sync_letter_cursor_checks();
+  if (!np::save_plugin_settings(user_root, plugin_id, vals)) {
+    set_status(L"设置保存失败，请检查用户目录的写入权限。", true);
     return false;
   }
   nova::bump_plugins_gen();
   if (notify)
     notify_server();
-  if (plugin_id == "keymap-letter-cursor" &&
-      (key == "hook" || key == "elevated"))
-    sync_letter_cursor_checks();
   return true;
 }
 

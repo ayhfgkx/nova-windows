@@ -224,12 +224,6 @@ function Open-PluginSettings {
         Assert-True (@($entries | Where-Object { $_ -match 'Ctrl\s*\+?\s*Alt|默认' }).Count -eq 0) 'Plugin dropdown contains obsolete CtrlAlt/default text.'
         $result[$setting.key + '_entries'] = $entries
     }
-    $hook = [NovaSettingsSmoke]::GetDlgItem($window, 3203)
-    Assert-True ([NovaSettingsSmoke]::Class($hook) -eq 'Button' -and [NovaSettingsSmoke]::Text($hook) -ceq '启用普通窗口钩子') 'Missing hook checkbox.'
-    Assert-InClient $window $hook
-    $elevated = [NovaSettingsSmoke]::GetDlgItem($window, 3204)
-    Assert-True ([NovaSettingsSmoke]::Class($elevated) -eq 'Button' -and [NovaSettingsSmoke]::Text($elevated) -ceq '启用高权限钩子') 'Missing elevated checkbox.'
-    Assert-InClient $window $elevated
     return $window
 }
 function Assert-Saved([string]$Key, [string]$Value) {
@@ -242,7 +236,8 @@ $script:process = $null
 $settings = @(
     @{ id = 3200; key = 'modifier'; entries = @('Ctrl', 'Alt', '关闭'); values = @('ctrl', 'alt', 'off'); default = 0 },
     @{ id = 3201; key = 'mode'; entries = @('任意字母后', '片段前', '片段后'); values = @('any', 'before', 'after'); default = 1 },
-    @{ id = 3202; key = 'scope'; entries = @('仅命中字母', '全部字母'); values = @('matched', 'all'); default = 0 }
+    @{ id = 3202; key = 'scope'; entries = @('仅命中字母', '全部字母'); values = @('matched', 'all'); default = 0 },
+    @{ id = 3203; key = 'hook'; entries = @('禁用', '普通权限', '高级权限'); values = @('off', 'normal', 'elevated'); default = 0 }
 )
 # Match WeaselUserDataPath(): REG_SZ RimeUserDir, otherwise %AppData%\Nova. Read only; no legacy locator DWORD fixtures.
 $userRoot = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Nova'
@@ -309,15 +304,7 @@ try {
     foreach ($setting in $settings) {
         Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, $setting.id), 0x147, 0, 0) -eq $setting.default) "Wrong manifest default: $($setting.key)"
     }
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 0) 'Hook should default to false.'
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3204), 0xF0, 0, 0) -eq 0) 'Elevated should default to false.'
-    # 两个开关联动：关普通钩子会同时清掉高权限勾选，且不弹 UAC、不起助手。
-    $hookBox = [NovaSettingsSmoke]::GetDlgItem($window, 3203)
-    $elevatedBox = [NovaSettingsSmoke]::GetDlgItem($window, 3204)
-    [void][NovaSettingsSmoke]::Send($hookBox, 0xF5, 0, 0)
-    [void][NovaSettingsSmoke]::Send($hookBox, 0xF5, 0, 0)
-    Assert-True ([NovaSettingsSmoke]::Send($elevatedBox, 0xF0, 0, 0) -eq 0) 'Turning the ordinary hook off must clear the elevated opt-in.'
-    Assert-True (@(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue).Count -eq 0) 'Turning the hook off must not start the helper.'
+    # 钩子权限是单个下拉，默认「禁用」；不要在这里选「高级权限」，那会真的弹 UAC。
     foreach ($setting in $settings) {
         $combo = [NovaSettingsSmoke]::GetDlgItem($window, $setting.id)
         for ($i = 0; $i -lt $setting.values.Count; $i++) {
@@ -326,24 +313,13 @@ try {
             Assert-Saved $setting.key $setting.values[$i]
         }
     }
-    $hook = [NovaSettingsSmoke]::GetDlgItem($window, 3203)
-    foreach ($value in @('true', 'false', 'true')) {
-        [void][NovaSettingsSmoke]::Send($hook, 0xF5, 0, 0) # BM_CLICK runs the real BS_AUTOCHECKBOX/BN_CLICKED path.
-        Assert-Saved 'hook' $value
-    }
     Close-Window $window
     $window = Open-PluginSettings
     foreach ($setting in $settings) {
         Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, $setting.id), 0x147, 0, 0) -eq ($setting.values.Count - 1)) "$($setting.key) did not persist after reopen."
         Assert-Saved $setting.key $setting.values[-1]
     }
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 1) 'Hook did not persist after reopen.'
-    Assert-Saved 'hook' 'true'
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3204), 0xF0, 0, 0) -eq 0) 'Elevated must stay false unless authorized.'
-    # 默认值不必落盘：没有这一行与写成 false 等价，只要求存在时必须是 false。
-    $tab = [string][char]9
-    $elevatedRows = @([IO.File]::ReadAllLines($settingsPath, [Text.Encoding]::UTF8) | Where-Object { $_.StartsWith('elevated' + $tab, [StringComparison]::Ordinal) })
-    Assert-True (@($elevatedRows | Where-Object { $_ -cne ('elevated' + $tab + 'false') }).Count -eq 0) 'Elevated row must be false when present.'
+    Assert-True (@(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue).Count -eq 0) 'Settings must not start the helper without authorization.'
     Close-Window $window
     $result.status = 'passed'
 } catch {
