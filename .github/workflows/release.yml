@@ -48,6 +48,10 @@ jobs:
           echo "vi_version=${VI_VER}" >> "$GITHUB_OUTPUT"
           echo "Building Nova Windows v${VER} (VI=${VI_VER})"
 
+      - name: Disable git autocrlf for patch compatibility
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - name: Checkout nova-windows
         uses: actions/checkout@v4
         with:
@@ -157,6 +161,10 @@ jobs:
       installer_artifact_id: ${{ steps.upload_installer.outputs.artifact-id }}
       installer_name: Nova-${{ needs.build-binaries.outputs.version }}-installer.exe
     steps:
+      - name: Disable git autocrlf for patch compatibility
+        shell: bash
+        run: git config --global core.autocrlf false
+
       - name: Checkout nova-windows
         uses: actions/checkout@v4
         with:
@@ -221,23 +229,37 @@ jobs:
         run: |
           set -euo pipefail
           # Ensure python3 resolves to actions/setup-python instead of the WindowsApps stub,
-          # and provide a shasum shim for scripts/fetch-model.sh on Windows Git Bash.
-          mkdir -p "$RUNNER_TEMP/pybin"
+          # and provide POSIX shims for shasum / unzip on Windows Git Bash (use cygpath so D: doesn't split PATH).
+          SHIM_DIR="$(cygpath -u "$RUNNER_TEMP")/pybin"
+          mkdir -p "$SHIM_DIR"
           PY_EXE="$(command -v python)"
-          printf '#!/bin/sh\nexec "%s" "$@"\n' "$PY_EXE" > "$RUNNER_TEMP/pybin/python3"
-          chmod +x "$RUNNER_TEMP/pybin/python3"
-          if ! command -v shasum >/dev/null 2>&1; then
-            cat > "$RUNNER_TEMP/pybin/shasum" <<'EOF'
+          printf '#!/bin/sh\nexec "%s" "$@"\n' "$PY_EXE" > "$SHIM_DIR/python3"
+          chmod +x "$SHIM_DIR/python3"
+          cat > "$SHIM_DIR/shasum" <<'EOF'
           #!/bin/sh
           if [ "${1:-}" = "-a" ] && [ "${2:-}" = "256" ]; then
             shift 2
           fi
           exec sha256sum "$@"
           EOF
-            chmod +x "$RUNNER_TEMP/pybin/shasum"
-          fi
-          export PATH="$RUNNER_TEMP/pybin:$PATH"
+          chmod +x "$SHIM_DIR/shasum"
+          cat > "$SHIM_DIR/unzip" <<'EOF'
+          #!/bin/sh
+          dest="."
+          archive=""
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -q|-o) shift ;;
+              -d) dest="$2"; shift 2 ;;
+              *) archive="$1"; shift ;;
+            esac
+          done
+          exec python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$archive" "$dest"
+          EOF
+          chmod +x "$SHIM_DIR/unzip"
+          export PATH="$SHIM_DIR:$PATH"
           python3 --version
+          command -v shasum unzip
 
           cd nova-macos
           bash scripts/wanxiang/setup-wanxiang.sh
