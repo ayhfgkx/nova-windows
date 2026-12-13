@@ -139,50 +139,54 @@ int Victim(const wchar_t* root) {
         written == sizeof(response), "victim_disarm_confirmation");
   return response == 1 ? 0 : 4;
 }
+int MediumIdentity() {
+  if (!HostedRunner()) return 36;
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 31;
+  DWORD bytes = 0; GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &bytes);
+  std::vector<BYTE> buffer(bytes);
+  const bool read = bytes && GetTokenInformation(token, TokenIntegrityLevel, buffer.data(), bytes, &bytes);
+  DWORD level = 0;
+  if (read) { auto sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buffer.data())->Label.Sid;
+    level = *GetSidSubAuthority(sid, static_cast<DWORD>(*GetSidSubAuthorityCount(sid) - 1)); }
+  TOKEN_ELEVATION elevation{}; DWORD elevation_bytes = 0;
+  const bool elevation_read = GetTokenInformation(token, TokenElevation, &elevation,
+      sizeof(elevation), &elevation_bytes) != FALSE;
+  CloseHandle(token);
+  if (!read) return 44;
+  if (level < SECURITY_MANDATORY_MEDIUM_RID || level >= SECURITY_MANDATORY_HIGH_RID) return 45;
+  if (!elevation_read) return 48;
+  if (elevation.TokenIsElevated) return 32;
+  if (!DefaultDesktop()) return 47;
+  return 0;
+}
 int MediumProbe(DWORD expected_pid) {
-  if (HostedRunner()) {
-    HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 31;
-    DWORD bytes = 0; GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &bytes);
-    std::vector<BYTE> buffer(bytes);
-    const bool read = bytes && GetTokenInformation(token, TokenIntegrityLevel, buffer.data(), bytes, &bytes);
-    DWORD level = 0;
-    if (read) { auto sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buffer.data())->Label.Sid;
-      level = *GetSidSubAuthority(sid, static_cast<DWORD>(*GetSidSubAuthorityCount(sid) - 1)); }
-    TOKEN_ELEVATION elevation{}; DWORD elevation_bytes = 0;
-    const bool elevation_read = GetTokenInformation(token, TokenElevation, &elevation,
-        sizeof(elevation), &elevation_bytes) != FALSE;
-    CloseHandle(token);
-    if (!read) return 44;
-    if (level < SECURITY_MANDATORY_MEDIUM_RID || level >= SECURITY_MANDATORY_HIGH_RID) return 45;
-    if (!elevation_read) return 48;
-    if (elevation.TokenIsElevated) return 32;
-    if (!DefaultDesktop()) return 47;
-    const HWND helper = kh::detail::HelperWindow();
-    HANDLE process = kh::detail::OpenHelper(helper);
-    if (!process) {
-      // Diagnose the existing production check only on failure. Never use this handle for RPC.
-      DWORD pid = 0;
-      if (!helper || !GetWindowThreadProcessId(helper, &pid)) return 37;
-      if (pid != expected_pid || !kh::detail::SameSession(pid)) return 38;
-      HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-      if (!query) return 39;
-      int reason = 33;
-      if (!kh::detail::Alive(query)) reason = 40;
-      else if (!kh::detail::InstalledImage(query, L"NovaKeyHookHost.exe")) reason = 41;
-      else if (!kh::detail::SameUser(query)) reason = 42;
-      else if (!kh::detail::Elevated(query)) reason = 43;
-      CloseHandle(query);
-      return reason;
-    }
-    const bool expected = GetProcessId(process) == expected_pid;
-    CloseHandle(process); if (!expected) return 34;
-    // Unknown request cannot arm or stop; actual pipe caller is the medium process.
-    const DWORD malformed = 0; LRESULT result = -1;
-    if (!kh::detail::Send(helper, nullptr, 0, &malformed, sizeof(malformed), 1000, &result)) return 46;
-    return result == 0 ? 0 : 35;
+  const int identity = MediumIdentity();
+  if (identity) return identity;
+  if (!expected_pid) return 34;
+  const HWND helper = kh::detail::HelperWindow();
+  HANDLE process = kh::detail::OpenHelper(helper);
+  if (!process) {
+    // Diagnose the existing production check only on failure. Never use this handle for RPC.
+    DWORD pid = 0;
+    if (!helper || !GetWindowThreadProcessId(helper, &pid)) return 37;
+    if (pid != expected_pid || !kh::detail::SameSession(pid)) return 38;
+    HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!query) return 39;
+    int reason = 33;
+    if (!kh::detail::Alive(query)) reason = 40;
+    else if (!kh::detail::InstalledImage(query, L"NovaKeyHookHost.exe")) reason = 41;
+    else if (!kh::detail::SameUser(query)) reason = 42;
+    else if (!kh::detail::Elevated(query)) reason = 43;
+    CloseHandle(query);
+    return reason;
   }
-  return 36;
+  const bool expected = GetProcessId(process) == expected_pid;
+  CloseHandle(process); if (!expected) return 34;
+  // Unknown request cannot arm or stop; actual pipe caller is the medium process.
+  const DWORD malformed = 0; LRESULT result = -1;
+  if (!kh::detail::Send(helper, nullptr, 0, &malformed, sizeof(malformed), 1000, &result)) return 46;
+  return result == 0 ? 0 : 35;
 }
 void ProbeMedium(DWORD helper_pid) {
   struct Handles { HANDLE current = nullptr, low = nullptr, process = nullptr, thread = nullptr;
@@ -193,7 +197,7 @@ void ProbeMedium(DWORD helper_pid) {
       if (thread) CloseHandle(thread); if (low) CloseHandle(low); if (current) CloseHandle(current);
       if (environment) FreeEnvironmentStringsW(environment); }
   } handles;
-  // The restricted handle keeps the rights needed for token creation and WithToken.
+  // The restricted token inherits the access rights of our own token handle.
   Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_PRIVILEGES |
         TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY, &handles.current) != FALSE,
         "open_admin_token_for_medium_probe");
@@ -208,12 +212,14 @@ void ProbeMedium(DWORD helper_pid) {
     }
     CloseHandle(linked.LinkedToken);
   }
-  if (!handles.low) {
+  const bool restricted_primary = !handles.low;
+  if (restricted_primary) {
     BYTE admin[SECURITY_MAX_SID_SIZE]{}; DWORD size = sizeof(admin);
     Check(CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, admin, &size) != FALSE,
           "restricted_medium_admin_sid");
     SID_AND_ATTRIBUTES disabled{admin, 0};
-    Check(CreateRestrictedToken(handles.current, DISABLE_MAX_PRIVILEGE, 1, &disabled, 0, nullptr,
+    // Hosted runners without a linked UAC token need a filtered standard-user token.
+    Check(CreateRestrictedToken(handles.current, LUA_TOKEN | DISABLE_MAX_PRIVILEGE, 1, &disabled, 0, nullptr,
           0, nullptr, &handles.low) != FALSE, "create_restricted_medium_token");
     SID_IDENTIFIER_AUTHORITY authority = SECURITY_MANDATORY_LABEL_AUTHORITY; PSID sid = nullptr;
     Check(AllocateAndInitializeSid(&authority, 1, SECURITY_MANDATORY_MEDIUM_RID, 0, 0, 0, 0, 0, 0, 0,
@@ -224,12 +230,15 @@ void ProbeMedium(DWORD helper_pid) {
     const DWORD set_error = set ? ERROR_SUCCESS : GetLastError();
     FreeSid(sid); Check(set, "set_real_medium_integrity", false, set_error); medium_source = "restricted-medium";
   }
-  // CreateProcessWithTokenW grants the selected user access to the inherited
-  // window station and desktop when lpDesktop is null.
-  spawn_api = "CreateProcessWithTokenW";
-  required_privilege = "SeImpersonatePrivilege";
+  TOKEN_ELEVATION filtered{};
+  Check(GetTokenInformation(handles.low, TokenElevation, &filtered, sizeof(filtered), &bytes) != FALSE,
+        "query_medium_primary_elevation");
+  Check(!filtered.TokenIsElevated, "medium_primary_not_elevated");
+  // AsUser accepts a restricted version of the caller's own primary token.
+  spawn_api = restricted_primary ? "CreateProcessAsUserW" : "CreateProcessWithTokenW";
+  required_privilege = restricted_primary ? "SeIncreaseQuotaPrivilege" : "SeImpersonatePrivilege";
   TOKEN_PRIVILEGES privileges{}; privileges.PrivilegeCount = 1;
-  Check(LookupPrivilegeValueW(nullptr, L"SeImpersonatePrivilege",
+  Check(LookupPrivilegeValueW(nullptr, restricted_primary ? L"SeIncreaseQuotaPrivilege" : L"SeImpersonatePrivilege",
         &privileges.Privileges[0].Luid) != FALSE, "resolve_medium_spawn_privilege");
   privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
   SetLastError(ERROR_SUCCESS);
@@ -238,7 +247,8 @@ void ProbeMedium(DWORD helper_pid) {
   privilege_enabled = adjusted != FALSE && privilege_enable_error != ERROR_NOT_ALL_ASSIGNED;
   Check(privilege_enabled, "enable_medium_spawn_privilege", false, privilege_enable_error);
   wchar_t self[MAX_PATH]{}; Check(GetModuleFileNameW(nullptr, self, MAX_PATH) != 0, "medium_fixture_path");
-  std::wstring command = L"\"" + std::wstring(self) + L"\" --medium-probe " + std::to_wstring(helper_pid);
+  std::wstring command = L"\"" + std::wstring(self) + L"\" ";
+  command += helper_pid ? L"--medium-probe " + std::to_wstring(helper_pid) : L"--medium-startup-child";
   STARTUPINFOW startup{}; startup.cb = sizeof(startup); PROCESS_INFORMATION child{};
   // The hosted runner already shares the installed helper's desktop. Do not
   // force a new connection to a different window station by name.
@@ -247,8 +257,11 @@ void ProbeMedium(DWORD helper_pid) {
   handles.environment = GetEnvironmentStringsW();
   Check(handles.environment != nullptr, "inherit_medium_probe_environment");
   const DWORD flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;
-  const BOOL spawned = CreateProcessWithTokenW(handles.low, 0, self, &command[0], flags,
-      handles.environment, nullptr, &startup, &child);
+  const BOOL spawned = restricted_primary
+      ? CreateProcessAsUserW(handles.low, self, &command[0], nullptr, nullptr, FALSE, flags,
+            handles.environment, nullptr, &startup, &child)
+      : CreateProcessWithTokenW(handles.low, 0, self, &command[0], flags, handles.environment,
+            nullptr, &startup, &child);
   spawn_error = spawned ? ERROR_SUCCESS : GetLastError();
   Check(spawned != FALSE, "spawn_real_medium_probe_or_fail_unavailable", false, spawn_error);
   handles.process = child.hProcess; handles.thread = child.hThread;
@@ -258,6 +271,10 @@ void ProbeMedium(DWORD helper_pid) {
     std::fprintf(stderr, "Medium child exit=%lu (0x%08lX)\n", medium_exit, medium_exit);
   }
   SetLastError(ERROR_SUCCESS);
+  if (!helper_pid) {
+    Check(medium_exit == 0, "medium_startup_and_identity");
+    return;
+  }
   Check(medium_exit == 0, "medium_integrity_verified_helper_identity_and_readonly_rpc");
   medium_verified = true;
 }
@@ -447,6 +464,18 @@ void Result(const char* status) {
 }
 int wmain(int argc, wchar_t** argv) {
   if (argc == 2 && !wcscmp(argv[1], L"--self-test")) return kh::RunSelfTest();
+  if (argc == 2 && !wcscmp(argv[1], L"--medium-startup-child")) return MediumIdentity();
+  if (argc == 2 && !wcscmp(argv[1], L"--medium-startup") && Hosted()) {
+    try {
+      ProbeMedium(0);
+      Result("startup-only");
+      return 0;
+    } catch (const std::exception& error) {
+      std::fprintf(stderr, "Medium startup failed: %s (Win32=%lu)\n", error.what(), failed_error);
+      Result("failed");
+      return 1;
+    }
+  }
   if (argc == 3 && !wcscmp(argv[1], L"--medium-probe"))
     return MediumProbe(static_cast<DWORD>(wcstoul(argv[2], nullptr, 10)));
   if (argc == 3 && !wcscmp(argv[1], L"--victim") && Hosted()) {
