@@ -320,6 +320,7 @@ const std::array<bool, 26>& WeaselTSF::_LetterJumpLetters() const {
 // Nova 最高优先级模式:把当前状态发布给低层钩子,并按需装/拆钩子。
 // 状态没变就直接返回(避免每次按键都去读注册表)。
 void WeaselTSF::_RefreshLetterJumpKeyHook() {
+  _RefreshLetterJumpElevatedHook();
   const auto& letters = _LetterJumpLetters();
   unsigned mask = 0;
   for (int index = 0; index < 26; ++index) {
@@ -328,7 +329,8 @@ void WeaselTSF::_RefreshLetterJumpKeyHook() {
   }
   LetterJumpHookState state;
   state.armed = _LetterJumpArmed() && (_novaKeyCapture.scope == 1 || mask != 0);
-  state.enabled = _novaKeyCapture.valid && _novaKeyCapture.hook;
+  state.enabled =
+      _novaKeyCapture.valid && _novaKeyCapture.hook && !_novaElevatedReady;
   state.configured = _novaKeyCapture.tsfModifier();
   state.scope = _novaKeyCapture.scope;
   state.candidateMask = mask;
@@ -347,9 +349,60 @@ void WeaselTSF::_RefreshLetterJumpKeyHook() {
                              state.candidateMask, state.enabled);
 }
 
+// Only the active foreground TSF context can publish elevated capture.
+void WeaselTSF::_RefreshLetterJumpElevatedHook() {
+  const bool wasReady = _novaElevatedReady;
+  const bool requested =
+      _novaKeyCapture.valid && _novaKeyCapture.hook && _novaKeyCapture.elevated;
+  if (!requested || _novaLetterJumpWindow == nullptr) {
+    if (_novaLetterJumpWindow != nullptr)
+      KillTimer(_novaLetterJumpWindow, nova::keyhookhost::kTimerId);
+    _novaElevatedHook.Close();
+    _NovaClearElevatedOwnedEdges();
+    _novaElevatedReady = false;
+    if (wasReady)
+      nova::trace::Composition("elevated_disarm", 0, 0);
+    return;
+  }
+  const HWND foreground = GetForegroundWindow();
+  DWORD process = 0;
+  GetWindowThreadProcessId(foreground, &process);
+  const bool armed = process == GetCurrentProcessId() && _LetterJumpArmed() &&
+                     _LetterJumpAuthorized(_novaLetterJumpContext);
+  _novaElevatedReady =
+      _novaElevatedHook.Update(_novaLetterJumpWindow, foreground, armed,
+                               _novaKeyCapture.tsfModifier(),
+                               _novaKeyCapture.scope, _novaKeyCapture.mask) &&
+      _novaElevatedHook.Ready();
+  if (!armed || !_novaElevatedReady)
+    _NovaClearElevatedOwnedEdges();
+  if (_novaElevatedReady != wasReady)
+    nova::trace::Composition(
+        _novaElevatedReady ? "elevated_ready" : "elevated_unavailable",
+        _novaKeyCapture.tsfModifier(),
+        nova::trace::LetterSetSize(_LetterJumpLetters()));
+  SetTimer(_novaLetterJumpWindow, nova::keyhookhost::kTimerId, 250, nullptr);
+}
+
 // 最高优先级模式:钩子吞掉了修饰键边沿时,把这条边沿登记给补注入状态机,
 // 这样"字母没命中"的路径会补一条完整的快捷键给应用。
 void WeaselTSF::_NovaNoteHookOwnedEdge() {
+  _novaElevatedHook.SyncOwnedEdges();
+  unsigned elevatedVk = 0;
+  bool elevatedUp = false, elevatedExtended = false;
+  while (
+      _novaElevatedHook.TakeOwnedEdge(elevatedVk, elevatedUp, elevatedExtended))
+    _NovaElevatedOwnedEdge(elevatedVk, elevatedUp, elevatedExtended);
+  // This UI-thread check also reclaims a release lost with a helper queue.
+  const unsigned modifierKeys[] = {VK_CONTROL, VK_LCONTROL, VK_RCONTROL,
+                                   VK_MENU,    VK_LMENU,    VK_RMENU};
+  for (std::size_t slot = 0; slot < 12; ++slot) {
+    if (_novaElevatedOwnedEdges[slot] &&
+        (GetAsyncKeyState(modifierKeys[slot / 2]) & 0x8000) == 0) {
+      _novaReinject.ClearOwnedEdge(slot);
+      _novaElevatedOwnedEdges[slot] = false;
+    }
+  }
   if (!nova::keyhook::OwnedEdgeMask().load(std::memory_order_relaxed))
     return;
   if (_novaReinject.OwnsAnyEdge())
@@ -385,14 +438,80 @@ void WeaselTSF::_NovaNoteHookOwnedEdge() {
       static_cast<std::size_t>(slot) * 2 + (extended ? 1 : 0), vk, extended);
 }
 
+void WeaselTSF::_NovaElevatedOwnedEdge(unsigned vk, bool up, bool extended) {
+  int index = -1;
+  switch (vk) {
+    case VK_CONTROL:
+      index = 0;
+      break;
+    case VK_LCONTROL:
+      index = 1;
+      break;
+    case VK_RCONTROL:
+      index = 2;
+      break;
+    case VK_MENU:
+      index = 3;
+      break;
+    case VK_LMENU:
+      index = 4;
+      break;
+    case VK_RMENU:
+      index = 5;
+      break;
+    default:
+      return;
+  }
+  const auto slot = static_cast<std::size_t>(index) * 2 + (extended ? 1 : 0);
+  if (up) {
+    if (_novaElevatedOwnedEdges[slot])
+      _novaReinject.ClearOwnedEdge(slot);
+    _novaElevatedOwnedEdges[slot] = false;
+  } else if (_novaKeyCapture.valid && _novaKeyCapture.hook &&
+             _novaKeyCapture.elevated && _LetterJumpArmed()) {
+    _novaReinject.NoteOwnedEdge(slot, vk, extended);
+    _novaElevatedOwnedEdges[slot] = true;
+  }
+}
+
+void WeaselTSF::_NovaClearElevatedOwnedEdges() {
+  for (std::size_t slot = 0; slot < 12; ++slot) {
+    if (_novaElevatedOwnedEdges[slot]) {
+      _novaReinject.ClearOwnedEdge(slot);
+      _novaElevatedOwnedEdges[slot] = false;
+    }
+  }
+}
+
 // 最高优先级模式:钩子的跳转请求经消息窗口回到 UI 线程。
 LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
                                                       UINT message,
                                                       WPARAM wParam,
                                                       LPARAM lParam) {
+  WeaselTSF* self =
+      reinterpret_cast<WeaselTSF*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (message == WM_TIMER && wParam == nova::keyhookhost::kTimerId) {
+    if (self != nullptr)
+      self->_RefreshLetterJumpKeyHook();
+    return 0;
+  }
+  if (message == nova::keyhookhost::kWakeMessage) {
+    if (self == nullptr)
+      return 0;
+    int letter = -1;
+    if (self->_novaElevatedHook.HandleMessage(message, wParam, lParam,
+                                              letter)) {
+      unsigned vk = 0;
+      bool up = false, extended = false;
+      while (self->_novaElevatedHook.TakeOwnedEdge(vk, up, extended))
+        self->_NovaElevatedOwnedEdge(vk, up, extended);
+      if (letter >= 0 && self->_novaKeyCapture.valid &&
+          self->_novaKeyCapture.hook && self->_novaKeyCapture.elevated)
+        self->_NovaLetterJumpChord(letter);
+    }
+    return 0;
+  }
   if (message == nova::keyhook::kJumpMessage) {
-    WeaselTSF* self =
-        reinterpret_cast<WeaselTSF*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (self != NULL)
       self->_NovaLetterJumpChord(static_cast<int>(wParam));
     return 0;
@@ -624,6 +743,7 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
     nova::trace::Decision("other", false, false, false);
     return false;
   }
+  _NovaNoteHookOwnedEdge();
   // Nova 补注入：输入法占住了修饰键边沿（应用没看到它的 down/up），而当前键
   // 不构成定位命中 —— 应用绝不能收到裸键，必须补一条完整的快捷键。
   const auto reinjectChord = [&](WPARAM key) -> bool {
@@ -670,11 +790,8 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
     return false;
   }
   const unsigned letter = static_cast<unsigned>(wParam - 'A');
-  // 最高优先级模式:钩子可能已经吞掉了修饰键边沿(这样对方就看不到这个修饰键,
-  // 不会因为条件变化重装钩子)。这时"字母没命中"必须由 TSF 层补注入整条快捷键,
-  // 否则应用会收到一个裸字母。
-  _NovaNoteHookOwnedEdge();
-  // 已被吞掉按下的「债务」多久算陈旧:同一次按下的两段在微秒级内到齐,
+  // Hook-owned edges were synchronized before both letter and non-letter
+  // misses. 已被吞掉按下的「债务」多久算陈旧:同一次按下的两段在微秒级内到齐,
   // 而人类再按一次至少隔几十毫秒。
   static constexpr unsigned long long kStaleDebtMs = 100;
   if (keyUp) {

@@ -31,8 +31,8 @@ class InstallerDataTests(unittest.TestCase):
             script.write_bytes(("@echo off" + chr(10) + "setlocal" + chr(10) + block +
                                 "echo %NOVA_APP_VERSION%" + chr(10)).replace(chr(10), chr(13) + chr(10)).encode("ascii"))
             for app, numeric, package, expected in (
-                (None, "1.0.6.1", "1.0.6.1-letter-cursor", "1.0.6.1"),
-                ("1.0.6", "1.0.6.1", "1.0.6.1-letter-cursor", "1.0.6"),
+                (None, "1.0.6.2", "1.0.6.2-letter-cursor", "1.0.6.2"),
+                ("1.0.6", "1.0.6.2", "1.0.6.2-letter-cursor", "1.0.6"),
                 (None, None, "1.0.6", "1.0.6"),
                 (None, None, None, "1.0.6"),
             ):
@@ -44,6 +44,21 @@ class InstallerDataTests(unittest.TestCase):
                 result = subprocess.run(["cmd.exe", "/d", "/c", str(script)], env=env,
                                         capture_output=True, text=True, check=True)
                 self.assertEqual(expected, result.stdout.strip())
+
+    def test_helper_build_and_installer_payload_contract(self):
+        build = (SOURCE.parent / "build.bat").read_text(encoding="utf-8")
+        pack = (SOURCE.parent / "pack.bat").read_text(encoding="utf-8")
+        package = (SOURCE.parent / "package-installer.ps1").read_text(encoding="utf-8")
+        smoke = (SOURCE.parent.parent / "tests" / "installer_smoke.ps1").read_text(encoding="utf-8")
+        nsi = (SOURCE.parent.parent.parent / "output" / "nova.nsi").read_text(encoding="utf-8")
+        self.assertIn("NovaKeyHookHost.exe", build)
+        self.assertIn("/std:c++17 /EHsc /utf-8 /MT /W4", build)
+        self.assertIn("user32.lib advapi32.lib shell32.lib", build)
+        self.assertIn("NovaKeyHookHost.exe", pack)
+        self.assertIn("NovaKeyHookHost.exe", package)
+        self.assertIn("NovaKeyHookHost.exe", smoke)
+        self.assertIn('!insertmacro SafeFile "NovaKeyHookHost.exe"', nsi)
+        self.assertEqual(2, nsi.count('/IM NovaKeyHookHost.exe'))
 
     def test_syllable_focus_patch_is_exact_and_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:

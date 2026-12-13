@@ -52,7 +52,7 @@ start "" "%~dp0NovaServer.exe"
 @echo off
 "%~dp0NovaServer.exe" /q
 '@ -replace "`r?`n", "`r`n" | Set-Content -LiteralPath "$output/stop_service.bat" -Encoding ascii
-    $binaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
+    $binaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'NovaKeyHookHost.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
     foreach ($name in $binaries + @('start_service.bat', 'stop_service.bat', 'WeaselLanguageProfile.ps1', 'LICENSE.txt')) {
         $file = Get-Item -LiteralPath (Join-Path $output $name)
         if ($file.PSIsContainer -or $file.Length -eq 0) { throw "Missing package input: $name" }

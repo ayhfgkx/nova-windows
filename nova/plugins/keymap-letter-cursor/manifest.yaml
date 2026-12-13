@@ -12,7 +12,8 @@ settings:
   modifier: {type: select, label: "修饰键", options: "ctrl:Ctrl|alt:Alt|off:关闭", default: "ctrl"}
   mode: {type: select, label: "定位方式", options: "any:任意字母后|before:片段前|after:片段后", default: "before"}
   scope: {type: select, label: "处理范围", options: "matched:仅命中字母|all:全部字母", default: "matched"}
-  hook: {type: bool, label: "启用普通窗口按键钩子", default: false, hint: "需要宿主导航桥支持；不支持提权窗口"}
+  hook: {type: bool, label: "启用普通窗口按键钩子", default: false, hint: "需要宿主导航桥支持"}
+  elevated: {type: bool, label: "捕获高权限热键", default: false, hint: "设置界面显式授权；输入时不弹 UAC；取消即关闭"}
 files:
-  README.md: eb925f663a0773e2807ec9d8f1d703f93d0f95eaadd1d7be216eb963cd264962
-  hook.lua: b752d94c92c7f1679fd427ee0bb4a4c78d29b83676aa18ff2bfafaa122540720
+  README.md: 5fe81d8edfa8b741792baecc7b65fb24fe44306ab7257fcc4da8006b88f7fd37
+  hook.lua: 8800c64c87472ec0c78f3487379392df6752750436b84ff71df9e4dd80fc1a5b

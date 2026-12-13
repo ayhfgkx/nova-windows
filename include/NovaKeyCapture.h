@@ -13,7 +13,7 @@ struct KeyCapture {
   unsigned scope = 0;
   unsigned mask = 0;
   bool hook = false;
-  // Parsed for protocol compatibility; Windows has no elevated capture support.
+  // Explicit opt-in; requires hook and a user-started elevated helper.
   bool elevated = false;
 
   unsigned tsfModifier() const {

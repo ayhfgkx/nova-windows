@@ -18,7 +18,8 @@ local function config()
     if not modifiers[modifier] or (mode ~= "any" and mode ~= "before" and mode ~= "after")
         or (scope ~= "matched" and scope ~= "all") then return nil end
     return { modifier = modifiers[modifier], mode = mode, scope = scope,
-        hook = settings.hook == true }
+        hook = settings.hook == true,
+        elevated = settings.hook == true and settings.elevated == true }
 end
 
 local function navigation(ctx)
@@ -66,10 +67,11 @@ return {
             end
         end
         trace("capture_requested", { modifier = options.modifier, mode = options.mode,
-            mask = mask, scope = options.scope == "all" and 1 or 0, hook = options.hook })
+            mask = mask, scope = options.scope == "all" and 1 or 0,
+            hook = options.hook, elevated = options.elevated })
         nova.capture_keys(ctx, {
             modifier = options.modifier, scope = options.scope == "all" and 1 or 0,
-            mask = mask, hook = options.hook, elevated = false,
+            mask = mask, hook = options.hook, elevated = options.elevated,
         })
         return nil
     end,

@@ -43,6 +43,7 @@ $receipt = [ordered]@{
     data_files_verified = 0
     native_binaries_verified = 0
     server_stop = 'not attempted'
+    helper_stop = 'not attempted'
     error = $null
     scope = 'Fresh silent installation, installed file SHA256 and HKLM32 registration. Actual application input UI is not tested. No logoff, restart or uninstall.'
 }
@@ -104,7 +105,7 @@ try {
     $dataRows = @($sources.data_files)
     $nativeRows = @($sources.native_binaries)
     if ($dataRows.Count -eq 0) { throw 'Build sources has no data_files.' }
-    $expectedBinaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
+    $expectedBinaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'NovaKeyHookHost.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
     if (@(Compare-Object $expectedBinaries @($nativeRows | ForEach-Object { $_.path })).Count -ne 0) {
         throw "Build sources native_binaries does not match the $($expectedBinaries.Count) required binaries."
     }
@@ -170,6 +171,10 @@ try {
                 if ($running.Path -ieq $server -and !$running.WaitForExit(30000)) { throw 'Installed NovaServer did not stop after /q.' }
             }
             $receipt.server_stop = 'NovaServer /q completed; no installed server process remains'
+            $helper = Join-Path $installedRoot 'NovaKeyHookHost.exe'
+            $helpers = @(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $helper })
+            if ($helpers.Count -ne 0) { throw 'Fresh installation unexpectedly started an elevated key helper.' }
+            $receipt.helper_stop = 'Fresh installation did not automatically start the opt-in elevated helper; helper lifecycle is tested separately'
         }
     } catch {
         $receipt.status = 'failed'

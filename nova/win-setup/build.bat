@@ -51,11 +51,12 @@ if exist "%LR%\dist\bin\rime_deployer.exe" copy /y "%LR%\dist\bin\rime_deployer.
 rem Build Tools has no MFC; the .rc files only need afxres.h for winres.h, so use a stub
 copy /y "%~dp0inc\afxres.h" "%W%\include\afxres.h" >nul || goto fail
 call :weasel64 || goto fail
+call :hookhost64 || goto fail
 
 echo [build] == weasel Win32
 call :weasel32 || goto fail
 
-for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe rime.dll) do (
+for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaKeyHookHost.exe WeaselSetup.exe rime.dll) do (
   if not exist "%W%\output\%%f" (echo [build] missing output\%%f & goto fail)
 )
 echo [build] BUILD_OK
@@ -84,6 +85,14 @@ set "LRF=%LR:\=/%"
 cmake -S "%LR%" -B "%LR%\build" -G Ninja -DCMAKE_BUILD_TYPE:STRING=Release "-DCMAKE_USER_MAKE_RULES_OVERRIDE:PATH=%LRF%/cmake/c_flag_overrides.cmake" "-DCMAKE_USER_MAKE_RULES_OVERRIDE_CXX:PATH=%LRF%/cmake/cxx_flag_overrides.cmake" -DCMAKE_EXE_LINKER_FLAGS_INIT:STRING=-llibcmt -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_STATIC=ON -DBUILD_SHARED_LIBS=ON -DBUILD_TEST=OFF -DENABLE_LOGGING=ON "-DCMAKE_PREFIX_PATH:PATH=%LRF%" "-DCMAKE_INSTALL_PREFIX:PATH=%LRF%/dist" "-DNOVA_GGML_DIR:PATH=%R:\=/%/ggml-install" > "%R%\build-librime.log" 2>&1 || (type "%R%\build-librime.log" & exit /b 1)
 cmake --build "%LR%\build" --target install -j 8 >> "%R%\build-librime.log" 2>&1 || (type "%R%\build-librime.log" & exit /b 1)
 findstr /c:"rime_plugins_modules: lua;nova_lm;octagram" "%R%\build-librime.log" >nul || (echo [build] librime plugins missing, see build-librime.log & exit /b 1)
+endlocal
+exit /b 0
+
+:hookhost64
+setlocal
+call "%VCVARS%" x64 >nul || exit /b 1
+cd /d "%W%"
+cl /nologo /std:c++17 /EHsc /utf-8 /MT /W4 /Iinclude nova/hookhost/hook_host.cpp /Fe:output\NovaKeyHookHost.exe /link user32.lib advapi32.lib shell32.lib || exit /b 1
 endlocal
 exit /b 0
 
