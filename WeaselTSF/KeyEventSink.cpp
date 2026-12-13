@@ -353,7 +353,17 @@ void WeaselTSF::_RefreshLetterJumpKeyHook() {
 // 最高优先级模式:钩子吞掉了修饰键边沿时,把这条边沿登记给补注入状态机,
 // 这样"字母没命中"的路径会补一条完整的快捷键给应用。
 void WeaselTSF::_NovaNoteHookOwnedEdge() {
-  if (!nova::keyhook::OwnedEdgeMask().load(std::memory_order_relaxed))
+  const unsigned owned =
+      nova::keyhook::OwnedEdgeMask().load(std::memory_order_relaxed);
+  // 钩子已经放开的修饰键：把补注入里对应的占位一起清掉。否则这笔��记会一直
+  // 挂着，应用就再也收不到那个修饰键的抬起（表现为修饰键"卡住")。
+  for (std::size_t slot = 0; slot < 12; ++slot) {
+    const unsigned group =
+        (slot / 2) < 3 ? nova::keyhook::kCtrl : nova::keyhook::kAlt;
+    if ((owned & group) == 0)
+      _novaReinject.ClearOwnedEdge(slot);
+  }
+  if (!owned)
     return;
   if (_novaReinject.OwnsAnyEdge())
     return;
