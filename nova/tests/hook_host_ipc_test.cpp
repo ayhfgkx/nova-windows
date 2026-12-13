@@ -157,6 +157,9 @@ int MediumIdentity() {
   if (level < SECURITY_MANDATORY_MEDIUM_RID || level >= SECURITY_MANDATORY_HIGH_RID) return 45;
   if (!elevation_read) return 48;
   if (elevation.TokenIsElevated) return 32;
+  // Delay-load USER32 so initialization failures have a child-side Win32 error.
+  if (!LoadLibraryExW(L"user32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))
+    return static_cast<int>(0x10000u + GetLastError());
   if (!DefaultDesktop()) return 47;
   return 0;
 }
@@ -253,6 +256,12 @@ void ProbeMedium(DWORD helper_pid) {
   // The hosted runner already shares the installed helper's desktop. Do not
   // force a new connection to a different window station by name.
   Check(DefaultDesktop(), "medium_parent_on_default_desktop");
+  if (!helper_pid) {
+    wchar_t station[128]{}; DWORD size = 0;
+    Check(GetUserObjectInformationW(GetProcessWindowStation(), UOI_NAME, station,
+                                   sizeof(station), &size) != FALSE, "parent_window_station");
+    std::fprintf(stderr, "Medium startup station=%ls desktop=Default\n", station);
+  }
   startup.lpDesktop = nullptr;
   handles.environment = GetEnvironmentStringsW();
   Check(handles.environment != nullptr, "inherit_medium_probe_environment");
@@ -269,6 +278,8 @@ void ProbeMedium(DWORD helper_pid) {
   Check(GetExitCodeProcess(handles.process, &medium_exit) != FALSE, "get_medium_probe_exit_code");
   if (medium_exit != 0) {
     std::fprintf(stderr, "Medium child exit=%lu (0x%08lX)\n", medium_exit, medium_exit);
+    if (medium_exit >= 0x10000 && medium_exit < 0x20000)
+      std::fprintf(stderr, "Medium child USER32 load Win32=%lu\n", medium_exit - 0x10000);
   }
   SetLastError(ERROR_SUCCESS);
   if (!helper_pid) {

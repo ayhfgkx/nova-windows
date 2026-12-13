@@ -53,7 +53,7 @@ $result = [ordered]@{
     cleanup = 'not-started'
 }
 try {
-    $compileArgs = @('/nologo', '/std:c++17', '/EHsc', '/W4', '/WX', '/utf-8', "/I$repo/include", "/Fo$objectPath", "/Fe$fixturePath", (Join-Path $PSScriptRoot 'hook_host_ipc_test.cpp'), 'user32.lib', 'advapi32.lib', 'shell32.lib', 'gdi32.lib')
+    $compileArgs = @('/nologo', '/std:c++17', '/EHsc', '/W4', '/WX', '/utf-8', "/I$repo/include", "/Fo$objectPath", "/Fe$fixturePath", (Join-Path $PSScriptRoot 'hook_host_ipc_test.cpp'), 'user32.lib', 'advapi32.lib', 'shell32.lib', 'gdi32.lib', 'delayimp.lib', '/link', '/DELAYLOAD:user32.dll')
     & $compiler @compileArgs
     if ($LASTEXITCODE -ne 0) { throw 'IPC fixture compilation failed.' }
     $result.fixture_sha256 = (Get-FileHash -LiteralPath $fixturePath -Algorithm SHA256).Hash

@@ -72,6 +72,10 @@ class MediumProbeContracts(unittest.TestCase):
         self.assertIn('Check(DefaultDesktop(), "medium_parent_on_default_desktop")', PROBE)
         self.assertIn('startup.lpDesktop = nullptr;', PROBE)
         self.assertNotIn('winsta0', PROBE.lower())
+        root = Path(__file__).resolve().parents[2]
+        for script in ('nova/tests/run_hook_host_ipc_smoke.ps1', '.github/workflows/nova-installer.yml'):
+            self.assertIn('/DELAYLOAD:user32.dll', (root / script).read_text(encoding='utf-8'))
+        self.assertIn('LoadLibraryExW(L"user32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)', IDENTITY)
         self.assertIn('if (!DefaultDesktop()) return 47;', IDENTITY)
         self.assertIn('kh::detail::OpenHelper(helper)', MEDIUM)
         self.assertNotIn('SetUserObjectSecurity', SOURCE)
