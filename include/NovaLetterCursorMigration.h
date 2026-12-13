@@ -64,8 +64,18 @@ inline LetterCursorMigrationResult MergeLegacyLetterCursorSettings(
   // Hook.
   const auto hook = legacy.hook ? legacy.hook : legacy.priority;
   if (hook && *hook <= 1)
-    insert("hook", *hook == 0 ? "false" : "true");
-  // Priority never implies elevated capture: Windows does not support it yet.
+    insert("hook", *hook == 0 ? "off" : "normal");
+  // 旧版本把 hook 存成布尔字符串；三态下拉只认 off/normal/elevated，这里就地归一。
+  const auto hook_value = result.values.find("hook");
+  if (hook_value != result.values.end()) {
+    if (hook_value->second == "true") {
+      hook_value->second = "normal";
+      result.changed = true;
+    } else if (hook_value->second == "false") {
+      hook_value->second = "off";
+      result.changed = true;
+    }
+  }
   return result;
 }
 

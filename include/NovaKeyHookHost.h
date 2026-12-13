@@ -695,7 +695,9 @@ inline bool LaunchElevatedHost(HWND owner) {
     return false;
   bool ready = false;
   const DWORD started = GetTickCount();
-  while (GetTickCount() - started < 5000) {
+  // 首次冷启动 + 杀软扫描常常超过 5 秒，超时直接把刚授权成功的助手杀掉会让
+  // 用户看到"已授权但没生效"。放宽到 15 秒，且杀之前再确认一次。
+  while (GetTickCount() - started < 15000) {
     if (HostResponding(owner)) {
       ready = true;
       break;
@@ -706,6 +708,9 @@ inline bool LaunchElevatedHost(HWND owner) {
       Sleep(50);
   }
   // Only terminate the exact child started by this failed explicit request.
+  // 结束之前再确认一次：UAC 刚通过时助手可能刚好进入响应状态。
+  if (!ready)
+    ready = HostResponding(owner);
   if (info.hProcess) {
     if (!ready && WaitForSingleObject(info.hProcess, 0) == WAIT_TIMEOUT)
       TerminateProcess(info.hProcess, ERROR_TIMEOUT);

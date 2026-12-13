@@ -767,6 +767,8 @@ bool save_single_setting(const std::string& plugin_id,
         vals[key] = previous_value;
         np::save_plugin_settings(user_root, plugin_id, vals);
         nova::bump_plugins_gen();
+        set_status(L"管理员授权失败：助手没有启动或 15 秒内未就绪，已保留原设置。",
+                   true);
         return false;
       }
     } else {
@@ -852,6 +854,16 @@ void rebuild_setting_ctrls(const np::Plugin* p) {
       sc.hint_lbl = create_ctrl(L"STATIC", w(spec.hint).c_str(), SS_LEFT | SS_NOPREFIX);
     }
     g->setting_ctrls.push_back(sc);
+  }
+  // 配置是高级权限、但助手没在跑（重启/崩溃/被杀）时补一次拉起：否则界面
+  // 显示"高级权限"却永远不生效，而且重选同一项不会再发通知。
+  if (p->id == "keymap-letter-cursor") {
+    const auto hook = saved.find("hook");
+    if (hook != saved.end() && hook->second == "elevated" &&
+        !nova::keyhookhost::HostResponding(g->hwnd) &&
+        !nova::keyhookhost::LaunchElevatedHost(g->hwnd))
+      set_status(L"已配置高级权限，但管理员助手没有运行；请重新选择一次以重新授权。",
+                 true);
   }
 }
 
@@ -2448,8 +2460,21 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (sc.spec.type == "select" && code == CBN_SELCHANGE) {
           const int sel = static_cast<int>(SendMessageW(sc.control, CB_GETCURSEL, 0, 0));
           if (sel >= 0 && static_cast<size_t>(sel) < sc.spec.options.size()) {
-            save_single_setting(g->settings_plugin_id, sc.spec.key,
-                                sc.spec.options[sel].value, true);
+            if (!save_single_setting(g->settings_plugin_id, sc.spec.key,
+                                     sc.spec.options[sel].value, true)) {
+              // 保存失败（例如管理员授权没拿到）时把下拉拉回磁盘上的真实值，
+              // 否则界面会显示一个并未生效的值。
+              const auto saved = np::load_plugin_settings(
+                  WeaselUserDataPath(), g->settings_plugin_id);
+              const auto it = saved.find(sc.spec.key);
+              const std::string actual =
+                  it != saved.end() ? it->second : sc.spec.default_value;
+              int index = -1;
+              for (size_t i = 0; i < sc.spec.options.size(); ++i)
+                if (sc.spec.options[i].value == actual)
+                  index = static_cast<int>(i);
+              SendMessageW(sc.control, CB_SETCURSEL, index, 0);
+            }
           }
           return 0;
         }
