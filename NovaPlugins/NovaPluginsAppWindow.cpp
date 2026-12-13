@@ -766,6 +766,20 @@ bool set_elevated_helper(bool enable) {
     CloseHandle(info.hProcess);
   return true;
 }
+// 联动改写了另一个开关的值，界面要跟着刷新，否则勾选状态和实际设置不一致。
+void sync_letter_cursor_checks() {
+  if (!g || g->setting_ctrls.empty())
+    return;
+  const auto saved = np::load_plugin_settings(WeaselUserDataPath(),
+                                              "keymap-letter-cursor");
+  for (auto& control : g->setting_ctrls) {
+    if (control.spec.type != "bool")
+      continue;
+    const auto it = saved.find(control.spec.key);
+    const bool on = it != saved.end() && it->second == "true";
+    Button_SetCheck(control.control, on ? BST_CHECKED : BST_UNCHECKED);
+  }
+}
 bool save_single_setting(const std::string& plugin_id,
                          const std::string& key,
                          const std::string& val,
@@ -777,17 +791,14 @@ bool save_single_setting(const std::string& plugin_id,
     set_status(L"设置保存失败，请检查用户目录的写入权限。", true);
     return false;
   }
-  // 高权限开关：勾选即请求 UAC 启动助手，取消即请它退出。
-  // 助手只在普通钩子接管时才起作用，所以没开钩子就不该弹 UAC。
-  if (plugin_id == "keymap-letter-cursor" && key == "elevated" &&
-      val == "true") {
-    const auto hook = vals.find("hook");
-    if (hook == vals.end() || hook->second != "true") {
-      vals[key] = "false";
-      np::save_plugin_settings(user_root, plugin_id, vals);
-      nova::bump_plugins_gen();
-      set_status(L"请先启用普通窗口钩子，再授权高权限钩子。", true);
-      return false;
+  // 两个开关联动：高权限钩子以普通钩子为前提，所以勾高权限会顺带启用普通钩子，
+  // 关普通钩子会同时关掉高权限并让助手退出。
+  if (plugin_id == "keymap-letter-cursor") {
+    if (key == "elevated" && val == "true")
+      vals["hook"] = "true";
+    else if (key == "hook" && val == "false") {
+      vals["elevated"] = "false";
+      nova::elevated::RequestStop();
     }
   }
   if (plugin_id == "keymap-letter-cursor" && key == "elevated" &&
@@ -800,6 +811,9 @@ bool save_single_setting(const std::string& plugin_id,
   nova::bump_plugins_gen();
   if (notify)
     notify_server();
+  if (plugin_id == "keymap-letter-cursor" &&
+      (key == "hook" || key == "elevated"))
+    sync_letter_cursor_checks();
   return true;
 }
 

@@ -311,12 +311,13 @@ try {
     }
     Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 0) 'Hook should default to false.'
     Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3204), 0xF0, 0, 0) -eq 0) 'Elevated should default to false.'
-    # 没开普通钩子就授权高权限：必须回滚，且不得启动助手、不得弹 UAC。
-    $elevated = [NovaSettingsSmoke]::GetDlgItem($window, 3204)
-    [void][NovaSettingsSmoke]::Send($elevated, 0xF5, 0, 0)
-    Assert-True ([NovaSettingsSmoke]::Send($elevated, 0xF0, 0, 0) -eq 0) 'Elevated must roll back without the ordinary hook.'
-    Assert-True ([NovaSettingsSmoke]::Text([NovaSettingsSmoke]::GetDlgItem($window, 3031)) -ceq '请先启用普通窗口钩子，再授权高权限钩子。') 'Missing prerequisite rejection status.'
-    Assert-True (@(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue).Count -eq 0) 'Rejection must not start the helper.'
+    # 两个开关联动：关普通钩子会同时清掉高权限勾选，且不弹 UAC、不起助手。
+    $hookBox = [NovaSettingsSmoke]::GetDlgItem($window, 3203)
+    $elevatedBox = [NovaSettingsSmoke]::GetDlgItem($window, 3204)
+    [void][NovaSettingsSmoke]::Send($hookBox, 0xF5, 0, 0)
+    [void][NovaSettingsSmoke]::Send($hookBox, 0xF5, 0, 0)
+    Assert-True ([NovaSettingsSmoke]::Send($elevatedBox, 0xF0, 0, 0) -eq 0) 'Turning the ordinary hook off must clear the elevated opt-in.'
+    Assert-True (@(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue).Count -eq 0) 'Turning the hook off must not start the helper.'
     foreach ($setting in $settings) {
         $combo = [NovaSettingsSmoke]::GetDlgItem($window, $setting.id)
         for ($i = 0; $i -lt $setting.values.Count; $i++) {

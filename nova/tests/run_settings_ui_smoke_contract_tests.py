@@ -95,7 +95,7 @@ class SettingsSmokeContracts(unittest.TestCase):
             self.assertIn(field, SOURCE)
         for assertion in ("Wrong manifest default:", "Hook should default to false.",
                           "Elevated should default to false.",
-                          "Elevated must roll back without the ordinary hook.",
+                          "Turning the ordinary hook off must clear the elevated opt-in.",
                           "Elevated must stay false unless authorized.",
                           "did not persist after reopen."):
             self.assertIn(assertion, SOURCE)
