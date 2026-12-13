@@ -617,9 +617,12 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
         wParam == VK_RMENU || (wParam == VK_MENU && modifierExtended);
     const bool altGrChord = rightAlt && (physical & nova::tsf::kControl) != 0;
     const unsigned physicalWithKey = physical | modifierGroup;
+    // 钩子已经接管输入时，这条修饰键边沿归钩子所有。两层都吞会让后续字母
+    // 读到 physical=0 而漏成裸字母，所以备用捕获只在钩子未启用时生效。
     const bool owned = !altGrChord && (configured & modifierGroup) != 0 &&
                        (physicalWithKey & ~configured) == 0 &&
-                       _LetterJumpArmed();
+                       _LetterJumpArmed() &&
+                       !_novaLetterJumpHookState.enabled;
     judged = true;
     bypass = owned;
     if (owned) {

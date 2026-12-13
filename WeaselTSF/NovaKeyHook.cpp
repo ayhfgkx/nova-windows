@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include <NovaKeyHook.h>
+#include <NovaLetterJumpTrace.h>
 
 // 最高优先级模式的低层键盘钩子(最终形态)。
 //
@@ -183,12 +184,20 @@ void InstallOnHookThread() {
     return;
   HMODULE module = nullptr;
   if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                          reinterpret_cast<LPCWSTR>(&HookProc), &module))
+                          reinterpret_cast<LPCWSTR>(&HookProc), &module)) {
+    nova::trace::Composition("hook_module_fail",
+                             static_cast<unsigned>(GetLastError()), 0);
     return;
+  }
   HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, HookProc, module, 0);
-  if (hook == nullptr)
+  if (hook == nullptr) {
+    // 装不上时必须能在 trace 里看见:否则只能靠"按键没被吞"反推。
+    nova::trace::Composition("hook_install_fail",
+                             static_cast<unsigned>(GetLastError()), 0);
     return;
+  }
   g_hook = hook;
+  nova::trace::Composition("hook_install_ok", 0, 0);
 }
 
 // 先卸再装:低层钩子按安装顺序的逆序调用,重装一次才能抢回链首;对同一个
