@@ -782,6 +782,46 @@ void WeaselTSF::_UpdateComposition(com_ptr<ITfContext> pContext,
   _async_edit = !!(hr == TF_S_ASYNC);
 }
 
+// 把离开输入框时取到的暂存文字写进文档（nova-windows#45）：有组字就替换组字区的文字
+// （清掉下划线等显示属性），没有或写不进去就插在光标处。光标停在文字末尾。不结束组字。
+static bool NovaWriteCommit(TfEditCookie ec,
+                            ITfContext* pContext,
+                            ITfComposition* pComposition,
+                            const std::wstring& text) {
+  if (!pContext)
+    return false;
+  com_ptr<ITfRange> pRange;
+  if (pComposition && SUCCEEDED(pComposition->GetRange(&pRange)) && pRange) {
+    com_ptr<ITfProperty> pDisplayAttribute;
+    if (SUCCEEDED(
+            pContext->GetProperty(GUID_PROP_ATTRIBUTE, &pDisplayAttribute)) &&
+        pDisplayAttribute)
+      pDisplayAttribute->Clear(ec, pRange);
+    if (FAILED(pRange->SetText(ec, 0, text.c_str(),
+                               static_cast<LONG>(text.length()))))
+      pRange.Release();
+  } else {
+    pRange.Release();
+  }
+  if (!pRange) {
+    com_ptr<ITfInsertAtSelection> pInsertAtSelection;
+    if (pContext->QueryInterface(IID_ITfInsertAtSelection,
+                                 (LPVOID*)&pInsertAtSelection) != S_OK ||
+        !pInsertAtSelection ||
+        FAILED(pInsertAtSelection->InsertTextAtSelection(
+            ec, 0, text.c_str(), static_cast<LONG>(text.length()), &pRange)) ||
+        !pRange)
+      return false;
+  }
+  pRange->Collapse(ec, TF_ANCHOR_END);
+  TF_SELECTION tfSelection;
+  tfSelection.range = pRange;
+  tfSelection.style.ase = TF_AE_NONE;
+  tfSelection.style.fInterimChar = FALSE;
+  pContext->SetSelection(ec, 1, &tfSelection);
+  return true;
+}
+
 /* Composition State */
 STDMETHODIMP WeaselTSF::OnCompositionTerminated(TfEditCookie ecWrite,
                                                 ITfComposition* pComposition) {
@@ -808,8 +848,19 @@ STDMETHODIMP WeaselTSF::OnCompositionTerminated(TfEditCookie ecWrite,
         ((::GetAsyncKeyState(VK_LBUTTON) | ::GetAsyncKeyState(VK_RBUTTON)) &
          0x8001) != 0;
     _FinalizeComposition();
-    if (_inlinePreedit || mouseClicked)
+    if (_inlinePreedit || mouseClicked) {
+      // 标点暂存：宿主自己结束了组字（WPF、Excel 换输入框，内嵌预编辑时切走）。
+      // 先把暂存的前文和打的字母写进刚结束的组字区，和 _LeaveComposition 一样
+      // （nova-windows#45）；没有暂存时照旧中止。宿主在打字中途自动关掉空组字
+      // （非内嵌、没点鼠标）不走这里，暂存不会被提前上屏。
+      std::wstring commit;
+      if (_pEditSessionContext && _TakePendingCommit(commit)) {
+        NovaWriteCommit(ecWrite, _pEditSessionContext, pComposition, commit);
+        _FinishLeave();
+        return S_OK;
+      }
       _AbortComposition(false);
+    }
     return S_OK;
   }
 
@@ -841,6 +892,86 @@ void WeaselTSF::_AbortComposition(bool clear) {
     // End the candidate UI even when the composition pointer is already gone.
     _cand->EndUI();
   }
+  _committed = TRUE;
+  _cand->Destroy();
+}
+
+// 离开输入框时把标点暂存的文字写进原输入框（nova-windows#45）。
+// 不读成员 _pComposition：发起前已经放掉了组字的所有权，这里用发起时的组字。
+// 宿主已经关掉了组字（非内嵌预编辑时空组字会被自动关）就在光标处插入。
+class CCommitOnLeaveEditSession : public CEditSession {
+ public:
+  CCommitOnLeaveEditSession(com_ptr<WeaselTSF> pTextService,
+                            com_ptr<ITfContext> pContext,
+                            com_ptr<ITfComposition> pComposition,
+                            const std::wstring& text)
+      : CEditSession(pTextService, pContext),
+        _pComposition(pComposition),
+        _text(text) {}
+
+  /* ITfEditSession */
+  STDMETHODIMP DoEditSession(TfEditCookie ec);
+
+ private:
+  com_ptr<ITfComposition> _pComposition;
+  std::wstring _text;
+};
+
+STDMETHODIMP CCommitOnLeaveEditSession::DoEditSession(TfEditCookie ec) {
+  if (!_pContext)
+    return E_FAIL;
+  NovaWriteCommit(ec, _pContext, _pComposition, _text);
+  if (_pComposition)
+    _pComposition->EndComposition(ec);
+  return S_OK;
+}
+
+// 离开输入框（失焦、切到别的文档）时调用。有标点暂存时，服务端把暂存的前文和
+// 打的字母作为 commit 返回，写进原输入框，和 macOS 的 commitComposition 一样
+// （nova-windows#45）；没有暂存时照旧清空组字。
+// - 应答立刻解析：edit session 可能异步晚执行，那时应答缓冲已经换成后面请求的。
+// - 看 _status.composing 而不只看 _pComposition：非内嵌预编辑时宿主会自动关掉
+//   空组字，这时服务端仍在组字、暂存也还在。
+// - 发起后马上放掉组字的所有权：Alt+Tab 会接连触发 ThreadMgr 和 KeyEventSink 的
+//   OnSetFocus，第二次进来看到「不在组字」，不会把刚写进去的文字清掉；
+//   EndComposition 引起的 OnCompositionTerminated 也认得出不是外部中止。
+void WeaselTSF::_LeaveComposition() {
+  std::wstring commit;
+  if ((_status.composing || _IsComposing()) && _pEditSessionContext &&
+      _TakePendingCommit(commit)) {
+    com_ptr<ITfComposition> pComposition = _pComposition;
+    _FinalizeComposition();
+    CCommitOnLeaveEditSession* pEditSession = new CCommitOnLeaveEditSession(
+        this, _pEditSessionContext, pComposition, commit);
+    if (pEditSession) {
+      HRESULT hr;
+      _pEditSessionContext->RequestEditSession(
+          _tfClientId, pEditSession, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE,
+          &hr);
+      pEditSession->Release();
+    }
+    _FinishLeave();
+    return;
+  }
+  _AbortComposition();
+}
+
+// 有标点暂存时让服务端交出暂存的前文和打的字母（同时清空组字），立刻解析出来。
+// 没有暂存返回 false，服务端什么都没动。
+bool WeaselTSF::_TakePendingCommit(std::wstring& commit) {
+  commit.clear();
+  if (!m_client.NovaAction(weasel::NOVA_ACT_COMMIT_PENDING, 0))
+    return false;
+  weasel::ResponseParser parser(&commit, nullptr, &_status);
+  return m_client.GetResponseData(std::ref(parser)) && !commit.empty();
+}
+
+// 暂存文字已经交给文档以后收尾：只关面板、记状态，不再动文档和服务端。
+void WeaselTSF::_FinishLeave() {
+  _hasPendingUI = false;
+  _pendingUIContext.reset();
+  _status.composing = false;
+  _cand->EndUI();
   _committed = TRUE;
   _cand->Destroy();
 }

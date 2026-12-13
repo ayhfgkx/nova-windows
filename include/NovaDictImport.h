@@ -331,9 +331,24 @@ inline std::string make_plugin_id(const std::string& stem) {
     ascii.erase(ascii.begin());
   while (!ascii.empty() && (ascii.back() == '-' || ascii.back() == '_'))
     ascii.pop_back();
+  const std::string hash = sha256(stem).substr(0, 8);
   if (ascii.empty())
-    return "dict-" + sha256(stem).substr(0, 8);
+    return "dict-" + hash;
   std::string id = (ascii.rfind("dict-", 0) == 0) ? ascii : ("dict-" + ascii);
+  // 文件名里有中文等非 ASCII 字符时，只留 ASCII 会撞（化学2026、医学2026 都是
+  // dict-2026，后导入的把前一个覆盖掉，nova-windows#38）。后面加文件名的 hash：
+  // 不同文件名 ID 不同，同一个文件名重新导入仍是同一个 ID（更新原词库）。
+  // 纯 ASCII 的文件名不变。和 nova-macos DictImporter.swift 一致。
+  const bool non_ascii = std::any_of(stem.begin(), stem.end(), [](char c) {
+    return static_cast<unsigned char>(c) >= 0x80;
+  });
+  if (non_ascii) {
+    if (id.size() > 64 - 9)
+      id.resize(64 - 9);
+    while (!id.empty() && (id.back() == '-' || id.back() == '_'))
+      id.pop_back();
+    return id + "-" + hash;
+  }
   if (id.size() > 64)
     id.resize(64);
   return id;

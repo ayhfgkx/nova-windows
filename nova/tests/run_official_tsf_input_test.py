@@ -10,7 +10,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "bf28279dbc2d22ad2af0d359e820367a8be47669"  # Reviewed latest upstream, including format-only changes.
+BASE = "2b5859d49cb65b7dcb2f3db5a4c54776d6c47627"  # Reviewed pending-focus fix; ordinary callbacks remain unchanged.
 NAMES = ("OnTestKeyDown", "OnKeyDown", "OnTestKeyUp", "OnKeyUp")
 
 

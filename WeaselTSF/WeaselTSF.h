@@ -171,6 +171,9 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _FlushPendingUI();
   void _FinalizeComposition();
   void _AbortComposition(bool clear = true);
+  void _LeaveComposition();
+  bool _TakePendingCommit(std::wstring& commit);
+  void _FinishLeave();
 
   /* Language bar */
   HWND _GetFocusedContextWindow();

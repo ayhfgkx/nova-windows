@@ -203,6 +203,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   // 的 SquirrelInputController 一致。按下时刻为 0 表示这次左 Shift 没被 Nova
   // 接管。
   bool _NovaQuanpinComposing(RimeSessionId session_id);
+  void _NovaTakeTyped(RimeSessionId session_id);
   bool _NovaLeftShift(const weasel::KeyEvent& keyEvent,
                       RimeSessionId session_id);
   ULONGLONG m_nova_lshift_time = 0;

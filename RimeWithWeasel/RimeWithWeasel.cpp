@@ -388,6 +388,26 @@ bool RimeWithWeaselHandler::_NovaQuanpinComposing(RimeSessionId session_id) {
          !rime_api->get_option(session_id, "ascii_mode");
 }
 
+// 把标点暂存的前文和用户打的字母（全拼是 nova_qp_raw，不是引擎里的双拼码）放进
+// m_nova_pending_commit，再清空组字；下一次 _Respond 把它作为 commit 发给前端。
+void RimeWithWeaselHandler::_NovaTakeTyped(RimeSessionId session_id) {
+  char raw[4096] = {0};
+  std::string text;
+  if (rime_api->get_property(session_id, "nova_qp_raw", raw, sizeof(raw)) &&
+      raw[sizeof(raw) - 1] == 0)
+    text = raw;
+  if (text.empty()) {
+    const char* input = rime_api->get_input(session_id);
+    if (input)
+      text = input;
+  }
+  std::wstring pending;
+  if (NovaProperty(session_id, "nova_pending_prefix", 4096, pending))
+    m_nova_pending_commit += wtou8(pending);
+  m_nova_pending_commit += text;
+  rime_api->clear_composition(session_id);
+}
+
 // 返回 true 表示这个键由 Nova 处理完了，不再交给 rime。
 // 只接管左 Shift；右 Shift 仍走 ascii_composer 的 commit_text。
 // 按住超过 500ms，或按住期间按了别的键，松开时不切英文（和 ascii_composer
@@ -462,20 +482,8 @@ bool RimeWithWeaselHandler::_NovaLeftShift(const KeyEvent& keyEvent,
   m_nova_lshift_time = 0;
   m_nova_lshift_used = false;
   if (!used && held < 500) {
-    if (_NovaQuanpinComposing(session_id)) {
-      char raw[4096] = {0};
-      std::string text;
-      if (rime_api->get_property(session_id, "nova_qp_raw", raw, sizeof(raw)) &&
-          raw[sizeof(raw) - 1] == 0)
-        text = raw;
-      if (text.empty())
-        text = rime_api->get_input(session_id);
-      std::wstring pending;
-      if (NovaProperty(session_id, "nova_pending_prefix", 4096, pending))
-        m_nova_pending_commit += wtou8(pending);
-      m_nova_pending_commit += text;
-      rime_api->clear_composition(session_id);
-    }
+    if (_NovaQuanpinComposing(session_id))
+      _NovaTakeTyped(session_id);
     rime_api->set_option(session_id, "ascii_mode", True);
   }
   return true;
@@ -631,6 +639,17 @@ bool RimeWithWeaselHandler::NovaAction(int kind,
                 << GetLastError();
           }
         }
+      }
+      break;
+    }
+    case NOVA_ACT_COMMIT_PENDING: {
+      // 离开输入框时有标点暂存：前文和当前打的字母一起上屏，不随清空丢掉
+      // （nova-windows#45）。没有暂存时什么都不做，前端照旧清空组字。
+      std::wstring pending;
+      if (NovaProperty(session, "nova_pending_prefix", 4096, pending) &&
+          !pending.empty()) {
+        _NovaTakeTyped(session);
+        res = true;
       }
       break;
     }

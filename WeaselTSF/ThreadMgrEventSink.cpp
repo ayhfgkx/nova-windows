@@ -47,7 +47,7 @@ STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
     if (pDocMgrFocus == nullptr ||
         (pCompDocMgr != nullptr && pCompDocMgr != pDocMgrFocus) ||
         (pCompDocMgr == nullptr && pDocMgrFocus != pDocMgrPrevFocus)) {
-      _AbortComposition();
+      _LeaveComposition();
       return S_OK;
     }
   }

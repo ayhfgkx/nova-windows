@@ -57,8 +57,13 @@ enum NovaActionKind {
   NOVA_ACT_PAGE = 4,    // value 1 = page up, 0 = page down
   NOVA_ACT_LETTER =
       5,  // quanpin: move pinyin cursor before pinyin letter `value`
-  NOVA_ACT_IDLE = 6,       // hook idle timer fired (`nova_idle_ms`)
-  NOVA_ACT_ADD_PHRASE = 7  // launch WeaselDeployer /addphrase for top candidate
+  NOVA_ACT_IDLE = 6,  // hook idle timer fired (`nova_idle_ms`)
+  NOVA_ACT_ADD_PHRASE =
+      7,  // launch WeaselDeployer /addphrase for top candidate
+  // leaving the text field (focus out / document switch) with punctuation-
+  // pending text: commit pending prefix + typed letters, same as macOS
+  // commitComposition (nova-windows#45). Returns false when nothing is pending.
+  NOVA_ACT_COMMIT_PENDING = 8
 };
 
 struct PipeMessage {
