@@ -27,6 +27,7 @@ jobs:
           python3 -B -I nova/tests/run_d2d_lifetime_test.py --self-test
           python3 -B -I nova/tests/run_key_hook_decision_test.py --self-test
           python3 -B -I nova/tests/run_elevated_hook_tsf_test.py --self-test
+          python3 -B -I nova/tests/run_hook_host_transport_test.py --self-test
 
   installer:
     needs: source-tests
@@ -135,6 +136,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Elevated TSF snapshot/lifecycle regression failed' }
           python -B -I nova/tests/run_hook_host_protocol_test.py
           if ($LASTEXITCODE -ne 0) { throw 'Hook host production policy regression failed' }
+          python -B -I nova/tests/run_hook_host_transport_test.py --arch x64
+          if ($LASTEXITCODE -ne 0) { throw 'Hook host commit/stop transport regression failed' }
           & ./output/NovaKeyHookHost.exe --self-test
           if ($LASTEXITCODE -ne 0) { throw 'Hook host production self-test failed' }
 
@@ -148,6 +151,8 @@ jobs:
         run: |
           python -B -I nova/tests/run_hook_host_protocol_test.py --arch x86
           if ($LASTEXITCODE -ne 0) { throw 'x86 helper protocol regression failed' }
+          python -B -I nova/tests/run_hook_host_transport_test.py --arch x86
+          if ($LASTEXITCODE -ne 0) { throw 'x86 helper transport regression failed' }
           python -B -I nova/tests/run_elevated_hook_tsf_test.py --arch x86
           if ($LASTEXITCODE -ne 0) { throw 'x86 elevated TSF regression failed' }
 

@@ -35,6 +35,14 @@
 
 aux/typo 的候选保护与 add_alts 拒绝逻辑保留；作者关于 aux/typo“增强插件什么都不做”的规范是否覆盖显式主动导航，仍须上游维护者确认，不宣称已经获准。
 
+## 管理员助手接线（2026-12-13）
+
+- 宿主助手为 [NovaKeyHookHost.exe 的源码](nova/hookhost/hook_host.cpp)，随主程序安装，不在插件包内。用户在插件设置先开普通钩子、再开“捕获高权限热键”，才会显式请求 UAC；取消回退。关高权限、关普通钩子或禁用插件均停止助手。重启后不自动提权，需在设置里关再开重新授权。
+- [客户端及协议](include/NovaKeyHookHost.h) 使用仅本机、同 SID/会话的命名管道。内核提供真实 caller/server PID；再核对进程创建时间、安装根、前台窗口/编辑焦点和系统 nova.dll。已弃用不能认证发送方的 WM_COPYDATA 入口。
+- 捕获需当前 TSF 上下文授权，matched+空目标不得武装；快照 250ms 刷新，1s 到期撤销，失焦/安全桌面/退出清理。按键匹配、模式及循环仍由插件决定；助手不执行命令、不提供任意输入注入、不记录键值。首次 ARM 等提交确认后才报告 ready；授权 STOP 不因回执超时失效。
+- 本地真实 MSVC x64/x86 编译并执行 helper 共享生产 kernel、自检、14 项注册表视图验证；抽取生产 TSF 的 104 项断言和设置 UI 的 13 场景均通过。新真实 Rime/GPT-2 链为 **6394 checks / 0 failures**，插件 Lua 123 断言；[引擎证据](build/letter-cursor-plugin-engine/run-20261213-093515-563783/stdout.log)。新增生产通信 glue 抽取回归在 x64/x86 各 40 项通过，覆盖最终回执读取后断管、ACK/期限失败、精确 epoch 回收与不可撤销 STOP；client receipt 顺序另有源码契约。模拟 OS 边界不替代真实 IPC、UAC 或物理键盘验收。
+- 2026-12-13 再次 fetch 后发现上游新增暂存标点失焦提交与中文词库 ID 修复，已合入 upstream/nova **2b5859d49cb65b7dcb2f3db5a4c54776d6c47627**，合并 **92a4770debce8616ce73ad7e96ef5e4fc5ed547e**。完整头文件换行冲突保留本地导航/助手字段并补齐上游三个方法；ordinary callback 基线同步，trace fixture 增加新 _LeaveComposition 边界。新安装包仍待本轮 CI 实装/真实 IPC 回执。
+
 ## 验证结果
 
 | 验证 | 结果与限制 |
@@ -51,7 +59,7 @@ aux/typo 的候选保护与 add_alts 拒绝逻辑保留；作者关于 aux/typo�
 | 插件密封及字节一致性 | 官方 checker 通过，插件源码与 Windows 随包副本逐文件 SHA256 相同；定向 -text 属性防止 Git 改写密封字节 |
 | 最终独立离线 stage | **提权后通过**：真实固定版本隔离 checkout，两次 stage，29 Lua/3 插件文件；回执字节及写入元数据幂等，模型/字典哨兵保留，原安装 Lua 哈希/写入元数据未变（atime 因读取变化） |
 | 完整 Windows/安装/UI（基础版） | 同步后 `92df338` 的 CI `48986598505` 全部通过，数字 APP/VI 与包展示标签分离修复已验收；这不是新管理员助手的验收结果 |
-| 新管理员助手 | 开发中：显式 UI UAC、同用户/会话及前台授权、限时快照和事件队列；生产路径测试及双架构编译需完成后再填结果 |
+| 新管理员助手 | 本地 x64/x86 生产 kernel/协议自检、104 项 TSF 生命周期与13 场景 UI 回归通过；真实 installed helper 的双架构 caller IPC/medium 探针仅在 disposable CI 运行，尚待新结果 |
 
 最终真实引擎证据：[stdout](build/letter-cursor-plugin-engine/run-20261212-214919-114061/stdout.log)、[运行时哈希](build/letter-cursor-plugin-engine/run-20261212-214919-114061/runtime-sha256.json)、[Lua 哈希](build/letter-cursor-plugin-engine/run-20261212-214919-114061/current-lua-sha256.json)。安装目录只作读取；runner 校验 DLL 哈希及数据文件大小/写入时间不变，不宣称所有 NTFS 元数据不变（读取可更新 atime）。
 

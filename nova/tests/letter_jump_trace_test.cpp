@@ -184,6 +184,7 @@ class WeaselTSF {
   }
   void _UpdateComposition(com_ptr<ITfContext>, bool) { ++compositionUpdates; }
   void _AbortComposition() {}
+  void _LeaveComposition() {}  // Upstream focus-out commit is outside this trace fixture.
   const std::array<bool, 26>& _LetterJumpLetters() const;
   bool _LetterJumpAuthorized(ITfContext* pContext);
   bool _LetterJumpArmed();
