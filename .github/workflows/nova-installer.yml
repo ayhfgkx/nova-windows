@@ -238,9 +238,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python -B ../nova-plugins/scripts/test_letter_cursor_package.py
           if ($LASTEXITCODE -ne 0) { throw 'Independent plugin package regression failed' }
-          python -B -m zipfile -e ../independent-plugin/keymap-letter-cursor.novaplugin ../independent-plugin/extracted
+          # nova_hooks uses the directory basename as the settings ID. Match the plugin center layout.
+          python -B -m zipfile -e ../independent-plugin/keymap-letter-cursor.novaplugin ../independent-plugin/keymap-letter-cursor
           if ($LASTEXITCODE -ne 0) { throw 'Independent plugin fixture extraction failed' }
-          python -X utf8 -B nova/tests/run_letter_cursor_plugin_engine.py --installed output --data output/nova-data --lua-dir output/nova-data/lua --plugin-dir ../independent-plugin/extracted
+          python -X utf8 -B nova/tests/run_letter_cursor_plugin_engine.py --installed output --data output/nova-data --lua-dir output/nova-data/lua --plugin-dir ../independent-plugin/keymap-letter-cursor
           if ($LASTEXITCODE -ne 0) { throw 'Built Rime plugin navigation integration failed' }
           Push-Location ../nova-macos
           try {

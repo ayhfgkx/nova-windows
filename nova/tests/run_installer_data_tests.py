@@ -76,7 +76,9 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("NOVA_PLUGINS_COMMIT", workflow)
         self.assertIn("actions/download-artifact@v4", workflow)
         self.assertIn("-PluginPackage", workflow)
-        self.assertIn("--plugin-dir ../independent-plugin/extracted", workflow)
+        fixture = "../independent-plugin/keymap-letter-cursor"
+        self.assertIn(f"-m zipfile -e {fixture}.novaplugin {fixture}\n", workflow)
+        self.assertIn(f"--plugin-dir {fixture}\n", workflow)
         self.assertFalse((repo / "nova/plugins/keymap-letter-cursor").exists())
         self.assertFalse((repo / "output/keymap-letter-cursor-1.0.0.novaplugin").exists())
 
