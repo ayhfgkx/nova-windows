@@ -778,6 +778,18 @@ bool save_single_setting(const std::string& plugin_id,
     return false;
   }
   // 高权限开关：勾选即请求 UAC 启动助手，取消即请它退出。
+  // 助手只在普通钩子接管时才起作用，所以没开钩子就不该弹 UAC。
+  if (plugin_id == "keymap-letter-cursor" && key == "elevated" &&
+      val == "true") {
+    const auto hook = vals.find("hook");
+    if (hook == vals.end() || hook->second != "true") {
+      vals[key] = "false";
+      np::save_plugin_settings(user_root, plugin_id, vals);
+      nova::bump_plugins_gen();
+      set_status(L"请先启用普通窗口钩子，再授权高权限钩子。", true);
+      return false;
+    }
+  }
   if (plugin_id == "keymap-letter-cursor" && key == "elevated" &&
       !set_elevated_helper(val == "true")) {
     vals[key] = "false";
@@ -2446,8 +2458,11 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         auto& sc = g->setting_ctrls[id - IDC_SETTING_BASE];
         if (sc.spec.type == "bool" && code == BN_CLICKED) {
           const bool on = Button_GetCheck(sc.control) == BST_CHECKED;
-          save_single_setting(g->settings_plugin_id, sc.spec.key,
-                              on ? "true" : "false", true);
+          // 保存被拒（例如没开普通钩子就授权高权限）时把勾选状态还原，
+          // 否则界面显示"已开启"而实际没生效。
+          if (!save_single_setting(g->settings_plugin_id, sc.spec.key,
+                                   on ? "true" : "false", true))
+            Button_SetCheck(sc.control, on ? BST_UNCHECKED : BST_CHECKED);
           return 0;
         }
         if (sc.spec.type == "select" && code == CBN_SELCHANGE) {

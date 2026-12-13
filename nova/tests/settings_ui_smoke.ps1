@@ -225,10 +225,10 @@ function Open-PluginSettings {
         $result[$setting.key + '_entries'] = $entries
     }
     $hook = [NovaSettingsSmoke]::GetDlgItem($window, 3203)
-    Assert-True ([NovaSettingsSmoke]::Class($hook) -eq 'Button' -and [NovaSettingsSmoke]::Text($hook) -ceq '启用普通窗口按键钩子') 'Missing hook checkbox.'
+    Assert-True ([NovaSettingsSmoke]::Class($hook) -eq 'Button' -and [NovaSettingsSmoke]::Text($hook) -ceq '启用普通窗口钩子') 'Missing hook checkbox.'
     Assert-InClient $window $hook
     $elevated = [NovaSettingsSmoke]::GetDlgItem($window, 3204)
-    Assert-True ([NovaSettingsSmoke]::Class($elevated) -eq 'Button' -and [NovaSettingsSmoke]::Text($elevated) -ceq '捕获高权限热键') 'Missing elevated checkbox.'
+    Assert-True ([NovaSettingsSmoke]::Class($elevated) -eq 'Button' -and [NovaSettingsSmoke]::Text($elevated) -ceq '启用高权限钩子') 'Missing elevated checkbox.'
     Assert-InClient $window $elevated
     return $window
 }
@@ -311,6 +311,12 @@ try {
     }
     Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 0) 'Hook should default to false.'
     Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3204), 0xF0, 0, 0) -eq 0) 'Elevated should default to false.'
+    # 没开普通钩子就授权高权限：必须回滚，且不得启动助手、不得弹 UAC。
+    $elevated = [NovaSettingsSmoke]::GetDlgItem($window, 3204)
+    [void][NovaSettingsSmoke]::Send($elevated, 0xF5, 0, 0)
+    Assert-True ([NovaSettingsSmoke]::Send($elevated, 0xF0, 0, 0) -eq 0) 'Elevated must roll back without the ordinary hook.'
+    Assert-True ([NovaSettingsSmoke]::Text([NovaSettingsSmoke]::GetDlgItem($window, 3031)) -ceq '请先启用普通窗口钩子，再授权高权限钩子。') 'Missing prerequisite rejection status.'
+    Assert-True (@(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue).Count -eq 0) 'Rejection must not start the helper.'
     foreach ($setting in $settings) {
         $combo = [NovaSettingsSmoke]::GetDlgItem($window, $setting.id)
         for ($i = 0; $i -lt $setting.values.Count; $i++) {
@@ -333,7 +339,10 @@ try {
     Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 1) 'Hook did not persist after reopen.'
     Assert-Saved 'hook' 'true'
     Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3204), 0xF0, 0, 0) -eq 0) 'Elevated must stay false unless authorized.'
-    Assert-Saved 'elevated' 'false'
+    # 默认值不必落盘：没有这一行与写成 false 等价，只要求存在时必须是 false。
+    $tab = [string][char]9
+    $elevatedRows = @([IO.File]::ReadAllLines($settingsPath, [Text.Encoding]::UTF8) | Where-Object { $_.StartsWith('elevated' + $tab, [StringComparison]::Ordinal) })
+    Assert-True (@($elevatedRows | Where-Object { $_ -cne ('elevated' + $tab + 'false') }).Count -eq 0) 'Elevated row must be false when present.'
     Close-Window $window
     $result.status = 'passed'
 } catch {

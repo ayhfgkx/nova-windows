@@ -95,13 +95,14 @@ class SettingsSmokeContracts(unittest.TestCase):
             self.assertIn(field, SOURCE)
         for assertion in ("Wrong manifest default:", "Hook should default to false.",
                           "Elevated should default to false.",
+                          "Elevated must roll back without the ordinary hook.",
                           "Elevated must stay false unless authorized.",
                           "did not persist after reopen."):
             self.assertIn(assertion, SOURCE)
         self.assertEqual(SOURCE.count("Send($hook, 0xF5, 0, 0)"), 1)
         # 高权限开关回来了：设置界面必须有这个控件，且未授权时保持关闭。
         self.assertIn("3204", SOURCE)
-        self.assertIn("捕获高权限热键", SOURCE)
+        self.assertIn("启用高权限钩子", SOURCE)
         self.assertNotIn("Skip", SOURCE)
         self.assertIn("$result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Receipt", SOURCE)
 
