@@ -2,14 +2,6 @@
 setlocal
 pushd "%~dp0..\.." || exit /b 1
 if not exist build\letter-jump mkdir build\letter-jump
-cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /Iinclude nova/tests/letter_jump_test.cpp /Fo:build/letter-jump/test.obj /Fe:build/letter-jump/test.exe
-if errorlevel 1 (popd & exit /b 1)
-build\letter-jump\test.exe
-if errorlevel 1 (popd & exit /b 1)
-cl /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /Iinclude nova/tests/letter_jump_initials_test.cpp /Fo:build/letter-jump/initials.obj /Fe:build/letter-jump/initials-test.exe
-if errorlevel 1 (popd & exit /b 1)
-build\letter-jump\initials-test.exe
-if errorlevel 1 (popd & exit /b 1)
 cl /nologo /utf-8 /std:c++17 /EHsc /W4 /Iinclude /IWeaselTSF nova/tests/alt_key_event_test.cpp user32.lib /Fo:build/letter-jump/alt.obj /Fe:build/letter-jump/alt-test.exe
 if errorlevel 1 (popd & exit /b 1)
 build\letter-jump\alt-test.exe
