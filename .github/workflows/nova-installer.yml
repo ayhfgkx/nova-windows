@@ -255,6 +255,7 @@ jobs:
         run: ./nova/win-setup/package-installer.ps1
 
       - name: Smoke test the installer on this disposable GitHub runner
+        id: fresh_install
         timeout-minutes: 5
         run: >-
           ./nova/tests/installer_smoke.ps1
@@ -271,12 +272,15 @@ jobs:
           -Arch x64
 
       - name: Configure x86 compiler for installed client IPC smoke
+        id: ipc_x86_compiler
+        if: ${{ !cancelled() && steps.fresh_install.outcome == 'success' }}
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x86
           sdk: 10.0.22621.0
 
       - name: Verify installed x86 client against x64 elevated helper
+        if: ${{ !cancelled() && steps.fresh_install.outcome == 'success' && steps.ipc_x86_compiler.outcome == 'success' }}
         timeout-minutes: 3
         run: >-
           ./nova/tests/run_hook_host_ipc_smoke.ps1
@@ -285,6 +289,7 @@ jobs:
           -Arch x86
 
       - name: Verify plugin settings UI and persistence
+        if: ${{ !cancelled() && steps.fresh_install.outcome == 'success' }}
         timeout-minutes: 3
         run: >-
           ./nova/tests/settings_ui_smoke.ps1

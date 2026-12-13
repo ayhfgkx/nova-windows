@@ -15,6 +15,7 @@ const char* spawn_api = "unavailable", *required_privilege = "unavailable";
 DWORD spawn_error = ERROR_SUCCESS, privilege_enable_error = ERROR_SUCCESS, failed_error = ERROR_SUCCESS;
 bool privilege_enabled = false;
 bool medium_verified = false;
+DWORD medium_exit = STILL_ACTIVE;
 bool victim_finish = false;
 constexpr UINT kVictimFinish = WM_APP + 0x7f;
 const char* failed_check = "none";
@@ -143,17 +144,32 @@ int MediumProbe(DWORD expected_pid) {
     if (read) { auto sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buffer.data())->Label.Sid;
       level = *GetSidSubAuthority(sid, static_cast<DWORD>(*GetSidSubAuthorityCount(sid) - 1)); }
     CloseHandle(token);
-    if (!read || level < SECURITY_MANDATORY_MEDIUM_RID || level >= SECURITY_MANDATORY_HIGH_RID ||
-        kh::detail::Elevated(GetCurrentProcess())) return 32;
+    if (!read) return 44;
+    if (level < SECURITY_MANDATORY_MEDIUM_RID || level >= SECURITY_MANDATORY_HIGH_RID) return 45;
+    if (kh::detail::Elevated(GetCurrentProcess())) return 32;
     const HWND helper = kh::detail::HelperWindow();
     HANDLE process = kh::detail::OpenHelper(helper);
-    if (!process) return 33;
+    if (!process) {
+      // Diagnose the existing production check only on failure. Never use this handle for RPC.
+      DWORD pid = 0;
+      if (!helper || !GetWindowThreadProcessId(helper, &pid)) return 37;
+      if (pid != expected_pid || !kh::detail::SameSession(pid)) return 38;
+      HANDLE query = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+      if (!query) return 39;
+      int reason = 33;
+      if (!kh::detail::Alive(query)) reason = 40;
+      else if (!kh::detail::InstalledImage(query, L"NovaKeyHookHost.exe")) reason = 41;
+      else if (!kh::detail::SameUser(query)) reason = 42;
+      else if (!kh::detail::Elevated(query)) reason = 43;
+      CloseHandle(query);
+      return reason;
+    }
     const bool expected = GetProcessId(process) == expected_pid;
     CloseHandle(process); if (!expected) return 34;
     // Unknown request cannot arm or stop; actual pipe caller is the medium process.
     const DWORD malformed = 0; LRESULT result = -1;
-    return kh::detail::Send(helper, nullptr, 0, &malformed, sizeof(malformed), 1000, &result) &&
-        result == 0 ? 0 : 35;
+    if (!kh::detail::Send(helper, nullptr, 0, &malformed, sizeof(malformed), 1000, &result)) return 46;
+    return result == 0 ? 0 : 35;
   }
   return 36;
 }
@@ -227,8 +243,12 @@ void ProbeMedium(DWORD helper_pid) {
   Check(spawned != FALSE, "spawn_real_medium_probe_or_fail_unavailable", false, spawn_error);
   handles.process = child.hProcess; handles.thread = child.hThread;
   Check(WaitForSingleObject(handles.process, 10000) == WAIT_OBJECT_0, "medium_probe_finishes");
-  DWORD exit = 1; Check(GetExitCodeProcess(handles.process, &exit) != FALSE && exit == 0,
-        "medium_integrity_verified_helper_identity_and_readonly_rpc");
+  Check(GetExitCodeProcess(handles.process, &medium_exit) != FALSE, "get_medium_probe_exit_code");
+  if (medium_exit != 0) {
+    std::fprintf(stderr, "Medium child exit=%lu (0x%08lX)\n", medium_exit, medium_exit);
+  }
+  SetLastError(ERROR_SUCCESS);
+  Check(medium_exit == 0, "medium_integrity_verified_helper_identity_and_readonly_rpc");
   medium_verified = true;
 }
 void SpoofCaller(HWND helper, const wchar_t* root) {
@@ -406,12 +426,13 @@ void Result(const char* status) {
   std::printf("{\"status\":\"%s\",\"caller_arch\":\"%s\",\"medium_probe_verified\":%s,\"medium_token_source\":\"%s\",\"checks\":%u,\"rejection_checks\":%u,"
       "\"lifecycle_checks\":%u,\"last_check\":\"%s\",\"spawn_api\":\"%s\",\"spawn_error\":%lu,"
       "\"required_privilege\":\"%s\",\"privilege_enabled\":%s,\"privilege_enable_error\":%lu,"
+      "\"medium_probe_exit_code\":%lu,"
       "\"scope\":\"installed elevated helper; kernel-authenticated local RPC auth/replay/nonce/stop rejection; "
       "system nova.dll load only; Client Update Ready Close; TTL/focus lease revocation; no generated keys; "
       "does not verify physical capture, navigation or UAC\",\"generated_key_events\":0}\n",
       status, sizeof(void*) == 8 ? "x64" : "x86", medium_verified ? "true" : "false", medium_source, checks,
       rejection_checks, lifecycle_checks, failed_check, spawn_api, spawn_error, required_privilege,
-      privilege_enabled ? "true" : "false", privilege_enable_error);
+      privilege_enabled ? "true" : "false", privilege_enable_error, medium_exit);
 }
 }
 int wmain(int argc, wchar_t** argv) {

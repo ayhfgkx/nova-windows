@@ -75,7 +75,7 @@ try {
         throw "IPC fixture failed ($($fixture.ExitCode)); no cases skipped. $detail"
     }
     $observation = $result.observation
-    if ($null -eq $observation -or $observation.status -cne 'passed' -or $observation.caller_arch -cne $Arch -or $observation.checks -lt 50 -or $observation.rejection_checks -lt 20 -or $observation.lifecycle_checks -lt 12 -or $observation.generated_key_events -ne 0 -or !$observation.medium_probe_verified -or $observation.medium_token_source -cnotin @('uac-limited', 'restricted-medium') -or $observation.scope -notmatch 'kernel-authenticated local RPC' -or $observation.scope -notmatch 'no generated keys') {
+    if ($null -eq $observation -or $observation.status -cne 'passed' -or $observation.caller_arch -cne $Arch -or $observation.checks -lt 50 -or $observation.rejection_checks -lt 20 -or $observation.lifecycle_checks -lt 12 -or $observation.generated_key_events -ne 0 -or !$observation.medium_probe_verified -or $observation.medium_probe_exit_code -ne 0 -or $observation.medium_token_source -cnotin @('uac-limited', 'restricted-medium') -or $observation.scope -notmatch 'kernel-authenticated local RPC' -or $observation.scope -notmatch 'no generated keys') {
         throw 'Fixture receipt has insufficient assertions or an unexpected scope.'
     }
     $result.medium_probe_verified = $observation.medium_probe_verified

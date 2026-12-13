@@ -49,6 +49,13 @@ class MediumProbeContracts(unittest.TestCase):
         for field in ("spawn_api", "spawn_error", "required_privilege", "privilege_enabled", "privilege_enable_error"):
             self.assertIn('\\"' + field + '\\"', SOURCE)
 
+    def test_exit_code_is_recorded_and_required_by_both_gates(self):
+        self.assertIn('GetExitCodeProcess(handles.process, &medium_exit)', PROBE)
+        self.assertLess(PROBE.index('Check(medium_exit == 0,'), PROBE.index('medium_verified = true;'))
+        self.assertIn(r'\"medium_probe_exit_code\":%lu', SOURCE)
+        wrapper = Path(__file__).with_name('run_hook_host_ipc_smoke.ps1').read_text(encoding='utf-8-sig')
+        self.assertIn('$observation.medium_probe_exit_code -ne 0', wrapper)
+
     def test_medium_identity_and_readonly_rpc_stay_mandatory(self):
         self.assertIn("if (!Hosted()", MEDIUM)
         self.assertIn("level < SECURITY_MANDATORY_MEDIUM_RID || level >= SECURITY_MANDATORY_HIGH_RID", MEDIUM)
