@@ -8,35 +8,34 @@ MEDIUM = SOURCE.split("int MediumProbe(DWORD expected_pid) {", 1)[1].split("void
 
 
 class MediumProbeContracts(unittest.TestCase):
-    def test_only_own_restricted_primary_uses_as_user(self):
-        self.assertIn("bool restricted_primary = false;", PROBE)
-        self.assertEqual(PROBE.count("restricted_primary = true;"), 1)
-        self.assertRegex(PROBE, r'CreateRestrictedToken\(handles\.current, DISABLE_MAX_PRIVILEGE,[\s\S]*?"create_restricted_medium_token"\);\s*restricted_primary = true;')
+    def test_both_real_medium_token_sources_use_create_process_with_token(self):
+        self.assertNotIn("restricted_primary", PROBE)
         linked = PROBE.split("if (!handles.low) {", 1)[0]
         self.assertIn("type == TokenElevationTypeLimited", linked)
         self.assertIn("DuplicateTokenEx(linked.LinkedToken, MAXIMUM_ALLOWED", linked)
-        self.assertNotIn("restricted_primary = true;", linked)
-        self.assertIn('spawn_api = restricted_primary ? "CreateProcessAsUserW" : "CreateProcessWithTokenW";', PROBE)
-        self.assertRegex(PROBE, r"const BOOL spawned = restricted_primary\s*\? CreateProcessAsUserW\(handles.low, self,[\s\S]*?: CreateProcessWithTokenW\(handles.low, 0, self,")
+        self.assertIn("CreateRestrictedToken(handles.current, DISABLE_MAX_PRIVILEGE", PROBE)
+        self.assertIn('spawn_api = "CreateProcessWithTokenW";', PROBE)
+        self.assertIn('required_privilege = "SeImpersonatePrivilege";', PROBE)
+        self.assertNotIn("CreateProcessAsUserW", PROBE)
+        self.assertEqual(PROBE.count("CreateProcessWithTokenW(handles.low"), 1)
         self.assertNotIn("ALL_ACCESS", PROBE)
         self.assertNotIn('L"SeAssignPrimaryTokenPrivilege"', PROBE)
         self.assertNotIn("LOGON_WITH_PROFILE", PROBE)
 
     def test_route_checks_caller_privilege_and_partial_assignment(self):
-        self.assertIn('required_privilege = restricted_primary ? "SeIncreaseQuotaPrivilege" : "SeImpersonatePrivilege";', PROBE)
-        self.assertIn('LookupPrivilegeValueW(nullptr, restricted_primary ? L"SeIncreaseQuotaPrivilege" : L"SeImpersonatePrivilege",', PROBE)
+        self.assertIn('required_privilege = "SeImpersonatePrivilege";', PROBE)
+        self.assertIn('LookupPrivilegeValueW(nullptr, L"SeImpersonatePrivilege",', PROBE)
         self.assertRegex(PROBE, r"SetLastError\(ERROR_SUCCESS\);\s*const BOOL adjusted = AdjustTokenPrivileges\(handles.current,[^;]+;\s*privilege_enable_error = GetLastError\(\);")
         self.assertIn("privilege_enabled = adjusted != FALSE && privilege_enable_error != ERROR_NOT_ALL_ASSIGNED;", PROBE)
         self.assertIn('Check(privilege_enabled, "enable_medium_spawn_privilege", false, privilege_enable_error);', PROBE)
         self.assertLess(PROBE.index("Check(privilege_enabled,"), PROBE.index("const BOOL spawned"))
 
-    def test_both_apis_use_the_real_unicode_environment(self):
+    def test_with_token_uses_the_real_unicode_environment(self):
         self.assertIn("handles.environment = GetEnvironmentStringsW();", PROBE)
         self.assertIn('Check(handles.environment != nullptr, "inherit_medium_probe_environment");', PROBE)
         self.assertIn("if (environment) FreeEnvironmentStringsW(environment);", PROBE)
         self.assertIn("const DWORD flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;", PROBE)
-        self.assertRegex(PROBE, r"CreateProcessAsUserW\(handles.low, self, &command\[0\], nullptr, nullptr, FALSE, flags,\s*handles.environment, nullptr, &startup, &child\)")
-        self.assertRegex(PROBE, r"CreateProcessWithTokenW\(handles.low, 0, self, &command\[0\], flags, handles.environment,\s*nullptr, &startup, &child\)")
+        self.assertRegex(PROBE, r"CreateProcessWithTokenW\(handles.low, 0, self, &command\[0\], flags,\s*handles.environment,\s*nullptr, &startup, &child\)")
         self.assertNotRegex(SOURCE, r"SetEnvironmentVariable|_w?putenv|GITHUB_ACTIONS=")
 
     def test_errors_are_saved_before_cleanup_and_reported_from_storage(self):
@@ -68,7 +67,8 @@ class MediumProbeContracts(unittest.TestCase):
         self.assertIn("if (HostedRunner())", MEDIUM)
         self.assertIn('return HostedRunner() && kh::detail::Elevated(GetCurrentProcess());', SOURCE)
         self.assertIn("level < SECURITY_MANDATORY_MEDIUM_RID || level >= SECURITY_MANDATORY_HIGH_RID", MEDIUM)
-        self.assertIn("kh::detail::Elevated(GetCurrentProcess())) return 32;", MEDIUM)
+        self.assertIn("if (!elevation_read) return 48;", MEDIUM)
+        self.assertIn("if (elevation.TokenIsElevated) return 32;", MEDIUM)
         self.assertIn("GetProcessId(process) == expected_pid", MEDIUM)
         self.assertIn("kh::detail::Send(helper, nullptr, 0, &malformed, sizeof(malformed), 1000, &result)", MEDIUM)
         self.assertIn("result == 0 ? 0 : 35", MEDIUM)

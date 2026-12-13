@@ -149,10 +149,14 @@ int MediumProbe(DWORD expected_pid) {
     DWORD level = 0;
     if (read) { auto sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buffer.data())->Label.Sid;
       level = *GetSidSubAuthority(sid, static_cast<DWORD>(*GetSidSubAuthorityCount(sid) - 1)); }
+    TOKEN_ELEVATION elevation{}; DWORD elevation_bytes = 0;
+    const bool elevation_read = GetTokenInformation(token, TokenElevation, &elevation,
+        sizeof(elevation), &elevation_bytes) != FALSE;
     CloseHandle(token);
     if (!read) return 44;
     if (level < SECURITY_MANDATORY_MEDIUM_RID || level >= SECURITY_MANDATORY_HIGH_RID) return 45;
-    if (kh::detail::Elevated(GetCurrentProcess())) return 32;
+    if (!elevation_read) return 48;
+    if (elevation.TokenIsElevated) return 32;
     if (!DefaultDesktop()) return 47;
     const HWND helper = kh::detail::HelperWindow();
     HANDLE process = kh::detail::OpenHelper(helper);
@@ -189,8 +193,7 @@ void ProbeMedium(DWORD helper_pid) {
       if (thread) CloseHandle(thread); if (low) CloseHandle(low); if (current) CloseHandle(current);
       if (environment) FreeEnvironmentStringsW(environment); }
   } handles;
-  bool restricted_primary = false;
-  // The restricted handle inherits rights for SetTokenInformation and either spawn API.
+  // The restricted handle keeps the rights needed for token creation and WithToken.
   Check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ADJUST_PRIVILEGES |
         TOKEN_ADJUST_DEFAULT | TOKEN_ASSIGN_PRIMARY, &handles.current) != FALSE,
         "open_admin_token_for_medium_probe");
@@ -212,7 +215,6 @@ void ProbeMedium(DWORD helper_pid) {
     SID_AND_ATTRIBUTES disabled{admin, 0};
     Check(CreateRestrictedToken(handles.current, DISABLE_MAX_PRIVILEGE, 1, &disabled, 0, nullptr,
           0, nullptr, &handles.low) != FALSE, "create_restricted_medium_token");
-    restricted_primary = true;
     SID_IDENTIFIER_AUTHORITY authority = SECURITY_MANDATORY_LABEL_AUTHORITY; PSID sid = nullptr;
     Check(AllocateAndInitializeSid(&authority, 1, SECURITY_MANDATORY_MEDIUM_RID, 0, 0, 0, 0, 0, 0, 0,
           &sid) != FALSE, "allocate_medium_integrity_sid");
@@ -222,11 +224,12 @@ void ProbeMedium(DWORD helper_pid) {
     const DWORD set_error = set ? ERROR_SUCCESS : GetLastError();
     FreeSid(sid); Check(set, "set_real_medium_integrity", false, set_error); medium_source = "restricted-medium";
   }
-  // Only our own restricted primary is exempt from SeAssignPrimaryTokenPrivilege for AsUser.
-  spawn_api = restricted_primary ? "CreateProcessAsUserW" : "CreateProcessWithTokenW";
-  required_privilege = restricted_primary ? "SeIncreaseQuotaPrivilege" : "SeImpersonatePrivilege";
+  // CreateProcessWithTokenW grants the selected user access to the inherited
+  // window station and desktop when lpDesktop is null.
+  spawn_api = "CreateProcessWithTokenW";
+  required_privilege = "SeImpersonatePrivilege";
   TOKEN_PRIVILEGES privileges{}; privileges.PrivilegeCount = 1;
-  Check(LookupPrivilegeValueW(nullptr, restricted_primary ? L"SeIncreaseQuotaPrivilege" : L"SeImpersonatePrivilege",
+  Check(LookupPrivilegeValueW(nullptr, L"SeImpersonatePrivilege",
         &privileges.Privileges[0].Luid) != FALSE, "resolve_medium_spawn_privilege");
   privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
   SetLastError(ERROR_SUCCESS);
@@ -244,11 +247,8 @@ void ProbeMedium(DWORD helper_pid) {
   handles.environment = GetEnvironmentStringsW();
   Check(handles.environment != nullptr, "inherit_medium_probe_environment");
   const DWORD flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;
-  const BOOL spawned = restricted_primary
-      ? CreateProcessAsUserW(handles.low, self, &command[0], nullptr, nullptr, FALSE, flags,
-            handles.environment, nullptr, &startup, &child)
-      : CreateProcessWithTokenW(handles.low, 0, self, &command[0], flags, handles.environment,
-            nullptr, &startup, &child);
+  const BOOL spawned = CreateProcessWithTokenW(handles.low, 0, self, &command[0], flags,
+      handles.environment, nullptr, &startup, &child);
   spawn_error = spawned ? ERROR_SUCCESS : GetLastError();
   Check(spawned != FALSE, "spawn_real_medium_probe_or_fail_unavailable", false, spawn_error);
   handles.process = child.hProcess; handles.thread = child.hThread;

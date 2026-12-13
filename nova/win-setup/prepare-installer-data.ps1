@@ -59,6 +59,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Navigation runtime patch/staging failed' }
     $runtimeSource = $runtimeSource | ConvertFrom-Json
     Copy-Item -LiteralPath "$repo/nova/help.html" -Destination "$data/help.html" -Force
+    $weaselConfigSource = Join-Path $repo 'output/data/weasel.yaml'
+    $weaselConfig = Join-Path $data 'weasel.yaml'
+    $weaselConfigHash = (Get-FileHash -LiteralPath $weaselConfigSource -Algorithm SHA256).Hash.ToLowerInvariant()
+    Copy-Item -LiteralPath $weaselConfigSource -Destination $weaselConfig -Force
+    if ((Get-FileHash -LiteralPath $weaselConfig -Algorithm SHA256).Hash.ToLowerInvariant() -ne $weaselConfigHash) {
+        throw 'Staged weasel.yaml differs from the synchronized Windows configuration'
+    }
     $required = @(
         'nova.schema.yaml', 'weasel.yaml', 'lua/nova_quanpin.lua', 'lua/nova_hooks.lua', 'lua/nova_navigation.lua',
         'build/nova_wx.table.bin', 'build/nova.prism.bin',
@@ -90,7 +97,8 @@ try {
         preparation_script_sha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
         normalization_script_sha256 = (Get-FileHash -LiteralPath "$PSScriptRoot/normalize_data.py" -Algorithm SHA256).Hash.ToLowerInvariant()
         help_sha256 = (Get-FileHash -LiteralPath "$data/help.html" -Algorithm SHA256).Hash.ToLowerInvariant()
-        modifications = @('Win32 AUX filename normalization', 'runtime Lua from pinned shared checkout plus navigation patch', 'letter-cursor plugin excluded; install its independent package separately', 'help.html from current build checkout')
+        weasel_config_sha256 = $weaselConfigHash
+        modifications = @('Win32 AUX filename normalization', 'runtime Lua from pinned shared checkout plus navigation patch', 'letter-cursor plugin excluded; install its independent package separately', 'help.html and weasel.yaml from current build checkout')
     } | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 "$logs/data-source.json"
     Write-Host 'Static Nova data prepared from verified v1.0.6 carrier; runtime overrides and hashes recorded in data-source.json.'
 } finally {

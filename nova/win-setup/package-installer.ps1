@@ -41,17 +41,14 @@ try {
     if (($dataSource.runtime | ConvertTo-Json -Depth 12 -Compress) -cne ($runtimeSource | ConvertTo-Json -Depth 12 -Compress)) {
         throw 'Static data provenance differs from the verified navigation runtime'
     }
+    $weaselConfig = Join-Path $output 'nova-data/weasel.yaml'
+    if ($dataSource.weasel_config_sha256 -cne (Get-Digest $weaselConfig)) {
+        throw 'Staged weasel.yaml differs from its recorded build source'
+    }
     Copy-Item -LiteralPath "$root/src/librime/dist/bin/rime_deployer.exe" -Destination "$output/rime_deployer.exe" -Force
     Copy-Item -LiteralPath "$repo/LICENSE.txt" -Destination "$output/LICENSE.txt" -Force
     Copy-Item -LiteralPath "$repo/WeaselSetup/WeaselLanguageProfile.ps1" -Destination "$output/WeaselLanguageProfile.ps1" -Force
-    @'
-@echo off
-start "" "%~dp0NovaServer.exe"
-'@ -replace "`r?`n", "`r`n" | Set-Content -LiteralPath "$output/start_service.bat" -Encoding ascii
-    @'
-@echo off
-"%~dp0NovaServer.exe" /q
-'@ -replace "`r?`n", "`r`n" | Set-Content -LiteralPath "$output/stop_service.bat" -Encoding ascii
+
     $binaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'NovaKeyHookHost.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
     foreach ($name in $binaries + @('start_service.bat', 'stop_service.bat', 'WeaselLanguageProfile.ps1', 'LICENSE.txt')) {
         $file = Get-Item -LiteralPath (Join-Path $output $name)

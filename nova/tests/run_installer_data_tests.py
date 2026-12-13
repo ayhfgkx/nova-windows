@@ -49,6 +49,7 @@ class InstallerDataTests(unittest.TestCase):
         build = (SOURCE.parent / "build.bat").read_text(encoding="utf-8")
         pack = (SOURCE.parent / "pack.bat").read_text(encoding="utf-8")
         package = (SOURCE.parent / "package-installer.ps1").read_text(encoding="utf-8")
+        remote_package = (SOURCE.parent.parent / "package.sh").read_text(encoding="utf-8")
         smoke = (SOURCE.parent.parent / "tests" / "installer_smoke.ps1").read_text(encoding="utf-8")
         nsi = (SOURCE.parent.parent.parent / "output" / "nova.nsi").read_text(encoding="utf-8")
         self.assertIn("NovaKeyHookHost.exe", build)
@@ -59,6 +60,16 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("NovaKeyHookHost.exe", smoke)
         self.assertIn('!insertmacro SafeFile "NovaKeyHookHost.exe"', nsi)
         self.assertEqual(2, nsi.count('/IM NovaKeyHookHost.exe'))
+        local_backup = remote_package.split('for f in weasel.dll', 1)[1].split('; do', 1)[0]
+        self.assertIn('NovaKeyHookHost.exe', local_backup)
+        release = (SOURCE.parents[2] / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        staging = release.split('name: Stage signable binaries', 1)[1].split('name: Upload unsigned binaries artifact', 1)[0]
+        self.assertIn('"NovaKeyHookHost.exe"', staging)
+        signed = release.split('name: Verify signed binaries include the elevated helper', 1)[1].split('name: Download unsigned binaries', 1)[0]
+        self.assertIn("'NovaKeyHookHost.exe'", signed)
+        self.assertIn("$signature.Status -ne 'Valid'", signed)
+        signing = pack.split('echo [pack] == sign binaries', 1)[1].split(')', 1)[0]
+        self.assertIn('NovaKeyHookHost.exe', signing)
 
     def test_letter_cursor_is_distributed_separately(self):
         repo = SOURCE.parents[2]
@@ -81,6 +92,29 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn(f"--plugin-dir {fixture}\n", workflow)
         self.assertFalse((repo / "nova/plugins/keymap-letter-cursor").exists())
         self.assertFalse((repo / "output/keymap-letter-cursor-1.0.0.novaplugin").exists())
+
+    def test_synced_weasel_config_is_staged_and_hashed(self):
+        repo = SOURCE.parents[2]
+        prepare = (SOURCE.parent / 'prepare-installer-data.ps1').read_text(encoding='utf-8')
+        package = (SOURCE.parent / 'package-installer.ps1').read_text(encoding='utf-8')
+        config = (repo / 'output/data/weasel.yaml').read_text(encoding='utf-8')
+        self.assertIn("Join-Path $repo 'output/data/weasel.yaml'", prepare)
+        self.assertIn('Copy-Item -LiteralPath $weaselConfigSource -Destination $weaselConfig -Force', prepare)
+        self.assertIn('weasel_config_sha256 = $weaselConfigHash', prepare)
+        self.assertIn('$dataSource.weasel_config_sha256 -cne (Get-Digest $weaselConfig)', package)
+        self.assertIn('config_version: "0.25"', config)
+        self.assertIn('steam.exe:', config)
+        self.assertIn('dota2.exe:', config)
+
+    def test_package_does_not_rewrite_tracked_service_scripts(self):
+        repo = SOURCE.parents[2]
+        package = (SOURCE.parent / 'package-installer.ps1').read_text(encoding='utf-8')
+        start = (repo / 'output/start_service.bat').read_text(encoding='utf-8')
+        stop = (repo / 'output/stop_service.bat').read_text(encoding='utf-8')
+        self.assertIn('start "" "%~dp0NovaServer.exe"', start)
+        self.assertIn('"%~dp0NovaServer.exe" /q', stop)
+        self.assertNotIn('Set-Content -LiteralPath "$output/start_service.bat"', package)
+        self.assertNotIn('Set-Content -LiteralPath "$output/stop_service.bat"', package)
 
     def test_syllable_focus_patch_is_exact_and_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:

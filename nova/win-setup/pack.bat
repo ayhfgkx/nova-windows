@@ -53,7 +53,7 @@ if "%NOVA_SIGN%"=="0" (
 
 if "%SIGN_ENABLED%"=="1" (
   echo [pack] == sign binaries
-  for %%f in (weasel.dll weaselx64.dll rime.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe rime_deployer.exe) do (
+  for %%f in (weasel.dll weaselx64.dll rime.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaKeyHookHost.exe WeaselSetup.exe rime_deployer.exe) do (
     call "%SIGN_BAT%" "%OUT%\%%f" || goto fail
   )
 )

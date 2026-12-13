@@ -100,6 +100,7 @@ jobs:
             "NovaServer.exe",
             "WeaselDeployer.exe",
             "NovaPlugins.exe",
+            "NovaKeyHookHost.exe",
             "WeaselSetup.exe",
             "rime.dll",
             "rime_deployer.exe"
@@ -176,6 +177,22 @@ jobs:
         with:
           name: nova-binaries-signed
           path: nova-windows/output
+
+      - name: Verify signed binaries include the elevated helper
+        if: ${{ needs.sign-binaries.result == 'success' }}
+        shell: pwsh
+        run: |
+          $names = @(
+            'weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe',
+            'NovaPlugins.exe', 'NovaKeyHookHost.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe'
+          )
+          foreach ($name in $names) {
+            $path = Join-Path "$PWD/nova-windows/output" $name
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "SignPath artifact omitted $name" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $path
+            if ($signature.Status -ne 'Valid') { throw "Invalid Authenticode signature for ${name}: $($signature.Status)" }
+            Write-Host "SIGNATURE_VALID $name $($signature.SignerCertificate.Subject)"
+          }
 
       - name: Download unsigned binaries (dry-run / pre-SignPath)
         if: ${{ needs.sign-binaries.result == 'skipped' }}
