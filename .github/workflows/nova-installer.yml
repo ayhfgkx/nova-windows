@@ -12,6 +12,10 @@ env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
   NOVA_PLUGINS_COMMIT: 4ad606b2ec82516c034bead3eaa02db0649dbe76
 
+concurrency:
+  group: nova-installer-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   source-tests:
     runs-on: ubuntu-24.04
