@@ -10,7 +10,7 @@ permissions:
 
 env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
-  NOVA_PLUGINS_COMMIT: ddc5dcfdd7320ab0ca671b44fe2241f9c486be5c
+  NOVA_PLUGINS_COMMIT: 3b1babf5e9a89b54f37fb6c989bed36e82ede5ee
 
 jobs:
   source-tests:
