@@ -139,6 +139,17 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
 
   const unsigned held = g_held_letters.load(std::memory_order_relaxed);
   const Decision decision = Decide(event, g_state, held);
+  // 判定结果必须可见：钩子装上了却"不起作用"时，要能区分是"根本没收到这个键"
+  // （被更前面的钩子先吞了）还是"收到了但决定放行"。
+  // a = 类别*100 + 配置修饰键; b = 物理修饰键*10 + 是否吞。
+  if (nova::trace::Enabled()) {
+    const unsigned category = (event.vk >= 'A' && event.vk <= 'Z') ? 1
+                              : (GroupOfVk(event.vk) != 0 ? 2 : 3);
+    nova::trace::Composition(
+        "hook_seen",
+        category * 100 + g_state.configured.load(std::memory_order_relaxed),
+        event.physical * 10 + (decision.swallow ? 1u : 0u));
+  }
   if (!decision.swallow)
     return CallNextHookEx(nullptr, code, wParam, lParam);
 
