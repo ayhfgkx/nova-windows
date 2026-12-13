@@ -265,7 +265,14 @@ void ProbeMedium(DWORD helper_pid) {
   startup.lpDesktop = nullptr;
   handles.environment = GetEnvironmentStringsW();
   Check(handles.environment != nullptr, "inherit_medium_probe_environment");
-  const DWORD flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;
+  // A console-subsystem child started with CREATE_NO_WINDOW or
+  // CREATE_NEW_CONSOLE makes the kernel start conhost.exe for the child.
+  // Under the restricted medium token that conhost cannot initialise, so
+  // the child dies during DLL initialization with STATUS_DLL_INIT_FAILED
+  // (0xC0000142) before it runs any of its own code. Starting the child
+  // without a console allocation keeps the medium identity check, the
+  // helper identity check and the read-only RPC intact.
+  const DWORD flags = DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT;
   const BOOL spawned = restricted_primary
       ? CreateProcessAsUserW(handles.low, self, &command[0], nullptr, nullptr, FALSE, flags,
             handles.environment, nullptr, &startup, &child)

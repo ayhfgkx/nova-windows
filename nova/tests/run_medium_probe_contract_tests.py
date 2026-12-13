@@ -32,7 +32,14 @@ class MediumProbeContracts(unittest.TestCase):
         self.assertIn("handles.environment = GetEnvironmentStringsW();", PROBE)
         self.assertIn('Check(handles.environment != nullptr, "inherit_medium_probe_environment");', PROBE)
         self.assertIn("if (environment) FreeEnvironmentStringsW(environment);", PROBE)
-        self.assertIn("const DWORD flags = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;", PROBE)
+        self.assertIn("const DWORD flags = DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT;", PROBE)
+        # A console-subsystem child started with a console-allocation flag makes
+        # the kernel start conhost.exe under the restricted medium token, which
+        # fails DLL initialization with STATUS_DLL_INIT_FAILED (0xC0000142).
+        code = "\n".join(line for line in PROBE.splitlines()
+                        if not line.strip().startswith("//"))
+        self.assertNotIn("CREATE_NO_WINDOW", code)
+        self.assertNotIn("CREATE_NEW_CONSOLE", code)
         compact = ' '.join(PROBE.split())
         self.assertIn('restricted_primary ? CreateProcessAsUserW(handles.low, self, &command[0], nullptr, nullptr, FALSE, flags, handles.environment, nullptr, &startup, &child) : CreateProcessWithTokenW(handles.low, 0, self, &command[0], flags, handles.environment, nullptr, &startup, &child);', compact)
         self.assertNotRegex(SOURCE, r"SetEnvironmentVariable|_w?putenv|GITHUB_ACTIONS=")
