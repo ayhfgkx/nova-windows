@@ -18,6 +18,7 @@ HARNESS = r'''#include <windows.h>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <atomic>
 #include <initializer_list>
 #include <NovaLetterJumpTrace.h>
 #include <NovaLetterJumpReinject.h>
@@ -38,7 +39,7 @@ struct NovaTraceAlwaysOffInstall {
 // @POLICY@
 static unsigned configuredModifier=1, configuredScope=0, configuredMode=1;
 namespace nova { namespace keyhook {
-  inline unsigned OwnedEdgeMask() { return 0; }
+  inline std::atomic<unsigned>& OwnedEdgeMask() { static std::atomic<unsigned> mask{0}; return mask; }
   inline unsigned OwnedEdgeVk() { return 0; }
   inline bool OwnedEdgeExtended() { return false; }
   inline void OnModifierPressed(unsigned) {}
