@@ -758,14 +758,19 @@ bool save_single_setting(const std::string& plugin_id,
   const std::string previous_value =
       previous != vals.end() ? previous->second : std::string();
   vals[key] = val;
-  // 钩子权限是单个下拉：只有 elevated 才需要管理员助手，其余取值都要让它退出。
-  // 注意：助手启停必须在写盘之前完成，否则被拒时盘上会留下"已授权"的假状态。
+  // 钩子权限是单个下拉：只有 elevated 才需要管理员助手。
+  // 切到禁用/普通权限时停止助手是"尽力而为"——本来没在跑就不该算保存失败。
+  // 助手启停必须在写盘之前完成，否则被拒时盘上会留下"已授权"的假状态。
   if (plugin_id == "keymap-letter-cursor" && key == "hook") {
-    if (!set_elevated_helper(val == "elevated")) {
-      vals[key] = previous_value;
-      np::save_plugin_settings(user_root, plugin_id, vals);
-      nova::bump_plugins_gen();
-      return false;
+    if (val == "elevated") {
+      if (!set_elevated_helper(true)) {
+        vals[key] = previous_value;
+        np::save_plugin_settings(user_root, plugin_id, vals);
+        nova::bump_plugins_gen();
+        return false;
+      }
+    } else {
+      set_elevated_helper(false);
     }
   }
   if (!np::save_plugin_settings(user_root, plugin_id, vals)) {

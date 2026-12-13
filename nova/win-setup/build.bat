@@ -96,7 +96,7 @@ exit /b 0
 setlocal
 call "%VCVARS%" x64 >nul || exit /b 1
 cd /d "%W%"
-cl /nologo /std:c++17 /EHsc /utf-8 /MT /W4 /Iinclude nova/hookhost/hook_host.cpp /Fe:output\NovaKeyHookHost.exe /link user32.lib advapi32.lib || exit /b 1
+cl /nologo /std:c++17 /EHsc /utf-8 /MT /W4 /Iinclude nova/hookhost/hook_host.cpp /Fe:output\NovaKeyHookHost.exe /link user32.lib advapi32.lib shell32.lib || exit /b 1
 endlocal
 exit /b 0
 

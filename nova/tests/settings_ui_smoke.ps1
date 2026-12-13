@@ -237,7 +237,8 @@ $settings = @(
     @{ id = 3200; key = 'modifier'; entries = @('Ctrl', 'Alt', '关闭'); values = @('ctrl', 'alt', 'off'); default = 0 },
     @{ id = 3201; key = 'mode'; entries = @('任意字母后', '片段前', '片段后'); values = @('any', 'before', 'after'); default = 1 },
     @{ id = 3202; key = 'scope'; entries = @('仅命中字母', '全部字母'); values = @('matched', 'all'); default = 0 },
-    @{ id = 3203; key = 'hook'; entries = @('禁用', '普通权限', '高级权限'); values = @('off', 'normal', 'elevated'); default = 0 }
+    # 只切到 off/normal：选 elevated 会真的弹 UAC，CI 上不允许。
+    @{ id = 3203; key = 'hook'; entries = @('禁用', '普通权限', '高级权限'); values = @('off', 'normal'); default = 0 }
 )
 # Match WeaselUserDataPath(): REG_SZ RimeUserDir, otherwise %AppData%\Nova. Read only; no legacy locator DWORD fixtures.
 $userRoot = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Nova'

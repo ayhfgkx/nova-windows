@@ -86,7 +86,8 @@ static void reload(RimeApi* api, RimeSessionId session, const std::string& mode,
                    bool elevated = false) {
   std::ofstream settings(user_dir / "plugin_settings/keymap-letter-cursor.tsv", std::ios::binary);
   // 钩子权限是单个下拉：off / normal / elevated（不再有布尔开关）。
-  const char* permission = elevated ? "elevated" : (hook ? "normal" : "off");
+  const char* permission =
+      (hook && elevated) ? "elevated" : (hook ? "normal" : "off");
   settings << "mode\t" << mode << "\nmodifier\t" << modifier << "\nscope\t" << scope
            << "\nhook\t" << permission << '\n';
   settings.close();
@@ -300,10 +301,10 @@ static void run_layout(RimeApi* api, const std::string& id) {
     reload(api, session, "before", "off");
     require(property(api, session, "nova_key_capture").empty(), "modifier off retained capture");
     pass_key(api, session, 'h', 4, "2");
-    // 普通钩子仍由用户开关控制；提权开关已移除，发布值恒为 0。
+    // 钩子权限三态：off / normal / elevated，按发布值验证。
     reload(api, session, "before", "alt", true, "all", false, true);
     capture(api, session, "before", 8, 1, false, false);
-    reload(api, session, "before", "alt", true, "all", true, true);
+    reload(api, session, "before", "alt", true, "all", true, false);
     capture(api, session, "before", 8, 1, true, false);
     // Both ordinary modifier-off and plugin disable must revoke the published capture.
     reload(api, session, "before", "off", true, "all", true, true);
@@ -311,8 +312,8 @@ static void run_layout(RimeApi* api, const std::string& id) {
     reload(api, session, "before", "alt", false, "all", true, true);
     require(property(api, session, "nova_key_capture").empty(), "plugin disable retained elevated capture");
     reload(api, session, "before", "alt", true, "all", true, true);
-    capture(api, session, "before", 8, 1, true, false);
-    std::printf("PASS layout=%s hook off=>0 on=>1 elevated=0 modifier-off/disable=clear\n", id.c_str());
+    capture(api, session, "before", 8, 1, true, true);
+    std::printf("PASS layout=%s hook off=>0 normal=>1 elevated=>1,1 modifier-off/disable=clear\n", id.c_str());
     pass_key(api, session, 'x', 8, "1");
     reload(api, session, "before", "alt");
     jump(api, session, 'n', 8, 0, "before", top);
