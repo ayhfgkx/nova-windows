@@ -45,31 +45,25 @@ class InstallerDataTests(unittest.TestCase):
                                         capture_output=True, text=True, check=True)
                 self.assertEqual(expected, result.stdout.strip())
 
-    def test_helper_build_and_installer_payload_contract(self):
+    def test_elevated_helper_is_removed_from_build_and_payload(self):
         build = (SOURCE.parent / "build.bat").read_text(encoding="utf-8")
         pack = (SOURCE.parent / "pack.bat").read_text(encoding="utf-8")
         package = (SOURCE.parent / "package-installer.ps1").read_text(encoding="utf-8")
         remote_package = (SOURCE.parent.parent / "package.sh").read_text(encoding="utf-8")
         smoke = (SOURCE.parent.parent / "tests" / "installer_smoke.ps1").read_text(encoding="utf-8")
         nsi = (SOURCE.parent.parent.parent / "output" / "nova.nsi").read_text(encoding="utf-8")
-        self.assertIn("NovaKeyHookHost.exe", build)
-        self.assertIn("/std:c++17 /EHsc /utf-8 /MT /W4", build)
-        self.assertIn("user32.lib advapi32.lib shell32.lib", build)
-        self.assertIn("NovaKeyHookHost.exe", pack)
-        self.assertIn("NovaKeyHookHost.exe", package)
-        self.assertIn("NovaKeyHookHost.exe", smoke)
-        self.assertIn('!insertmacro SafeFile "NovaKeyHookHost.exe"', nsi)
-        self.assertEqual(2, nsi.count('/IM NovaKeyHookHost.exe'))
-        local_backup = remote_package.split('for f in weasel.dll', 1)[1].split('; do', 1)[0]
-        self.assertIn('NovaKeyHookHost.exe', local_backup)
+        # 提权助手已移除：不再编译、不再打包、不再随安装器发布。
+        for label, text in (("build.bat", build), ("pack.bat", pack),
+                            ("package-installer.ps1", package),
+                            ("package.sh", remote_package),
+                            ("installer_smoke.ps1", smoke), ("nova.nsi", nsi)):
+            self.assertNotIn("NovaKeyHookHost", text, label)
         release = (SOURCE.parents[2] / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertNotIn('NovaKeyHookHost', release)
         staging = release.split('name: Stage signable binaries', 1)[1].split('name: Upload unsigned binaries artifact', 1)[0]
-        self.assertIn('"NovaKeyHookHost.exe"', staging)
-        signed = release.split('name: Verify signed binaries include the elevated helper', 1)[1].split('name: Download unsigned binaries', 1)[0]
-        self.assertIn("'NovaKeyHookHost.exe'", signed)
+        signed = release.split('name: Verify signed binaries', 1)[1].split('name: Download unsigned binaries', 1)[0]
         self.assertIn("$signature.Status -ne 'Valid'", signed)
-        signing = pack.split('echo [pack] == sign binaries', 1)[1].split(')', 1)[0]
-        self.assertIn('NovaKeyHookHost.exe', signing)
+        self.assertIn('NovaPlugins.exe', staging)
 
     def test_letter_cursor_is_distributed_separately(self):
         repo = SOURCE.parents[2]

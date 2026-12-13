@@ -256,8 +256,6 @@ FunctionEnd
 Function StopNovaProcesses
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaPlugins.exe'
   Pop $0
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaKeyHookHost.exe'
-  Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM WeaselDeployer.exe'
   Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaServer.exe'
@@ -272,8 +270,6 @@ FunctionEnd
 ; 卸载区不能直接 Call 安装区函数，提供 un. 前缀版本。
 Function un.StopNovaProcesses
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaPlugins.exe'
-  Pop $0
-  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaKeyHookHost.exe'
   Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM WeaselDeployer.exe'
   Pop $0
@@ -349,7 +345,6 @@ Section "Nova"
   !insertmacro SafeFile "weaselx64.dll"
   !insertmacro SafeFile "WeaselDeployer.exe"
   !insertmacro SafeFile "NovaPlugins.exe"
-  !insertmacro SafeFile "NovaKeyHookHost.exe"
   !insertmacro SafeFile "NovaServer.exe"
   !insertmacro SafeFile "WeaselSetup.exe"
   File "WeaselLanguageProfile.ps1"

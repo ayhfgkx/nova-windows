@@ -21,6 +21,7 @@ HARNESS = r'''#include <windows.h>
 #include <atlbase.h>
 #include <cassert>
 #include <array>
+#include <atomic>
 #include <string_view>
 #include <cstdio>
 #include <map>
@@ -93,7 +94,7 @@ static BOOL FakeGetKeyboardState(PBYTE out) { if(!keyboardOk)return FALSE; std::
 static bool IsKeyboardDisabled() { return disabled; }
 __POLICY__
 namespace nova { namespace keyhook {
-  inline unsigned OwnedEdgeMask() { return 0; }
+  inline std::atomic<unsigned>& OwnedEdgeMask() { static std::atomic<unsigned> mask{0}; return mask; }
   inline unsigned OwnedEdgeVk() { return 0; }
   inline bool OwnedEdgeExtended() { return false; }
   inline void OnModifierPressed(unsigned) {}

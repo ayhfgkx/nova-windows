@@ -227,9 +227,6 @@ function Open-PluginSettings {
     $hook = [NovaSettingsSmoke]::GetDlgItem($window, 3203)
     Assert-True ([NovaSettingsSmoke]::Class($hook) -eq 'Button' -and [NovaSettingsSmoke]::Text($hook) -ceq '启用普通窗口按键钩子') 'Missing hook checkbox.'
     Assert-InClient $window $hook
-    $elevated = [NovaSettingsSmoke]::GetDlgItem($window, 3204)
-    Assert-True ([NovaSettingsSmoke]::Class($elevated) -eq 'Button' -and [NovaSettingsSmoke]::Text($elevated) -ceq '捕获高权限热键') 'Missing elevated checkbox.'
-    Assert-InClient $window $elevated
     return $window
 }
 function Assert-Saved([string]$Key, [string]$Value) {
@@ -277,7 +274,6 @@ try {
     $packageFiles = Get-PackageFiles $PluginPackage
     $result.package_files = $packageFiles
     Assert-True (@(Get-Process -Name NovaPlugins, WeaselDeployer -ErrorAction SilentlyContinue).Count -eq 0) 'Runner already has a settings/plugin process; refusing singleton import forwarding.'
-    Assert-True (@(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue).Count -eq 0) 'Disposable runner must not already have an authorized helper.'
     $result.import.status = 'running'
     $window = Open-Window $Plugins $result.import.arguments 'NovaPluginsCenterWindow' 'Nova 插件中心'
     $result.import.pid = $script:process.Id
@@ -311,15 +307,6 @@ try {
         Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, $setting.id), 0x147, 0, 0) -eq $setting.default) "Wrong manifest default: $($setting.key)"
     }
     Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 0) 'Hook should default to false.'
-    $elevated = [NovaSettingsSmoke]::GetDlgItem($window, 3204)
-    Assert-True ([NovaSettingsSmoke]::Send($elevated, 0xF0, 0, 0) -eq 0) 'Elevated should default to false.'
-    $helpersBefore = @(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-    Assert-True ($helpersBefore.Count -eq 0) 'Disposable runner must not already have an authorized helper.'
-    # Hook is off: this click must fail before LaunchElevatedHost, never raising UAC.
-    [void][NovaSettingsSmoke]::Send($elevated, 0xF5, 0, 0)
-    Assert-True ([NovaSettingsSmoke]::Send($elevated, 0xF0, 0, 0) -eq 0) 'Elevated must roll back without ordinary hook.'
-    Assert-True ([NovaSettingsSmoke]::Text([NovaSettingsSmoke]::GetDlgItem($window, 3031)) -ceq '请先启用普通窗口按键钩子，再授权高权限助手。') 'Missing prerequisite rejection status.'
-    Assert-True (!(Test-Path -LiteralPath $settingsPath -PathType Leaf)) 'Rejected elevation must not write settings.'
     foreach ($setting in $settings) {
         $combo = [NovaSettingsSmoke]::GetDlgItem($window, $setting.id)
         for ($i = 0; $i -lt $setting.values.Count; $i++) {
@@ -341,10 +328,6 @@ try {
     }
     Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3203), 0xF0, 0, 0) -eq 1) 'Hook did not persist after reopen.'
     Assert-Saved 'hook' 'true'
-    Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, 3204), 0xF0, 0, 0) -eq 0) 'Elevated must remain false after ordinary settings and reopen.'
-    Assert-Saved 'elevated' 'false'
-    Assert-True (@(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue).Count -eq 0) 'Ordinary settings must not start an elevated helper.'
-    $result.elevated_uac_requested = $false
     Close-Window $window
     $result.status = 'passed'
 } catch {

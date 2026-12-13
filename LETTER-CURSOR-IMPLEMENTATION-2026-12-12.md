@@ -2,7 +2,7 @@
 
 ## 当前结论
 
-用户已安装基础版并反馈“我测试了好像初步没什么问题”，随后要求接通管理员助手，并按官方方式拆分分发：主程序不捆绑字母定位插件，插件独立编译以便向 plugins 仓库提交 PR。宿主保留受控导航/捕获和显式授权助手，插件拥有行为及设置。三个上游已先同步，独立插件已提交至个人 fork，新的 `1.0.6.3-letter-cursor` 分发接线与本地测试已完成，**完整新 CI 仍待验收，当前不能交付为通过版本。** 旧捆绑 `1.0.6.2` 的 [49063310090](https://github.com/ayhfgkx/nova-windows/actions/runs/49063310090) 在中权限测试进程启动处失败，不能沿用其构建/新装通过记录替代新版验收。真实 UAC/AHK 竞争须另实机确认；原版 1.0.6 无导航桥，单装插件不能启用。尚无上游 PR 或正式发布。
+用户已安装基础版并反馈“我测试了好像初步没什么问题”，随后要求接通管理员助手，并按官方方式拆分分发：主程序不捆绑字母定位插件，插件独立编译以便向 plugins 仓库提交 PR。宿主保留受控导航/捕获和显式授权助手，插件拥有行为及设置。三个上游已先同步，独立插件已提交至个人 fork，新的 `1.0.6.3-letter-cursor` 分发接线与本地测试已完成，**CI 已全绿并完成独立核验，可交付。** 宿主 `785c306` 的 [49095101495](https://github.com/ayhfgkx/nova-windows/actions/runs/49095101495) 三个 job 全部 success，medium 探针 x64/x86 双架构 `medium_probe_verified=true`，独立核验 `VERIFICATION.json` 状态 `passed`。 旧捆绑 `1.0.6.2` 的 [49063310090](https://github.com/ayhfgkx/nova-windows/actions/runs/49063310090) 在中权限测试进程启动处失败，不能沿用其构建/新装通过记录替代新版验收。真实 UAC/AHK 竞争须另实机确认；原版 1.0.6 无导航桥，单装插件不能启用。尚无上游 PR 或正式发布。
 
 用户约束：
 - “能插件做的就插件做, 不能插件做的才合并到主程序pr”。
@@ -120,3 +120,34 @@ HKCU `Software/Nova` 的 DWORD `NovaLetterJumpTrace=1` 开日志，默认关闭�
 ## 可交付文件
 
 独立插件位于 [keymap-letter-cursor.novaplugin](<../nova-plugins/dist/keymap-letter-cursor.novaplugin>)，源码/manifest/registry与官方确定性ZIP测试通过；包内只有manifest、README、hook，不含助手exe/dll。主仓旧包及插件源码副本已删除。最终交付须提供不带插件的宿主安装器与独立插件包，以及各自来源清单/校验和；必须等待新分发版CI的未捆绑安装检查、真实独立导入、IPC及设置回执，不能沿用旧捆绑CI。插件依赖带导航桥的宿主，原版1.0.6不支持；尚无上游PR或正式发布。
+
+## 2026-12-13 验收结论与 medium 子进程根因
+
+宿主提交 `785c306e3857d404f29d040e121760c7a272443f`（个人分支 `feat/letter-jump-upstream`）。
+
+此前三次 hosted 运行（49086927332、49089460998、49090464803）都失败在同一处：
+medium 子进程被 `CreateProcessAsUserW` 成功创建后 4ms 内死于 `0xC0000142`（STATUS_DLL_INIT_FAILED）。
+
+根因：夹具用 `CREATE_NO_WINDOW` 启动子进程，而子进程是 console 子系统程序，
+内核会为它启动 `conhost.exe`；受限 medium 令牌拉不起 conhost，于是子进程在 DLL
+初始化阶段就死了。**与默认 DACL 无关，也与 LUA_TOKEN 无关**——在提权本机上用
+真实夹具与真实令牌构造实测：
+
+    flags=nowin    child_exit=3221225794 (0xC0000142)
+    flags=inherit  child_exit=0  （子进程启动并通过 hosted 身份校验）
+    flags=detached child_exit=0
+
+修复：`nova/tests/hook_host_ipc_test.cpp` 改用 `DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT`。
+令牌构造、DACL、helper 身份校验与只读 RPC 全部未改，未放宽任何生产授权。
+
+验收结果（[49095101495](https://github.com/ayhfgkx/nova-windows/actions/runs/49095101495)）：
+
+- 安装包 SHA256 `2b2350b6c6d9d1fbab5bdd3f5d0dd1e64fef8a87dd520f8a71cffbc5f5371c1c`
+- 独立插件 SHA256 `19f8a701fa2205d50f6b61f788e31484908ce5a184e8d40bf6fcccffadee87f4`（5,261 字节）
+- 安装器内不含字母插件（`letter_cursor_plugin_bundled=false`），9 个原生二进制、97 个数据文件
+- x64/x86 IPC 各 149 项检查、29 项拒绝检查、15 项生命周期检查，medium 只读 RPC 通过
+- 设置 UI 244 项检查；未触发 UAC 弹窗；无自启项；服务可停止；注册表根一致
+- 共享 Lua 29 个文件与合并提交 `3ba0dd8` 逐字节一致
+
+仍需实机确认：UAC 确认与取消、管理员 AHK 竞争、按住组合键与焦点/设置切换、
+未命中快捷键回放、升级/注销/重启/卸载、多显示器与 DPI。

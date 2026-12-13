@@ -299,19 +299,19 @@ static void run_layout(RimeApi* api, const std::string& id) {
     reload(api, session, "before", "off");
     require(property(api, session, "nova_key_capture").empty(), "modifier off retained capture");
     pass_key(api, session, 'h', 4, "2");
-    // Elevation is opt-in and only reaches the host when ordinary hook capture is on.
+    // 普通钩子仍由用户开关控制；提权开关已移除，发布值恒为 0。
     reload(api, session, "before", "alt", true, "all", false, true);
-    capture(api, session, "before", 8, 1, false, true);
+    capture(api, session, "before", 8, 1, false, false);
     reload(api, session, "before", "alt", true, "all", true, true);
-    capture(api, session, "before", 8, 1, true, true);
-    // Both ordinary modifier-off and plugin disable must revoke an elevated capture.
+    capture(api, session, "before", 8, 1, true, false);
+    // Both ordinary modifier-off and plugin disable must revoke the published capture.
     reload(api, session, "before", "off", true, "all", true, true);
     require(property(api, session, "nova_key_capture").empty(), "modifier off retained elevated capture");
     reload(api, session, "before", "alt", false, "all", true, true);
     require(property(api, session, "nova_key_capture").empty(), "plugin disable retained elevated capture");
     reload(api, session, "before", "alt", true, "all", true, true);
-    capture(api, session, "before", 8, 1, true, true);
-    std::printf("PASS layout=%s elevated hook=0=>0 hook=1=>1 modifier-off/disable=clear\n", id.c_str());
+    capture(api, session, "before", 8, 1, true, false);
+    std::printf("PASS layout=%s hook off=>0 on=>1 elevated=0 modifier-off/disable=clear\n", id.c_str());
     pass_key(api, session, 'x', 8, "1");
     reload(api, session, "before", "alt");
     jump(api, session, 'n', 8, 0, "before", top);

@@ -103,12 +103,6 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
 }
 
 STDMETHODIMP WeaselTSF::Deactivate() {
-  // Revoke elevated capture before releasing the TSF context.
-  if (_novaLetterJumpWindow != nullptr)
-    KillTimer(_novaLetterJumpWindow, nova::keyhookhost::kTimerId);
-  _novaElevatedHook.Close();
-  _NovaClearElevatedOwnedEdges();
-  _novaElevatedReady = false;
   if (_novaLetterJumpWindow != nullptr) {
     SetWindowLongPtrW(_novaLetterJumpWindow, GWLP_USERDATA, 0);
     DestroyWindow(_novaLetterJumpWindow);

@@ -93,10 +93,12 @@ class SettingsSmokeContracts(unittest.TestCase):
     def test_receipt_and_existing_ui_no_uac_assertions_remain(self):
         for field in ("plugin_package_sha256", "package_files", "imported_files", "letter_cursor_plugin_bundled", "fresh_user_plugin", "fresh_settings", "payload_sha256_matches", "elapsed_ms", "status_text"):
             self.assertIn(field, SOURCE)
-        for assertion in ("Wrong manifest default:", "Hook should default to false.", "Elevated should default to false.", "Elevated must roll back without ordinary hook.", "Rejected elevation must not write settings.", "did not persist after reopen.", "Ordinary settings must not start an elevated helper."):
+        for assertion in ("Wrong manifest default:", "Hook should default to false.", "did not persist after reopen."):
             self.assertIn(assertion, SOURCE)
-        self.assertEqual(SOURCE.count("Send($elevated, 0xF5, 0, 0)"), 1)
-        self.assertLess(SOURCE.index("Send($elevated, 0xF5, 0, 0)"), SOURCE.index("foreach ($value in @('true', 'false', 'true'))"))
+        self.assertEqual(SOURCE.count("Send($hook, 0xF5, 0, 0)"), 1)
+        # 提权助手与高权限开关已移除：设置界面不再有该控件，也不再启动助手。
+        for removed in ("$elevated", "3204", "NovaKeyHookHost", "LaunchElevatedHost", "StopElevatedHost"):
+            self.assertNotIn(removed, SOURCE)
         self.assertIn("$result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Receipt", SOURCE)
 
     def test_only_owned_process_is_closed_or_stopped(self):

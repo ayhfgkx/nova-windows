@@ -4,7 +4,6 @@
 #include "NovaPluginsResource.h"
 #include "NovaPluginStore.h"
 #include <NovaOptions.h>
-#include <NovaKeyHookHost.h>
 #include <WeaselIPC.h>
 #include <WeaselUtility.h>
 #include <windowsx.h>
@@ -745,8 +744,6 @@ bool save_single_setting(const std::string& plugin_id,
   const auto user_root = WeaselUserDataPath();
   auto vals = np::load_plugin_settings(user_root, plugin_id);
   vals[key] = val;
-  if (plugin_id == "keymap-letter-cursor" && key == "hook" && val == "false")
-    vals["elevated"] = "false";
   if (!np::save_plugin_settings(user_root, plugin_id, vals)) {
     set_status(L"设置保存失败，请检查用户目录的写入权限。", true);
     return false;
@@ -755,75 +752,6 @@ bool save_single_setting(const std::string& plugin_id,
   if (notify)
     notify_server();
   return true;
-}
-
-void save_letter_cursor_checkbox(SettingCtrl& sc, bool on) {
-  const std::string key = sc.spec.key;
-  const auto saved = np::load_plugin_settings(WeaselUserDataPath(),
-                                              "keymap-letter-cursor");
-  auto enabled = [&](const char* key) {
-    const auto it = saved.find(key);
-    return it != saved.end() && (it->second == "true" || it->second == "1");
-  };
-  auto check = [&](const std::string& key, bool value) {
-    for (auto& control : g->setting_ctrls) {
-      if (control.spec.key == key)
-        Button_SetCheck(control.control, value ? BST_CHECKED : BST_UNCHECKED);
-    }
-  };
-  auto restore = [&](const std::string& key) {
-    const auto actual = np::load_plugin_settings(WeaselUserDataPath(),
-                                                 "keymap-letter-cursor");
-    const auto it = actual.find(key);
-    check(key, it != actual.end() && (it->second == "true" || it->second == "1"));
-  };
-  if (key == "elevated" && on) {
-    if (!enabled("hook")) {
-      check("elevated", false);
-      set_status(L"请先启用普通窗口按键钩子，再授权高权限助手。", true);
-      return;
-    }
-    if (!nova::keyhookhost::LaunchElevatedHost(g->hwnd)) {
-      check("elevated", false);
-      const bool stopped = nova::keyhookhost::StopElevatedHost(g->hwnd);
-      const bool saved_off = save_single_setting("keymap-letter-cursor",
-                                                 "elevated", "false", true);
-      if (!saved_off)
-        restore("elevated");
-      set_status(!stopped ? L"授权未完成，且无法确认助手已停止；请退出助手后重试。"
-                 : !saved_off ? L"授权未完成；助手已停止，但关闭设置未能保存。"
-                              : L"已取消授权或助手启动失败，高权限捕获保持关闭。",
-                 true);
-      return;
-    }
-    if (!save_single_setting("keymap-letter-cursor", "elevated", "true", true)) {
-      const bool stopped = nova::keyhookhost::StopElevatedHost(g->hwnd);
-      restore("elevated");
-      set_status(stopped ? L"设置保存失败，已停止刚授权的助手。"
-                         : L"设置保存失败，且无法确认助手已停止；请退出助手。",
-                 true);
-      return;
-    }
-    set_status(L"已授权助手；仅在有效组字期间请求捕获，不代表当前已捕获。", false);
-    return;
-  }
-  const bool stopped = on || nova::keyhookhost::StopElevatedHost(g->hwnd);
-  if (!save_single_setting("keymap-letter-cursor", key,
-                            on ? "true" : "false", true)) {
-    restore(key);
-    if (key == "hook")
-      restore("elevated");
-    if (!on)
-      set_status(stopped ? L"助手已停止，但关闭设置保存失败；请重试。"
-                         : L"关闭设置保存失败，且无法确认助手已停止。", true);
-    return;
-  }
-  if (!on && key == "hook")
-    check("elevated", false);
-  if (!on)
-    set_status(stopped ? L"已关闭高权限捕获请求并停止助手。"
-                       : L"已保存关闭请求，但无法确认助手已停止；请退出助手。",
-               !stopped);
 }
 
 void rebuild_setting_ctrls(const np::Plugin* p) {
@@ -1636,8 +1564,6 @@ void toggle_selected_installed() {
     return;
   }
   const bool next_on = !nova_store::is_enabled(p);
-  const bool helper_stopped = next_on || p.id != "keymap-letter-cursor" ||
-                              nova::keyhookhost::StopElevatedHost(g->hwnd);
   if (!nova_store::set_enabled(p, next_on, g->plugins)) {
     set_status(L"切换插件状态失败。", true);
     return;
@@ -1646,9 +1572,7 @@ void toggle_selected_installed() {
   notify_server();
   populate_list(p.id);
 
-  if (!helper_stopped) {
-    set_status(L"插件已停用，但无法确认高权限助手已停止；请退出助手。", true);
-  } else if (p.type == "model") {
+  if (p.type == "model") {
     set_status(next_on ? (L"已启用语言模型「" + w(p.name) + L"」，立即生效。")
                        : (L"已停用语言模型「" + w(p.name) + L"」，已切回默认模型。"),
                false);
@@ -2487,12 +2411,8 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         auto& sc = g->setting_ctrls[id - IDC_SETTING_BASE];
         if (sc.spec.type == "bool" && code == BN_CLICKED) {
           const bool on = Button_GetCheck(sc.control) == BST_CHECKED;
-          if (g->settings_plugin_id == "keymap-letter-cursor" &&
-              (sc.spec.key == "elevated" || sc.spec.key == "hook"))
-            save_letter_cursor_checkbox(sc, on);
-          else
-            save_single_setting(g->settings_plugin_id, sc.spec.key,
-                                on ? "true" : "false", true);
+          save_single_setting(g->settings_plugin_id, sc.spec.key,
+                              on ? "true" : "false", true);
           return 0;
         }
         if (sc.spec.type == "select" && code == CBN_SELCHANGE) {

@@ -104,7 +104,6 @@ jobs:
             "NovaServer.exe",
             "WeaselDeployer.exe",
             "NovaPlugins.exe",
-            "NovaKeyHookHost.exe",
             "WeaselSetup.exe",
             "rime.dll",
             "rime_deployer.exe"
@@ -186,13 +185,13 @@ jobs:
           name: nova-binaries-signed
           path: nova-windows/output
 
-      - name: Verify signed binaries include the elevated helper
+      - name: Verify signed binaries
         if: ${{ needs.sign-binaries.result == 'success' }}
         shell: pwsh
         run: |
           $names = @(
             'weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe',
-            'NovaPlugins.exe', 'NovaKeyHookHost.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe'
+            'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe'
           )
           foreach ($name in $names) {
             $path = Join-Path "$PWD/nova-windows/output" $name

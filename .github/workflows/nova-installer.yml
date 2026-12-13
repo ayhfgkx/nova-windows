@@ -10,7 +10,7 @@ permissions:
 
 env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
-  NOVA_PLUGINS_COMMIT: a94f7a9c909873824003e0a08ef1d8ec24e6d3aa
+  NOVA_PLUGINS_COMMIT: ddc5dcfdd7320ab0ca671b44fe2241f9c486be5c
 
 jobs:
   source-tests:
@@ -24,7 +24,6 @@ jobs:
         run: |
           python3 -B -I nova/tests/run_installer_data_tests.py
           python3 -B -I nova/tests/run_settings_ui_smoke_contract_tests.py
-          python3 -B -I nova/tests/run_medium_probe_contract_tests.py
           python3 -B -I nova/tests/run_stage_navigation_runtime_tests.py
           python3 -B -I nova/tests/run_official_tsf_input_test.py --self-test
           python3 -B -I nova/tests/run_letter_jump_tsf_test.py --self-test
@@ -32,8 +31,6 @@ jobs:
           python3 -B -I nova/tests/run_letter_jump_trace_test.py --self-test
           python3 -B -I nova/tests/run_d2d_lifetime_test.py --self-test
           python3 -B -I nova/tests/run_key_hook_decision_test.py --self-test
-          python3 -B -I nova/tests/run_elevated_hook_tsf_test.py --self-test
-          python3 -B -I nova/tests/run_hook_host_transport_test.py --self-test
 
   plugin-package:
     runs-on: ubuntu-24.04
@@ -153,15 +150,6 @@ jobs:
           if (!(Test-Path -LiteralPath "$env:ProgramFiles/7-Zip/7z.exe")) { throw '7-Zip is required' }
           New-Item -ItemType Directory -Force "$env:NOVA_ROOT/logs" | Out-Null
 
-      - name: Verify hosted medium child startup before the Windows build
-        timeout-minutes: 2
-        run: |
-          $fixture = Join-Path $env:RUNNER_TEMP 'nova-medium-startup.exe'
-          cl /nologo /std:c++17 /EHsc /W4 /WX /utf-8 /Iinclude nova/tests/hook_host_ipc_test.cpp user32.lib advapi32.lib shell32.lib gdi32.lib "/Fo$env:RUNNER_TEMP/nova-medium-startup.obj" "/Fe$fixture" delayimp.lib /link /DELAYLOAD:user32.dll
-          if ($LASTEXITCODE -ne 0) { throw 'Medium startup fixture compilation failed' }
-          & $fixture --medium-startup
-          if ($LASTEXITCODE -ne 0) { throw 'Hosted medium child startup failed' }
-
       - name: Prepare verified static Nova data
         run: ./nova/win-setup/prepare-installer-data.ps1
 
@@ -207,35 +195,6 @@ jobs:
           & ./nova/win-setup/setup.bat *>&1 | Tee-Object "$env:NOVA_ROOT/logs/setup.log"
           if ($LASTEXITCODE -ne 0) { throw 'Nova dependency/binary build failed' }
 
-      - name: Test helper protocol policy and production self-test
-        run: |
-          $ErrorActionPreference = 'Stop'
-          python -B -I nova/tests/run_elevated_hook_ui_test.py
-          if ($LASTEXITCODE -ne 0) { throw 'Elevated settings UAC rollback regression failed' }
-          python -B -I nova/tests/run_elevated_hook_tsf_test.py
-          if ($LASTEXITCODE -ne 0) { throw 'Elevated TSF snapshot/lifecycle regression failed' }
-          python -B -I nova/tests/run_hook_host_protocol_test.py
-          if ($LASTEXITCODE -ne 0) { throw 'Hook host production policy regression failed' }
-          python -B -I nova/tests/run_hook_host_transport_test.py --arch x64
-          if ($LASTEXITCODE -ne 0) { throw 'Hook host commit/stop transport regression failed' }
-          & ./output/NovaKeyHookHost.exe --self-test
-          if ($LASTEXITCODE -ne 0) { throw 'Hook host production self-test failed' }
-
-      - name: Configure x86 helper client regression compiler
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x86
-          sdk: 10.0.22621.0
-
-      - name: Verify x86 helper client and TSF wiring
-        run: |
-          python -B -I nova/tests/run_hook_host_protocol_test.py --arch x86
-          if ($LASTEXITCODE -ne 0) { throw 'x86 helper protocol regression failed' }
-          python -B -I nova/tests/run_hook_host_transport_test.py --arch x86
-          if ($LASTEXITCODE -ne 0) { throw 'x86 helper transport regression failed' }
-          python -B -I nova/tests/run_elevated_hook_tsf_test.py --arch x86
-          if ($LASTEXITCODE -ne 0) { throw 'x86 elevated TSF regression failed' }
-
       - name: Restore x64 compiler for engine and installed smoke tests
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -271,31 +230,6 @@ jobs:
           -Installer "./output/archives/Nova-$env:NOVA_VERSION-installer.exe"
           -BuildSources ./output/archives/BUILD-SOURCES.json
           -Version "$env:NOVA_VERSION"
-
-      - name: Verify installed helper authenticated IPC and lease lifetime
-        timeout-minutes: 3
-        run: >-
-          ./nova/tests/run_hook_host_ipc_smoke.ps1
-          -InstalledRoot "$env:RUNNER_TEMP/Nova Installer Acceptance/nova-$env:NOVA_VERSION"
-          -Receipt "$env:NOVA_ROOT/logs/helper-ipc-smoke-x64.json"
-          -Arch x64
-
-      - name: Configure x86 compiler for installed client IPC smoke
-        id: ipc_x86_compiler
-        if: ${{ !cancelled() && steps.fresh_install.outcome == 'success' }}
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x86
-          sdk: 10.0.22621.0
-
-      - name: Verify installed x86 client against x64 elevated helper
-        if: ${{ !cancelled() && steps.fresh_install.outcome == 'success' && steps.ipc_x86_compiler.outcome == 'success' }}
-        timeout-minutes: 3
-        run: >-
-          ./nova/tests/run_hook_host_ipc_smoke.ps1
-          -InstalledRoot "$env:RUNNER_TEMP/Nova Installer Acceptance/nova-$env:NOVA_VERSION"
-          -Receipt "$env:NOVA_ROOT/logs/helper-ipc-smoke-x86.json"
-          -Arch x86
 
       - name: Verify plugin settings UI and persistence
         if: ${{ !cancelled() && steps.fresh_install.outcome == 'success' }}
