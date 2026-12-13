@@ -85,9 +85,10 @@ static void reload(RimeApi* api, RimeSessionId session, const std::string& mode,
                    const std::string& scope = "matched", bool hook = false,
                    bool elevated = false) {
   std::ofstream settings(user_dir / "plugin_settings/keymap-letter-cursor.tsv", std::ios::binary);
+  // 钩子权限是单个下拉：off / normal / elevated（不再有布尔开关）。
+  const char* permission = elevated ? "elevated" : (hook ? "normal" : "off");
   settings << "mode\t" << mode << "\nmodifier\t" << modifier << "\nscope\t" << scope
-           << "\nhook\t" << (hook ? "true" : "false")
-           << "\nelevated\t" << (elevated ? "true" : "false") << '\n';
+           << "\nhook\t" << permission << '\n';
   settings.close();
   require(!settings.fail(), "cannot write isolated plugin settings");
   api->set_property(session, "nova_hooks", enabled ? plugin_dir.c_str() : "");
