@@ -49,6 +49,11 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "© 2026 nova-ime · GPL-3.0 · 源�
 SetCompressor /SOLID lzma
 RequestExecutionLevel admin
 
+; 启用签名打包时由 pack.bat 传入 sign.bat 路径，在生成安装包前先给 uninstall.exe 签名。
+!ifdef NOVA_SIGN_UNINST
+!uninstfinalize 'call "${NOVA_SIGN_UNINST}" "%1"'
+!endif
+
 Var Layout
 Var RadioZrm
 Var RadioFlypy

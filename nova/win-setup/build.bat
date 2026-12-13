@@ -70,7 +70,9 @@ rem ---------------------------------------------------------------------------
 :find_vs
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" (echo [build] Visual Studio not found. & exit /b 1)
-for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+set "VSDIR="
+for /f "usebackq delims=" %%i in (`"%VSWHERE%" -version "[17.0,18.0)" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+if not defined VSDIR for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
 if not defined VSDIR (echo [build] VS C++ tools not found. & exit /b 1)
 set "VCVARS=%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat"
 set "CMAKEBIN=%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
@@ -99,19 +101,30 @@ exit /b 0
 :weasel64
 setlocal
 call "%VCVARS%" x64 >nul || exit /b 1
+call :resolve_sdk
 set "INCLUDE=%~dp0inc;%INCLUDE%"
 cd /d "%W%"
 cscript //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION NOVA_APP_VERSION || exit /b 1
-msbuild weasel.sln /m /t:Build /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=%SDKVER% /nologo /v:minimal > "%R%\build-weasel64.log" 2>&1 || (findstr /i "error" "%R%\build-weasel64.log" & exit /b 1)
+msbuild weasel.sln /m /t:Build /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel64.log" 2>&1 || (findstr /i "error" "%R%\build-weasel64.log" & exit /b 1)
 endlocal
 exit /b 0
 
 :weasel32
 setlocal
 call "%VCVARS%" x86 >nul || exit /b 1
+call :resolve_sdk
 set "INCLUDE=%~dp0inc;%INCLUDE%"
 cd /d "%W%"
-msbuild WeaselTSF\WeaselTSF.vcxproj /m /t:Build /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%SDKVER% /nologo /v:minimal > "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
-msbuild WeaselSetup\WeaselSetup.vcxproj /m /t:Build /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%SDKVER% /nologo /v:minimal >> "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
+msbuild WeaselTSF\WeaselTSF.vcxproj /m /t:Build /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
+msbuild WeaselSetup\WeaselSetup.vcxproj /m /t:Build /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal >> "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
 endlocal
+exit /b 0
+
+:resolve_sdk
+set "EFFECTIVE_SDKVER=%SDKVER%"
+if exist "%ProgramFiles(x86)%\Windows Kits\10\Include\%SDKVER%\um\windows.h" exit /b 0
+if defined WindowsSDKVersion (
+  set "EFFECTIVE_SDKVER=%WindowsSDKVersion:\=%"
+)
+echo [build] SDK %SDKVER% not installed, using %EFFECTIVE_SDKVER%
 exit /b 0

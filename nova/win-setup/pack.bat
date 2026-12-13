@@ -37,9 +37,34 @@ if not exist "%OUT%\archives" mkdir "%OUT%\archives"
 set "EXE=%OUT%\archives\Nova-%VERSION%-installer.exe"
 if exist "%EXE%" del /f /q "%EXE%"
 
+set "SIGN_BAT=%~dp0sign.bat"
+set "SIGN_ENABLED=0"
+set "SIGN_ENV=%NOVA_SIGN_ENV_FILE%"
+if not defined SIGN_ENV set "SIGN_ENV=%R%\sign-env.bat"
+if "%NOVA_SIGN%"=="0" (
+  echo [pack] signing disabled ^(NOVA_SIGN=0^)
+) else (
+  if exist "%SIGN_ENV%" (
+    call "%SIGN_ENV%"
+    set "NOVA_SIGN_ENV_LOADED=1"
+  )
+  call :probe_signing || goto fail
+)
+
+if "%SIGN_ENABLED%"=="1" (
+  echo [pack] == sign binaries
+  for %%f in (weasel.dll weaselx64.dll rime.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe rime_deployer.exe) do (
+    call "%SIGN_BAT%" "%OUT%\%%f" || goto fail
+  )
+)
+
 echo [pack] == makensis %VERSION% (%VI_VERSION%)
 pushd "%OUT%" || goto fail
-"%MAKENSIS%" /V2 "/DNOVA_VERSION=%VERSION%" "/DNOVA_VI_VERSION=%VI_VERSION%" nova.nsi > "%R%\pack-nsis.log" 2>&1
+if "%SIGN_ENABLED%"=="1" (
+  "%MAKENSIS%" /V2 "/DNOVA_VERSION=%VERSION%" "/DNOVA_VI_VERSION=%VI_VERSION%" "/DNOVA_SIGN_UNINST=%SIGN_BAT%" nova.nsi > "%R%\pack-nsis.log" 2>&1
+) else (
+  "%MAKENSIS%" /V2 "/DNOVA_VERSION=%VERSION%" "/DNOVA_VI_VERSION=%VI_VERSION%" nova.nsi > "%R%\pack-nsis.log" 2>&1
+)
 set "NSIS_RC=%ERRORLEVEL%"
 popd
 if not "%NSIS_RC%"=="0" (
@@ -50,6 +75,11 @@ if not "%NSIS_RC%"=="0" (
 if not exist "%EXE%" (
   echo [pack] missing output installer %EXE%
   goto fail
+)
+
+if "%SIGN_ENABLED%"=="1" (
+  echo [pack] == sign installer
+  call "%SIGN_BAT%" "%EXE%" || goto fail
 )
 
 set "DESKTOP=%USERPROFILE%\Desktop"
@@ -87,12 +117,39 @@ if "%NOVA_WIN_INSTALL_TEST%"=="1" (
 for /f "skip=1 tokens=1" %%h in ('certutil -hashfile "%EXE%" SHA256') do (
   if not defined PACK_SHA set "PACK_SHA=%%h"
 )
+echo [pack] SIGNED %SIGN_ENABLED%
 echo [pack] SHA256 %PACK_SHA%
 echo [pack] PACK_OK
 exit /b 0
 
 :fail
 echo [pack] PACK_FAILED
+exit /b 1
+
+:probe_signing
+if not exist "%SIGN_BAT%" (
+  if "%NOVA_SIGN%"=="1" (
+    echo [pack] NOVA_SIGN=1 but missing %SIGN_BAT%
+    exit /b 1
+  )
+  echo [pack] signing skipped ^(missing sign.bat^)
+  exit /b 0
+)
+call "%SIGN_BAT%" --check
+set "SIGN_CHECK_RC=%ERRORLEVEL%"
+if "%SIGN_CHECK_RC%"=="0" (
+  set "SIGN_ENABLED=1"
+  exit /b 0
+)
+if "%SIGN_CHECK_RC%"=="2" (
+  if "%NOVA_SIGN%"=="1" (
+    echo [pack] NOVA_SIGN=1 but no signing config found ^(set NOVA_SIGN_* or create %SIGN_ENV%^)
+    exit /b 1
+  )
+  echo [pack] signing skipped ^(no NOVA_SIGN_* configured^)
+  exit /b 0
+)
+echo [pack] signing precheck failed with code %SIGN_CHECK_RC%
 exit /b 1
 
 :find_nsis

@@ -8,6 +8,8 @@
 #   NOVA_VERSION=1.0.6 nova/package.sh                     编译 + 在 Windows 打包 + 拉回校验
 #   NOVA_SKIP_BUILD=1 NOVA_VERSION=1.0.6 nova/package.sh   跳过 C++ 编译，仅同步数据并在 Windows 重打包
 #   NOVA_WIN_INSTALL_TEST=1 NOVA_VERSION=1.0.6 nova/package.sh  打包后在 Windows 测试机执行静默实装烟测
+#   NOVA_SIGN=1 NOVA_VERSION=1.0.6 nova/package.sh         强制执行代码签名（读取 Windows 侧 C:\nova\sign-env.bat 或 NOVA_SIGN_*）
+#   NOVA_SIGN=0 NOVA_VERSION=1.0.6 nova/package.sh         跳过代码签名（即使测试机已配置 sign-env.bat）
 #
 # 步骤：
 #   1. 把这个仓库里改过的源码拷到 Windows 的 C:\nova\nova-windows，nova-macos 的 nova-ui、nova-lm 拷到 C:\nova\nova-macos，
@@ -23,7 +25,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION="${NOVA_VERSION:-1.0.6}"
-HOST="${NOVA_WIN_HOST:-192.168.1.3}"
+HOST="${NOVA_WIN_HOST:-192.168.1.4}"
 WUSER="${NOVA_WIN_USER:-oliver}"
 MACOS="${NOVA_MACOS_DIR:-../nova-macos}"
 
@@ -49,6 +51,10 @@ if v < m:
     print(f"错误：NOVA_VERSION={ver} 低于 plugin_schema.json 的 nova_version={min_ver}，拒绝打包（否则安装后将拒绝官方插件）", file=sys.stderr)
     sys.exit(1)
 PY
+# 先确认测试机在线：给定地址不通就扫网段找（地址常被路由器重新分配）。
+HOST=$(bash nova/find-win-host.sh "$HOST" "$WUSER") || { echo "找不到 Windows 测试机，停止打包"; exit 1; }
+echo "Windows 测试机：$WUSER@$HOST"
+
 SS="$MACOS/build-release/Build/Products/Release/Squirrel.app/Contents/SharedSupport"
 UPSTREAM_BASE=f96ed24   # 分叉前的小狼毫提交；之后改过的文件都要拷过去
 
@@ -122,6 +128,7 @@ echo "数据 $(du -sh "$D" | cut -f1)"
 
 echo "== 同步打包脚本与数据到 Windows 测试机"
 wput nova/win-setup/pack.bat "$W:C:/nova/nova-windows/nova/win-setup/pack.bat"
+wput nova/win-setup/sign.bat "$W:C:/nova/nova-windows/nova/win-setup/sign.bat"
 if [ -n "${NOVA_SKIP_DATA:-}" ]; then
   wput output/LICENSE.txt "$W:C:/nova/nova-windows/output/LICENSE.txt"
   wput output/nova.nsi "$W:C:/nova/nova-windows/output/nova.nsi"
@@ -139,9 +146,25 @@ echo "== 在 Windows 测试机打包（makensis.exe）"
 # 版本信息要四段：1.0.5 -> 1.0.5.0，1.0.5.1 不变
 VI_VERSION="$(echo "$VERSION.0.0.0" | cut -d. -f1-4)"
 INSTALL_TEST="${NOVA_WIN_INSTALL_TEST:-0}"
-pack_out=$(wssh "set NOVA_WIN_INSTALL_TEST=$INSTALL_TEST&& C:\nova\nova-windows\nova\win-setup\pack.bat $VERSION $VI_VERSION")
+PACK_ENV="set \"NOVA_WIN_INSTALL_TEST=$INSTALL_TEST\""
+for var in NOVA_SIGN NOVA_SIGN_SHA1 NOVA_SIGN_SUBJECT NOVA_SIGN_AUTO NOVA_SIGN_TIMESTAMP_URL NOVA_SIGN_SKIP_VERIFY; do
+  val="${!var:-}"
+  if [ -n "$val" ]; then
+    case "$val" in
+      *[\&\|\<\>\^\%!\"$'\r'$'\n']*)
+        echo "错误：$var 包含非法 cmd 特殊字符，请改为写在 Windows 侧 C:\\nova\\sign-env.bat"
+        exit 1
+        ;;
+    esac
+    PACK_ENV="$PACK_ENV&& set \"$var=$val\""
+  fi
+done
+pack_out=$(wssh "$PACK_ENV&& C:\nova\nova-windows\nova\win-setup\pack.bat $VERSION $VI_VERSION")
 echo "$pack_out"
 echo "$pack_out" | grep -q "PACK_OK" || { echo "Windows 打包失败，日志在 Windows 的 C:\\nova\\pack-nsis.log"; exit 1; }
+if [ "${NOVA_SIGN:-}" = "1" ]; then
+  echo "$pack_out" | grep -q "\[pack\] SIGNED 1" || { echo "错误：NOVA_SIGN=1 但打包产物未完成签名"; exit 1; }
+fi
 WIN_SHA=$(echo "$pack_out" | tr -d '\r' | awk '/\[pack\] SHA256 / {print tolower($3)}' | tail -1)
 
 echo "== 拷贝一份安装包回 macOS（Windows 侧与桌面均保留）"

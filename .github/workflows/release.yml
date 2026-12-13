@@ -28,7 +28,7 @@ env:
 jobs:
   build-binaries:
     name: Build Windows Binaries (x64 + Win32)
-    runs-on: windows-latest
+    runs-on: windows-2022
     outputs:
       version: ${{ steps.meta.outputs.version }}
       vi_version: ${{ steps.meta.outputs.vi_version }}
@@ -84,6 +84,7 @@ jobs:
         shell: cmd
         env:
           NOVA_APP_VERSION: ${{ steps.meta.outputs.version }}
+          NOVA_SKIP_NSIS: '1'
         run: |
           call "%NOVA_ROOT%\nova-windows\nova\win-setup\setup.bat"
           if errorlevel 1 exit /b 1
@@ -150,7 +151,7 @@ jobs:
     name: Build Data & Package NSIS Installer
     needs: [build-binaries, sign-binaries]
     if: ${{ always() && needs.build-binaries.result == 'success' && (needs.sign-binaries.result == 'success' || needs.sign-binaries.result == 'skipped') }}
-    runs-on: windows-latest
+    runs-on: windows-2022
     outputs:
       installer_artifact_id: ${{ steps.upload_installer.outputs.artifact-id }}
       installer_name: Nova-${{ needs.build-binaries.outputs.version }}-installer.exe
@@ -202,11 +203,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Ensure python3 resolves to actions/setup-python instead of the WindowsApps stub.
+          # Ensure python3 resolves to actions/setup-python instead of the WindowsApps stub,
+          # and provide a shasum shim for scripts/fetch-model.sh on Windows Git Bash.
           mkdir -p "$RUNNER_TEMP/pybin"
           PY_EXE="$(command -v python)"
           printf '#!/bin/sh\nexec "%s" "$@"\n' "$PY_EXE" > "$RUNNER_TEMP/pybin/python3"
           chmod +x "$RUNNER_TEMP/pybin/python3"
+          if ! command -v shasum >/dev/null 2>&1; then
+            cat > "$RUNNER_TEMP/pybin/shasum" <<'EOF'
+          #!/bin/sh
+          if [ "${1:-}" = "-a" ] && [ "${2:-}" = "256" ]; then
+            shift 2
+          fi
+          exec sha256sum "$@"
+          EOF
+            chmod +x "$RUNNER_TEMP/pybin/shasum"
+          fi
           export PATH="$RUNNER_TEMP/pybin:$PATH"
           python3 --version
 
@@ -240,6 +252,7 @@ jobs:
           cp nova-lm/model/gpt2.gguf nova-lm/model/charmap.tsv "$D/nova_lm/"
           cp ../nova-windows/output/data/weasel.yaml ../nova-windows/nova/help.html "$D/"
           cp ../nova-windows/LICENSE.txt ../nova-windows/output/LICENSE.txt
+          cp ../nova-windows/WeaselSetup/WeaselLanguageProfile.ps1 ../nova-windows/output/WeaselLanguageProfile.ps1
 
       - name: Precompile Rime dictionaries on Windows
         shell: pwsh
@@ -268,6 +281,8 @@ jobs:
 
       - name: Package NSIS installer
         shell: cmd
+        env:
+          NOVA_SIGN: '0'
         run: |
           mkdir "%NOVA_ROOT%" 2>nul
           mklink /J "%NOVA_ROOT%\nova-windows" "%CD%\nova-windows"

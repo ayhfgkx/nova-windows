@@ -25,6 +25,8 @@ compile_commands.json
 /output/WeaselLanguageProfile.ps1
 /output/*.txt
 /output/*.bat
+!/output/start_service.bat
+!/output/stop_service.bat
 /output/data/essay.txt
 /output/data/opencc/
 /output/data/*.yaml

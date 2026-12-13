@@ -1,7 +1,7 @@
 # Weasel settings
 # encoding: utf-8
 
-config_version: "0.24"
+config_version: "0.25"
 
 app_options:
   cmd.exe:
@@ -17,6 +17,31 @@ app_options:
   wpp.exe:
     inline_preedit: true
   wpsoffice.exe:
+    inline_preedit: true
+  # 游戏启动器与大厅内嵌 CEF 界面在行内预编辑（如开启「内嵌候选」）下易出现编码被吞或重复上屏；
+  # 强制使用独立候选窗显示，确保输入稳定。
+  steam.exe:
+    inline_preedit: false
+  steamwebhelper.exe:
+    inline_preedit: false
+  epicgameslauncher.exe:
+    inline_preedit: false
+  epicwebhelper.exe:
+    inline_preedit: false
+  battle.net.exe:
+    inline_preedit: false
+  wegame.exe:
+    inline_preedit: false
+  riotclientuxrender.exe:
+    inline_preedit: false
+  leagueclientuxrender.exe:
+    inline_preedit: false
+  eadesktop.exe:
+    inline_preedit: false
+  # Source 2 游戏（Panorama 聊天框）支持行内预编辑，开启后可直接在聊天框内显示正在输入的编码/首选。
+  dota2.exe:
+    inline_preedit: true
+  cs2.exe:
     inline_preedit: true
 
 # Nova: 中/英/全 shows on the tray icon, not next to the caret.
