@@ -824,8 +824,6 @@ void rebuild_setting_ctrls(const np::Plugin* p) {
     }
     g->setting_ctrls.push_back(sc);
   }
-  if (p->id == "keymap-letter-cursor")
-    set_status(L"高权限捕获需先开普通钩子并显式授权；重启后助手未运行时，请关闭再开启重新授权。", false);
 }
 
 // MARK: - 筛选、列表与右侧详情刷新

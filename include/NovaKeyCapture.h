@@ -13,7 +13,7 @@ struct KeyCapture {
   unsigned scope = 0;
   unsigned mask = 0;
   bool hook = false;
-  // Explicit opt-in; requires hook and a user-started elevated helper.
+  // 协议第 6 位，保留兼容；提权助手已移除，插件不再请求，恒为 false。
   bool elevated = false;
 
   unsigned tsfModifier() const {

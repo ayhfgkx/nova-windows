@@ -328,7 +328,9 @@ void WeaselTSF::_RefreshLetterJumpKeyHook() {
   }
   LetterJumpHookState state;
   state.armed = _LetterJumpArmed() && (_novaKeyCapture.scope == 1 || mask != 0);
-  state.enabled = _novaKeyCapture.valid && _novaKeyCapture.hook;
+  // 没有跳转窗口就没人接钩子消息:武装只会白吞按键。
+  state.enabled = _novaKeyCapture.valid && _novaKeyCapture.hook &&
+                  _novaLetterJumpWindow != nullptr;
   state.configured = _novaKeyCapture.tsfModifier();
   state.scope = _novaKeyCapture.scope;
   state.candidateMask = mask;

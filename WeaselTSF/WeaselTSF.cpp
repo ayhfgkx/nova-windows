@@ -1,4 +1,4 @@
-#include "stdafx.h"
+﻿#include "stdafx.h"
 
 #include <WeaselIPCData.h>
 #include <NovaDiagLog.h>
@@ -111,8 +111,6 @@ STDMETHODIMP WeaselTSF::Deactivate() {
   // Nova 最高优先级模式:卸载低层钩子,系统上不留 Nova 的全局钩子。
   nova::keyhook::SetJumpWindow(NULL);
   nova::keyhook::Stop();
-  _UninitPreservedKey();
-  m_client.EndSession();
   try {
     if (!nova_win::IsLoaderLockHeld())
       m_client.EndSession();

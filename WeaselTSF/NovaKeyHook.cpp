@@ -80,6 +80,12 @@ void TrackModifier(unsigned vk, bool extended, bool keyUp) {
   unsigned physical = g_physical.load(std::memory_order_relaxed);
   if (keyUp) {
     physical &= ~group;
+    // AltGr 只在右 Alt 与 Ctrl 同时按住时成立。任一抬起都要重算，否则组字
+    // 期间按过一次 AltGr 后还带上这一位，后续组合键会被永久判为不匹配。
+    if ((physical & kAltGr) != 0 &&
+        ((physical & kCtrl) == 0 ||
+         (GetAsyncKeyState(VK_RMENU) & 0x8000) == 0))
+      physical &= ~kAltGr;
   } else {
     physical |= group;
     if (group == kAlt && IsRightAlt(vk, extended) && (physical & kCtrl) != 0)
