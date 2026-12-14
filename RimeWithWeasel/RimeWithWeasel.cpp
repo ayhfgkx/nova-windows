@@ -991,7 +991,7 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
   std::map<std::string, bool> enabled_map;
   for (const auto& kv : nova::plugin_choices())
     enabled_map[wtou8(kv.first)] = kv.second;
-  for (const auto& p : nova_plugins::scan(builtin, user)) {
+  for (const auto& p : nova_plugins::scan(builtin, user, &enabled_map)) {
     if (!p.usable() ||
         !nova_plugins::is_enabled(enabled_map, p.id, p.builtin, p.type))
       continue;

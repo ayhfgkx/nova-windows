@@ -135,7 +135,8 @@ std::vector<Entry> scan(bool with_user) {
     std::map<std::wstring, std::wstring> valid_plugin_paths;
     const auto builtin = WeaselSharedDataPath() / L"plugins";
     const auto user_plugins = WeaselUserDataPath() / L"plugins";
-    for (const auto& p : nova_plugins::scan(builtin, user_plugins)) {
+    for (const auto& p :
+         nova_plugins::scan(builtin, user_plugins, &enabled_map, "theme")) {
       if (p.type != "theme" || !p.usable() ||
           !nova_plugins::is_enabled(enabled_map, p.id, p.builtin, p.type))
         continue;

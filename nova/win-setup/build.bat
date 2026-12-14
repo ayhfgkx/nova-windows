@@ -13,7 +13,7 @@ if not defined NOVA_APP_VERSION (
   if defined NOVA_VI_VERSION (
     set "NOVA_APP_VERSION=%NOVA_VI_VERSION%"
   ) else (
-    if defined NOVA_VERSION (set "NOVA_APP_VERSION=%NOVA_VERSION%") else (set "NOVA_APP_VERSION=1.0.6")
+    if defined NOVA_VERSION (set "NOVA_APP_VERSION=%NOVA_VERSION%") else (set "NOVA_APP_VERSION=1.0.6.1")
   )
 )
 set "R=%NOVA_ROOT%"

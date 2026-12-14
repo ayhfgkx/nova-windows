@@ -269,6 +269,10 @@ jobs:
           rm -rf "$D"
           mkdir -p "$D/lua" "$D/nova_lm" "$D/nova_aux" "$D/nova_themes" "$D/en_dicts"
 
+          PRELUDE_SHA="cdda3e9a58eb8e980004c69daecd7692df48c02b"
+          curl -fsSL --retry 3 -o "$D/punctuation.yaml" "https://raw.githubusercontent.com/rime/rime-prelude/${PRELUDE_SHA}/punctuation.yaml"
+          curl -fsSL --retry 3 -o "$D/key_bindings.yaml" "https://raw.githubusercontent.com/rime/rime-prelude/${PRELUDE_SHA}/key_bindings.yaml"
+
           cp nova-schema/nova.schema.yaml nova-schema/default.yaml \
              nova-schema/symbols.yaml nova-schema/symbols.custom.yaml \
              nova-schema/nova_lexicon.txt nova-schema/nova_quanpin.txt nova-schema/nova_rare.txt nova-schema/nova_word_readings.txt \
@@ -283,8 +287,8 @@ jobs:
           for x in zrm flypy moqi; do
             cp ".scratch/wanxiang/aux/nova_aux_${x}.txt" "$D/plugins/aux-${x}/codes.tsv"
           done
-          python3 -I -B scripts/novaplugin.py seal "$D"/plugins/aux-*
-          python3 -I -B scripts/novaplugin.py check "$D"/plugins/* \
+          python3 -X utf8 -I -B scripts/novaplugin.py seal "$D"/plugins/aux-*
+          python3 -X utf8 -I -B scripts/novaplugin.py check "$D"/plugins/* \
             --quanpin nova-schema/nova_quanpin.txt \
             --base .scratch/wanxiang/aux/nova_wx.base.txt
 

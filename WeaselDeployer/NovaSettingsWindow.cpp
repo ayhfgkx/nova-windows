@@ -7,6 +7,7 @@
 #include <WeaselIPC.h>
 #include <WeaselUtility.h>
 #include <NovaOptions.h>
+#include <NovaSwitchKey.h>
 #include <atlbase.h>
 #include <atlhost.h>
 #include <commctrl.h>
@@ -49,6 +50,8 @@ enum : int {
   IDC_INPUT_STYLE =
       172,  // 172、173：整句输入风格的两个单选，顺序同 kInputStyles
   IDC_AUTO_FIX = 174,  // 自动改字范围下拉框，选项顺序同 kAutoFixChoices
+  IDC_SWITCH_KEY =
+      175,  // 中英切换键下拉框，选项顺序同 nova_switch_key::kPresets
   IDC_STYLE_INFO = 176,  // 176、177：整句输入风格的「说明」按钮
   IDC_OPEN_GITHUB = 184,
   IDC_LAYOUT = 2000,  // 2000 起，每个打法一个单选（个数跟着插件变）
@@ -117,6 +120,7 @@ struct Window {
 
   HWND toggles[3] = {};
   HWND inline_candidate = NULL, caps_shift = NULL;
+  HWND switch_key = NULL, switch_key_status = NULL;
   HWND input_style[2] = {};
   HWND auto_fix = NULL, auto_fix_label = NULL, auto_fix_note = NULL;
   // 整句输入风格的「说明」按钮和展开的两行（├ 优点 …、└ 缺点
@@ -429,6 +433,8 @@ void rebuild_aux() {
 void set_busy(bool busy) {
   EnableWindow(g->aux, !busy);
   EnableWindow(g->reload, !busy);
+  if (g->switch_key)
+    EnableWindow(g->switch_key, !busy);
 }
 
 std::wstring seconds(double s) {
@@ -461,6 +467,10 @@ void tick() {
       const std::wstring err = b.error();
       SetWindowTextW(g->reload_status,
                      err.empty() ? L"已重新加载。" : err.c_str());
+      if (g->switch_key_status) {
+        SetWindowTextW(g->switch_key_status,
+                       err.empty() ? L"已生效。" : err.c_str());
+      }
     }
     return;
   }
@@ -1114,6 +1124,11 @@ void sync_options() {
                   nova::inline_candidate() == 1 ? BST_CHECKED : BST_UNCHECKED);
   Button_SetCheck(g->caps_shift,
                   nova::caps_shift_to_chinese() ? BST_CHECKED : BST_UNCHECKED);
+  if (g->switch_key) {
+    const size_t idx =
+        nova_switch_key::preset_index(wtou8(nova::ascii_switch_key()));
+    ComboBox_SetCurSel(g->switch_key, (int)idx);
+  }
   const std::wstring style = nova::input_style();
   for (size_t i = 0; i < std::size(kInputStyles); ++i)
     Button_SetCheck(g->input_style[i],
@@ -1228,8 +1243,15 @@ void build() {
   y += 30;
   divider(kOptionsPage, x, y, wd);
   y += 12;
-  mute(label(kOptionsPage, L"中英切换：单按 Shift。", x, y, wd, 20));
-  y += 30;
+  label(kOptionsPage, L"中英切换键", x, y + 3, 88, 20);
+  g->switch_key = add(kOptionsPage, WC_COMBOBOXW, L"",
+                      CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP,
+                      x + 92, y, 168, 200, IDC_SWITCH_KEY);
+  for (const auto& p : nova_switch_key::kPresets)
+    ComboBox_AddString(g->switch_key, p.label);
+  g->switch_key_status = mute(label(kOptionsPage, L"切换后自动重新加载生效",
+                                    x + 270, y + 3, wd - 270, 20));
+  y += 34;
   divider(kOptionsPage, x, y, wd);
   y += 12;
   // 整句输入风格：单选只有名字，「说明 ▸」点开才列出优点、缺点；位置由
@@ -1512,6 +1534,27 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (sel >= 0 && sel < (int)std::size(kAutoFixChoices)) {
           nova::set_auto_fix_chars(kAutoFixChoices[sel].chars);
           notify_server();
+        }
+        return 0;
+      }
+      if (id == IDC_SWITCH_KEY) {
+        if (HIWORD(wp) != CBN_SELCHANGE)
+          break;
+        const int sel = ComboBox_GetCurSel(g->switch_key);
+        if (sel >= 0 && sel < (int)std::size(nova_switch_key::kPresets) &&
+            !g->builder.running()) {
+          const auto& preset = nova_switch_key::kPresets[sel];
+          nova::set_ascii_switch_key(u8tow(preset.id));
+          const auto custom_path =
+              WeaselUserDataPath() / L"default.custom.yaml";
+          if (!nova_switch_key::write_default_custom_yaml(custom_path,
+                                                          preset)) {
+            SetWindowTextW(g->switch_key_status,
+                           L"写入 default.custom.yaml 失败");
+          } else {
+            SetWindowTextW(g->switch_key_status, L"正在重新加载…");
+            start_reload();
+          }
         }
         return 0;
       }

@@ -24,6 +24,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <set>
@@ -280,32 +281,67 @@ inline std::string u8name(const fs::path& p) {
 
 // MARK: - SHA-256
 
-inline std::string sha256(const std::string& data) {
-  static const uint32_t k[64] = {
-      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
-      0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-      0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
-      0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
-      0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-      0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-      0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
-      0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-      0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
-  uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-  auto rotr = [](uint32_t x, int n) { return (x >> n) | (x << (32 - n)); };
-  std::string msg = data;
-  const uint64_t bits = uint64_t(data.size()) * 8;
-  msg += char(0x80);
-  while (msg.size() % 64 != 56)
-    msg += char(0);
-  for (int i = 7; i >= 0; --i)
-    msg += char((bits >> (i * 8)) & 0xFF);
-  uint32_t w[64];
-  for (size_t off = 0; off < msg.size(); off += 64) {
-    const auto* b = reinterpret_cast<const unsigned char*>(msg.data() + off);
+class Sha256Hasher {
+ public:
+  void update(const void* data, size_t len) {
+    const auto* p = static_cast<const unsigned char*>(data);
+    total_ += len;
+    while (len > 0) {
+      if (buf_len_ == 0 && len >= 64) {
+        compress(p);
+        p += 64;
+        len -= 64;
+      } else {
+        const size_t take = (std::min)(len, 64 - buf_len_);
+        std::memcpy(buf_ + buf_len_, p, take);
+        buf_len_ += take;
+        p += take;
+        len -= take;
+        if (buf_len_ == 64) {
+          compress(buf_);
+          buf_len_ = 0;
+        }
+      }
+    }
+  }
+
+  std::string final_hex() {
+    const uint64_t bits = total_ * 8;
+    unsigned char pad = 0x80;
+    update(&pad, 1);
+    unsigned char zero = 0;
+    while (buf_len_ != 56)
+      update(&zero, 1);
+    unsigned char len_be[8];
+    for (int i = 0; i < 8; ++i)
+      len_be[i] = static_cast<unsigned char>((bits >> ((7 - i) * 8)) & 0xFF);
+    update(len_be, 8);
+    static const char* hex = "0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for (uint32_t v : h_)
+      for (int i = 28; i >= 0; i -= 4)
+        out += hex[(v >> i) & 0xF];
+    return out;
+  }
+
+ private:
+  static uint32_t rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+
+  void compress(const unsigned char* b) {
+    static const uint32_t k[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+        0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+        0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+        0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+        0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+    uint32_t w[64];
     for (int i = 0; i < 16; ++i)
       w[i] = (uint32_t(b[4 * i]) << 24) | (uint32_t(b[4 * i + 1]) << 16) |
              (uint32_t(b[4 * i + 2]) << 8) | uint32_t(b[4 * i + 3]);
@@ -316,8 +352,8 @@ inline std::string sha256(const std::string& data) {
           rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
       w[i] = w[i - 16] + s0 + w[i - 7] + s1;
     }
-    uint32_t a = h[0], bb = h[1], c = h[2], d = h[3], e = h[4], f = h[5],
-             g = h[6], hh = h[7];
+    uint32_t a = h_[0], bb = h_[1], c = h_[2], d = h_[3], e = h_[4], f = h_[5],
+             g = h_[6], hh = h_[7];
     for (int i = 0; i < 64; ++i) {
       const uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
       const uint32_t ch = (e & f) ^ (~e & g);
@@ -334,21 +370,63 @@ inline std::string sha256(const std::string& data) {
       bb = a;
       a = t1 + t2;
     }
-    h[0] += a;
-    h[1] += bb;
-    h[2] += c;
-    h[3] += d;
-    h[4] += e;
-    h[5] += f;
-    h[6] += g;
-    h[7] += hh;
+    h_[0] += a;
+    h_[1] += bb;
+    h_[2] += c;
+    h_[3] += d;
+    h_[4] += e;
+    h_[5] += f;
+    h_[6] += g;
+    h_[7] += hh;
   }
-  static const char* hex = "0123456789abcdef";
-  std::string out;
-  for (uint32_t v : h)
-    for (int i = 28; i >= 0; i -= 4)
-      out += hex[(v >> i) & 0xF];
-  return out;
+
+  uint32_t h_[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+  unsigned char buf_[64] = {};
+  size_t buf_len_ = 0;
+  uint64_t total_ = 0;
+};
+
+inline std::string sha256(const std::string& data) {
+  Sha256Hasher h;
+  h.update(data.data(), data.size());
+  return h.final_hex();
+}
+
+// 64 KB 流式 SHA-256（同时可选返回文件前 4 字节魔数与总字节数），避免把
+// 数百 MB 模型整份读进内存。
+inline bool sha256_file(const fs::path& p,
+                        std::string* hex_out,
+                        std::string* head4_out = nullptr,
+                        int64_t* size_out = nullptr) {
+  std::ifstream in(p, std::ios::binary);
+  if (!in)
+    return false;
+  Sha256Hasher h;
+  char buf[65536];
+  int64_t total = 0;
+  std::string head;
+  while (in) {
+    in.read(buf, sizeof(buf));
+    const std::streamsize n = in.gcount();
+    if (n > 0) {
+      if (head.size() < 4) {
+        const size_t need = (std::min)(size_t(4 - head.size()), size_t(n));
+        head.append(buf, need);
+      }
+      h.update(buf, static_cast<size_t>(n));
+      total += n;
+    }
+  }
+  if (!in.eof())
+    return false;
+  if (hex_out)
+    *hex_out = h.final_hex();
+  if (head4_out)
+    *head4_out = head;
+  if (size_out)
+    *size_out = total;
+  return true;
 }
 
 // MARK: - manifest.yaml
@@ -800,7 +878,8 @@ struct Check {
       const std::string* folder_name,
       const Syllables* syllables,
       const BaseChars* base,
-      const std::string& nova_version = resolve_nova_version(kRawNovaVersion)) {
+      const std::string& nova_version = resolve_nova_version(kRawNovaVersion),
+      const std::map<std::string, std::string>* precomputed_hashes = nullptr) {
     manifest = parse_manifest(manifest_text, &errors);
     const Manifest& m = manifest;
     for (const auto& key : required_keys())
@@ -954,7 +1033,7 @@ struct Check {
         errors.push_back(u8"文件名 " + kv.first +
                          u8" 是 Windows 保留设备名，跨平台插件不能使用");
     }
-    check_files(files);
+    check_files(files, precomputed_hashes);
     check_settings();
     const char* need = type == "shuangpin" ? "keys.tsv"
                        : type == "aux"     ? "codes.tsv"
@@ -998,7 +1077,9 @@ struct Check {
   }
 
  private:
-  void check_files(const Files& files) {
+  void check_files(
+      const Files& files,
+      const std::map<std::string, std::string>* precomputed_hashes) {
     auto it = manifest.maps.find("files");
     if (it == manifest.maps.end()) {
       errors.push_back(u8"files 应是「文件名: SHA-256」的映射");
@@ -1016,7 +1097,15 @@ struct Check {
       else if (model_only_extensions().count(ext) && type != "model")
         errors.push_back(name + u8"：只有模型插件可以带 ." + ext + u8" 文件");
       else if (hash != listed.end()) {
-        if (lower(hash->second) != sha256(kv.second))
+        std::string actual;
+        if (precomputed_hashes) {
+          auto ph = precomputed_hashes->find(name);
+          if (ph != precomputed_hashes->end())
+            actual = ph->second;
+        }
+        if (actual.empty())
+          actual = sha256(kv.second);
+        if (lower(hash->second) != actual)
           errors.push_back(name + u8" 的 SHA-256 和 manifest 不符");
       } else {
         errors.push_back(name + u8" 不在 manifest 的 files 里");
@@ -2253,11 +2342,15 @@ inline const std::vector<std::string>& builtin_order() {
 
 struct Folder {
   Files files;
+  std::map<std::string, std::string> hashes;
+  std::map<std::string, int64_t> sizes;
   std::optional<std::string> manifest;
   std::vector<std::string> errors;
 };
 
 // 文件夹里的文件（不含 manifest.yaml）。子文件夹、链接算错误。
+// 对 model.gguf 改用 64 KB 流式 SHA-256，仅保留前 4 字节供魔数校验，
+// 避免数百 MB 模型文件整份进入内存。
 inline Folder read_folder(const fs::path& dir) {
   Folder out;
   std::error_code ec;
@@ -2276,6 +2369,22 @@ inline Folder read_folder(const fs::path& dir) {
                            u8"：插件里只能有普通文件，不能有文件夹或链接");
       continue;
     }
+    if (name == "model.gguf") {
+      std::error_code fec;
+      const auto fsz = fs::file_size(e.second, fec);
+      if (!fec && fsz > 1024 * 1024) {
+        std::string digest, head4;
+        int64_t sz = 0;
+        if (sha256_file(e.second, &digest, &head4, &sz)) {
+          out.files[name] = std::move(head4);
+          out.hashes[name] = std::move(digest);
+          out.sizes[name] = sz;
+        } else {
+          out.errors.push_back(name + u8" 读不出来");
+        }
+        continue;
+      }
+    }
     std::string data;
     if (read_file(e.second, &data))
       out.files[name] = std::move(data);
@@ -2292,13 +2401,14 @@ inline Folder read_folder(const fs::path& dir) {
   return out;
 }
 
-inline Plugin make_plugin(const std::string& folder,
-                          const fs::path& dir,
-                          bool builtin,
-                          const Check& check,
-                          const std::vector<std::string>& read_errors,
-                          const Files* files = nullptr) {
-  const Manifest& m = check.manifest;
+inline Plugin make_plugin_from_manifest(
+    const std::string& folder,
+    const fs::path& dir,
+    bool builtin,
+    const Manifest& m,
+    const std::vector<std::string>& problems,
+    const Files* files = nullptr,
+    const std::map<std::string, int64_t>* sizes = nullptr) {
   Plugin p;
   p.id = folder;
   p.type = m.str("type");
@@ -2317,6 +2427,16 @@ inline Plugin make_plugin(const std::string& folder,
       p.readme = starts_with(it->second, "\xEF\xBB\xBF") ? it->second.substr(3)
                                                          : it->second;
     }
+  } else {
+    const fs::path rpath = dir / "README.md";
+    std::error_code sec;
+    if (fs::symlink_status(rpath, sec).type() == fs::file_type::regular) {
+      std::string rtext;
+      if (read_file(rpath, &rtext) && rtext.size() <= Check::kReadmeMaxBytes &&
+          valid_utf8(rtext)) {
+        p.readme = starts_with(rtext, "\xEF\xBB\xBF") ? rtext.substr(3) : rtext;
+      }
+    }
   }
   p.settings = parse_plugin_settings(m);
   if (p.type == "model") {
@@ -2325,10 +2445,15 @@ inline Plugin make_plugin(const std::string& folder,
     p.model_tau = m.str("tau");
     p.model_repick_tau = m.str("repick_tau");
     p.model_reranker_weight = m.str("reranker_weight");
-    if (files) {
-      auto it = files->find("model.gguf");
-      if (it != files->end())
-        p.model_size_bytes = static_cast<int64_t>(it->second.size());
+    if (sizes && sizes->count("model.gguf")) {
+      p.model_size_bytes = sizes->at("model.gguf");
+    } else if (files && files->count("model.gguf")) {
+      p.model_size_bytes = static_cast<int64_t>(files->at("model.gguf").size());
+    } else {
+      std::error_code fec;
+      const auto sz = fs::file_size(dir / "model.gguf", fec);
+      if (!fec)
+        p.model_size_bytes = static_cast<int64_t>(sz);
     }
     auto eval_it = m.maps.find("eval");
     if (eval_it != m.maps.end()) {
@@ -2346,25 +2471,230 @@ inline Plugin make_plugin(const std::string& folder,
   }
   p.dir = dir;
   p.builtin = builtin;
-  p.problems = read_errors;
-  p.problems.insert(p.problems.end(), check.errors.begin(), check.errors.end());
+  p.problems = problems;
   return p;
+}
+
+inline Plugin make_plugin(
+    const std::string& folder,
+    const fs::path& dir,
+    bool builtin,
+    const Check& check,
+    const std::vector<std::string>& read_errors,
+    const Files* files = nullptr,
+    const std::map<std::string, int64_t>* sizes = nullptr) {
+  std::vector<std::string> problems = read_errors;
+  problems.insert(problems.end(), check.errors.begin(), check.errors.end());
+  return make_plugin_from_manifest(folder, dir, builtin, check.manifest,
+                                   problems, files, sizes);
+}
+
+// 插件文件夹里每一项的名字、类型、大小、修改时间。有一项变了就要重新读、
+// 重新核对；读不出目录时返回空。
+inline std::string folder_stamp(const fs::path& dir) {
+  std::error_code ec;
+  std::vector<std::string> items;
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    std::error_code sec;
+    const auto type = fs::symlink_status(it->path(), sec).type();
+    std::string item =
+        u8name(it->path()) + '\t' + std::to_string(static_cast<int>(type));
+    if (type == fs::file_type::regular) {
+      std::error_code fec, tec;
+      const auto size = fs::file_size(it->path(), fec);
+      const auto mtime = fs::last_write_time(it->path(), tec);
+      if (fec || tec)
+        return std::string();
+      item += '\t' + std::to_string(size) + '\t' +
+              std::to_string(
+                  static_cast<long long>(mtime.time_since_epoch().count()));
+    }
+    items.push_back(std::move(item));
+  }
+  if (ec)
+    return std::string();
+  std::sort(items.begin(), items.end());
+  return join(items, "\n");
+}
+
+// 跨进程持久化扫描缓存（user_plugins/.scan_cache.tsv）：
+// 只记录已校验通过的目录指纹（key -> sha256(folder_stamp)），
+// 新进程冷启动（如打开插件中心）命中时只读 manifest.yaml + README.md + stat，
+// 跳过数百 MB 模型重复 SHA-256。文件大小/修改时间/增删或 Nova 版本变化即失效。
+inline std::map<std::string, std::string> load_disk_scan_cache(
+    const fs::path& cache_file) {
+  std::map<std::string, std::string> out;
+  if (cache_file.empty())
+    return out;
+  std::string text;
+  if (!read_file(cache_file, &text))
+    return out;
+  const std::string ver = resolve_nova_version(kRawNovaVersion);
+  size_t pos = 0;
+  while (pos < text.size()) {
+    size_t end = text.find('\n', pos);
+    if (end == std::string::npos)
+      end = text.size();
+    std::string line = text.substr(pos, end - pos);
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
+    const size_t t1 = line.find('\t');
+    const size_t t2 = (t1 == std::string::npos) ? t1 : line.find('\t', t1 + 1);
+    if (t1 != std::string::npos && t2 != std::string::npos &&
+        line.substr(0, t1) == ver) {
+      out[line.substr(t1 + 1, t2 - t1 - 1)] = line.substr(t2 + 1);
+    }
+    pos = (end < text.size()) ? end + 1 : text.size();
+  }
+  return out;
+}
+
+inline void save_disk_scan_cache(
+    const fs::path& cache_file,
+    const std::map<std::string, std::string>& entries) {
+  if (cache_file.empty())
+    return;
+  const std::string ver = resolve_nova_version(kRawNovaVersion);
+  std::string body;
+  for (const auto& kv : entries) {
+    body += ver;
+    body += '\t';
+    body += kv.first;
+    body += '\t';
+    body += kv.second;
+    body += '\n';
+  }
+  std::error_code ec;
+  fs::path tmp = cache_file;
+  tmp += ".tmp";
+  if (!write_file(tmp, body))
+    return;
+  fs::rename(tmp, cache_file, ec);
+  if (ec) {
+    fs::remove(tmp, ec);
+    write_file(cache_file, body);
+  }
+}
+
+// 命中持久化缓存时仅读 manifest.yaml 与可选 README.md，跳过大文件重算哈希。
+inline std::optional<Plugin> load_plugin_fast(const fs::path& dir,
+                                              bool builtin) {
+  const fs::path mpath = dir / "manifest.yaml";
+  std::error_code sec;
+  if (fs::symlink_status(mpath, sec).type() != fs::file_type::regular)
+    return std::nullopt;
+  std::string text;
+  if (!read_file(mpath, &text) || !valid_utf8(text))
+    return std::nullopt;
+  std::vector<std::string> errors;
+  const Manifest m = parse_manifest(text, &errors);
+  if (!errors.empty())
+    return std::nullopt;
+  return make_plugin_from_manifest(u8name(dir), dir, builtin, m, {});
 }
 
 // 一个插件文件夹（只核对文件和 SHA-256，不查覆盖率）。没有 manifest.yaml
 // 时返回空。
-inline std::optional<Plugin> load_plugin(const fs::path& dir, bool builtin) {
+//
+// 同一个文件夹的文件没变（folder_stamp 一样）时优先复用进程内缓存，
+// 其次复用跨进程持久化缓存（disk_cache），不再整份读出、重算 SHA-256。
+inline std::optional<Plugin> load_plugin(
+    const fs::path& dir,
+    bool builtin,
+    std::map<std::string, std::string>* disk_cache = nullptr,
+    bool* disk_dirty = nullptr) {
+  struct Cached {
+    std::string stamp;
+    std::optional<Plugin> plugin;
+  };
+  static std::mutex mu;
+  static std::map<std::string, Cached> cache;
+  const std::string key = (builtin ? "b:" : "u:") + dir.u8string();
+  const std::string stamp = folder_stamp(dir);
+  if (!stamp.empty()) {
+    std::lock_guard<std::mutex> lock(mu);
+    auto it = cache.find(key);
+    if (it != cache.end() && it->second.stamp == stamp)
+      return it->second.plugin;
+  }
+  const std::string stamp_hash = stamp.empty() ? std::string() : sha256(stamp);
+  if (disk_cache && !stamp_hash.empty()) {
+    auto dit = disk_cache->find(key);
+    if (dit != disk_cache->end() && dit->second == stamp_hash) {
+      auto fast = load_plugin_fast(dir, builtin);
+      if (fast && folder_stamp(dir) == stamp) {
+        std::lock_guard<std::mutex> lock(mu);
+        cache[key] = Cached{stamp, fast};
+        return fast;
+      }
+    }
+  }
   const std::string folder = u8name(dir);
   Folder f = read_folder(dir);
-  if (!f.manifest)
-    return std::nullopt;
-  const Check check(f.files, *f.manifest, &folder, nullptr, nullptr);
-  return make_plugin(folder, dir, builtin, check, f.errors, &f.files);
+  std::optional<Plugin> out;
+  if (f.manifest) {
+    const Check check(f.files, *f.manifest, &folder, nullptr, nullptr,
+                      resolve_nova_version(kRawNovaVersion), &f.hashes);
+    out =
+        make_plugin(folder, dir, builtin, check, f.errors, &f.files, &f.sizes);
+  }
+  // 读的过程中文件又变了（正在安装、下载）：不记，下次重新读。
+  if (!stamp.empty() && folder_stamp(dir) == stamp) {
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      cache[key] = Cached{stamp, out};
+    }
+    if (disk_cache && !stamp_hash.empty()) {
+      if (out && out->usable()) {
+        auto dit = disk_cache->find(key);
+        if (dit == disk_cache->end() || dit->second != stamp_hash) {
+          (*disk_cache)[key] = stamp_hash;
+          if (disk_dirty)
+            *disk_dirty = true;
+        }
+      } else if (disk_cache->erase(key) > 0 && disk_dirty) {
+        *disk_dirty = true;
+      }
+    }
+  }
+  return out;
+}
+
+inline bool is_enabled(const std::map<std::string, bool>& choices,
+                       const std::string& id,
+                       bool builtin,
+                       const std::string& type = "");
+
+// 只读 manifest.yaml 取出插件类型（几百字节，不碰模型等大文件）。
+inline std::string peek_manifest_type(const fs::path& dir) {
+  const fs::path mpath = dir / "manifest.yaml";
+  std::error_code sec;
+  if (fs::symlink_status(mpath, sec).type() != fs::file_type::regular)
+    return std::string();
+  std::string text;
+  if (!read_file(mpath, &text) || !valid_utf8(text))
+    return std::string();
+  std::vector<std::string> ignore;
+  return parse_manifest(text, &ignore).str("type");
 }
 
 // 列出 builtin、user 两个目录下的插件，用户的盖住同 id 的内置。只核对文件和
 // SHA-256，不查覆盖率。
-inline std::vector<Plugin> scan(const fs::path& builtin, const fs::path& user) {
+//
+// 传了 only_enabled / only_type 时，在读取插件大文件与计算 SHA-256 之前先按
+// manifest.yaml 过滤，避免已停用或不相干的数百 MB 语言模型在首次冷扫描时被
+// 整份读入校验（nova-windows#44）。
+inline std::vector<Plugin> scan(
+    const fs::path& builtin,
+    const fs::path& user,
+    const std::map<std::string, bool>* only_enabled = nullptr,
+    const std::string& only_type = "") {
+  const fs::path cache_file =
+      user.empty() ? fs::path() : user / ".scan_cache.tsv";
+  std::map<std::string, std::string> disk_cache =
+      load_disk_scan_cache(cache_file);
+  bool disk_dirty = false;
   std::map<std::string, Plugin> by_id;
   for (int pass = 0; pass < 2; ++pass) {
     const fs::path& root = pass == 0 ? builtin : user;
@@ -2383,7 +2713,22 @@ inline std::vector<Plugin> scan(const fs::path& builtin, const fs::path& user) {
       std::error_code dec;
       if (!fs::is_directory(n.second, dec))
         continue;
-      auto plugin = load_plugin(n.second, is_builtin);
+      if (only_enabled || !only_type.empty()) {
+        if (only_enabled) {
+          auto it = only_enabled->find(n.first);
+          if (it != only_enabled->end() && !it->second)
+            continue;
+        }
+        const std::string type = peek_manifest_type(n.second);
+        if (type.empty())
+          continue;
+        if (!only_type.empty() && type != only_type)
+          continue;
+        if (only_enabled &&
+            !is_enabled(*only_enabled, n.first, is_builtin, type))
+          continue;
+      }
+      auto plugin = load_plugin(n.second, is_builtin, &disk_cache, &disk_dirty);
       if (!plugin)
         continue;
       auto old = by_id.find(n.first);
@@ -2402,6 +2747,8 @@ inline std::vector<Plugin> scan(const fs::path& builtin, const fs::path& user) {
       by_id[n.first] = *plugin;
     }
   }
+  if (disk_dirty)
+    save_disk_scan_cache(cache_file, disk_cache);
   std::vector<Plugin> out;
   for (auto& kv : by_id)
     out.push_back(std::move(kv.second));
@@ -2506,7 +2853,7 @@ inline ImportResult install_folder(
   if (parse_manifest(*f.manifest, &ignore).str("type") == "aux" && base)
     chars = base();
   const Check check(f.files, *f.manifest, nullptr, syllables,
-                    chars ? &*chars : nullptr, nova_version);
+                    chars ? &*chars : nullptr, nova_version, &f.hashes);
   r.problems = f.errors;
   r.problems.insert(r.problems.end(), check.errors.begin(), check.errors.end());
   const std::string id = check.manifest.str("id");
@@ -2524,8 +2871,18 @@ inline ImportResult install_folder(
   const fs::path staging = user / (".importing-" + random_suffix());
   fs::create_directories(staging, ec);
   bool written = !ec && write_file(staging / "manifest.yaml", *f.manifest);
-  for (const auto& kv : f.files)
-    written = written && write_file(staging / fs::u8path(kv.first), kv.second);
+  for (const auto& kv : f.files) {
+    if (!written)
+      break;
+    if (f.hashes.count(kv.first)) {
+      std::error_code cec;
+      fs::copy_file(root / fs::u8path(kv.first), staging / fs::u8path(kv.first),
+                    fs::copy_options::overwrite_existing, cec);
+      written = !cec;
+    } else {
+      written = write_file(staging / fs::u8path(kv.first), kv.second);
+    }
+  }
   const fs::path target = user / fs::u8path(id);
   if (written) {
     fs::remove_all(target, ec);
@@ -2565,7 +2922,7 @@ inline bool default_on(const std::string& id) {
 inline bool is_enabled(const std::map<std::string, bool>& choices,
                        const std::string& id,
                        bool builtin,
-                       const std::string& type = "") {
+                       const std::string& type) {
   auto it = choices.find(id);
   if (it != choices.end())
     return it->second;

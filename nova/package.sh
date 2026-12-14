@@ -24,7 +24,7 @@
 #      output/archives/，核对与 Windows 侧 SHA-256 一致并写 SHA256SUMS。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="${NOVA_VERSION:-1.0.6}"
+VERSION="${NOVA_VERSION:-1.0.6.1}"
 HOST="${NOVA_WIN_HOST:-192.168.1.4}"
 WUSER="${NOVA_WIN_USER:-oliver}"
 MACOS="${NOVA_MACOS_DIR:-../nova-macos}"

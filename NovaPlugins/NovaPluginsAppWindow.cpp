@@ -37,6 +37,7 @@ enum : int {
   IDC_REFRESH_MARKET = 3005,
   IDC_SOURCE_SETTINGS = 3006,
   IDC_IMPORT_LOCAL = 3007,
+  IDC_UPDATE_ALL = 3008,
 
   IDC_LIST = 3010,
   IDC_OPEN_PLUGINS_DIR = 3011,
@@ -213,9 +214,16 @@ struct AppWindow {
   HWND mode_market_btn = NULL;
   HWND category_combo = NULL;
   HWND search_edit = NULL;
+  HWND update_all_btn = NULL;
   HWND refresh_btn = NULL;
   HWND source_btn = NULL;
   HWND import_btn = NULL;
+  bool update_all_visible = false;
+  std::vector<nm::MarketEntry> batch_queue;
+  size_t batch_total = 0;
+  size_t batch_done = 0;
+  size_t batch_ok = 0;
+  std::vector<std::wstring> batch_failures;
 
   // 左侧分组列表 + 底栏
   HWND list_box = NULL;
@@ -392,6 +400,24 @@ bool has_market_update(const np::Plugin& p) {
   return nm::version_less(p.version, me->version);
 }
 
+std::vector<nm::MarketEntry> collect_updatable_entries() {
+  std::vector<nm::MarketEntry> out;
+  if (!g)
+    return out;
+  for (const auto& p : g->plugins) {
+    if (p.builtin || !has_market_update(p))
+      continue;
+    const nm::MarketEntry* me = find_market_entry(p.id);
+    if (!me)
+      continue;
+    if (!me->min_nova_version.empty() &&
+        nm::version_less(np::kNovaVersion, me->min_nova_version))
+      continue;
+    out.push_back(*me);
+  }
+  return out;
+}
+
 HWND create_ctrl(const wchar_t* cls,
                  const wchar_t* text,
                  DWORD style,
@@ -493,11 +519,34 @@ void set_status(const std::wstring& text, bool is_error) {
   }
 }
 
+void layout();
+
 void sync_toolbar_busy_state() {
   if (!g)
     return;
-  EnableWindow(g->refresh_btn, !g->fetching_market ? TRUE : FALSE);
+  EnableWindow(g->refresh_btn,
+               (!g->fetching_market && g->batch_total == 0) ? TRUE : FALSE);
   EnableWindow(g->import_btn, !g->busy_task ? TRUE : FALSE);
+  if (g->update_all_btn) {
+    const size_t n = collect_updatable_entries().size();
+    const bool show = n > 0 || g->batch_total > 0;
+    if (show) {
+      const std::wstring text =
+          g->batch_total > 0
+              ? (L"更新中 (" + std::to_wstring(g->batch_done) + L"/" +
+                 std::to_wstring(g->batch_total) + L")")
+              : (L"全部更新 (" + std::to_wstring(n) + L")");
+      SetWindowTextW(g->update_all_btn, text.c_str());
+    }
+    ShowWindow(g->update_all_btn, show ? SW_SHOW : SW_HIDE);
+    EnableWindow(
+        g->update_all_btn,
+        (!g->busy_task && !g->fetching_market && n > 0) ? TRUE : FALSE);
+    if (show != g->update_all_visible) {
+      g->update_all_visible = show;
+      layout();
+    }
+  }
 }
 
 // MARK: - 布局计算
@@ -534,14 +583,21 @@ void layout() {
 
   const int refresh_w = g->px(78);
   const int src_w = g->px(74);
+  const int update_all_w = g->update_all_visible ? g->px(98) : 0;
+  const int update_all_gap = g->update_all_visible ? g->px(6) : 0;
   const int imp_w = g->px(112);
-  const int right_btns_w = refresh_w + g->px(6) + src_w + g->px(6) + imp_w;
+  const int right_btns_w = update_all_w + update_all_gap + refresh_w +
+                           g->px(6) + src_w + g->px(6) + imp_w;
   const int right_btns_x = cw - m - right_btns_w;
 
   const int search_w = (std::max)(g->px(110), right_btns_x - gap - tx);
   move_ctrl(g->search_edit, tx, top_pad_y + g->px(2), search_w, top_h - g->px(4));
 
   int bx = tx + search_w + gap;
+  if (g->update_all_btn && g->update_all_visible) {
+    move_ctrl(g->update_all_btn, bx, top_pad_y, update_all_w, top_h);
+    bx += update_all_w + update_all_gap;
+  }
   move_ctrl(g->refresh_btn, bx, top_pad_y, refresh_w, top_h);
   bx += refresh_w + g->px(6);
   move_ctrl(g->source_btn, bx, top_pad_y, src_w, top_h);
@@ -1363,6 +1419,7 @@ void refresh_installed_data(const std::string& preferred_id = "") {
   g->last_plugins_gen = nova::plugins_gen();
   g->plugins = nova_store::scan();
   populate_list(preferred_id);
+  sync_toolbar_busy_state();
 }
 
 void switch_mode(ViewMode target, const std::string& preferred_id = "") {
@@ -1420,6 +1477,7 @@ void finish_fetch_registry(nm::FetchRegistryOutcome* raw) {
     set_status(msg, false);
 
   populate_list();
+  sync_toolbar_busy_state();
 }
 
 bool confirm_model_risk(const std::string& name,
@@ -1440,14 +1498,15 @@ bool confirm_model_risk(const std::string& name,
                      MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
 }
 
-void start_market_install(const nm::MarketEntry& entry) {
+void start_market_install_impl(const nm::MarketEntry& entry,
+                               bool skip_model_confirm) {
   if (!g)
     return;
   if (g->busy_task) {
     set_status(L"当前有安装或导入任务正在进行，请稍候。", true);
     return;
   }
-  if (entry.type == "model") {
+  if (!skip_model_confirm && entry.type == "model") {
     if (!confirm_model_risk(entry.name, entry.author, entry.license, entry.size))
       return;
   }
@@ -1455,7 +1514,14 @@ void start_market_install(const nm::MarketEntry& entry) {
   g->busy_task = true;
   sync_toolbar_busy_state();
   update_details();
-  set_status(L"准备下载「" + w(entry.name) + L"」…", false);
+  if (g->batch_total > 0) {
+    set_status(L"正在全部更新 (" + std::to_wstring(g->batch_done + 1) + L"/" +
+                   std::to_wstring(g->batch_total) + L")：「" + w(entry.name) +
+                   L"」…",
+               false);
+  } else {
+    set_status(L"准备下载「" + w(entry.name) + L"」…", false);
+  }
 
   if (g->task_worker.joinable())
     g->task_worker.join();
@@ -1475,13 +1541,65 @@ void start_market_install(const nm::MarketEntry& entry) {
   });
 }
 
+void start_market_install(const nm::MarketEntry& entry) {
+  start_market_install_impl(entry, false);
+}
+
+void start_update_all() {
+  if (!g || g->busy_task || g->fetching_market)
+    return;
+  auto list = collect_updatable_entries();
+  if (list.empty())
+    return;
+  g->batch_queue = std::move(list);
+  g->batch_total = g->batch_queue.size();
+  g->batch_done = 0;
+  g->batch_ok = 0;
+  g->batch_failures.clear();
+  const nm::MarketEntry next = g->batch_queue.front();
+  g->batch_queue.erase(g->batch_queue.begin());
+  start_market_install_impl(next, true);
+}
+
 void finish_market_install(nm::InstallOutcome* raw) {
   std::unique_ptr<nm::InstallOutcome> r(raw);
   if (g->task_worker.joinable())
     g->task_worker.join();
   g->busy_task = false;
-  sync_toolbar_busy_state();
 
+  if (g->batch_total > 0) {
+    ++g->batch_done;
+    if (r->ok) {
+      ++g->batch_ok;
+    } else {
+      g->batch_failures.push_back(r->message);
+    }
+    if (!g->batch_queue.empty()) {
+      const nm::MarketEntry next = g->batch_queue.front();
+      g->batch_queue.erase(g->batch_queue.begin());
+      start_market_install_impl(next, true);
+      return;
+    }
+    const size_t ok_cnt = g->batch_ok;
+    const size_t fail_cnt = g->batch_failures.size();
+    g->batch_total = 0;
+    g->batch_done = 0;
+    g->batch_ok = 0;
+    g->batch_failures.clear();
+    refresh_installed_data();
+    if (fail_cnt == 0) {
+      set_status(L"全部更新完成：已更新 " + std::to_wstring(ok_cnt) +
+                     L" 个插件。",
+                 false);
+    } else {
+      set_status(L"批量更新完成：成功 " + std::to_wstring(ok_cnt) +
+                     L" 个，失败 " + std::to_wstring(fail_cnt) + L" 个。",
+                 true);
+    }
+    return;
+  }
+
+  sync_toolbar_busy_state();
   set_status(r->message, !r->ok);
   if (!r->ok) {
     update_details();
@@ -2200,7 +2318,8 @@ void apply_fonts_to_all() {
     return;
   const HWND normal_ctrls[] = {
       g->mode_installed_btn, g->mode_market_btn, g->category_combo,
-      g->search_edit, g->refresh_btn, g->source_btn, g->import_btn,
+      g->search_edit, g->update_all_btn, g->refresh_btn, g->source_btn,
+      g->import_btn,
       g->list_box, g->desc_lbl, g->btn_primary, g->btn_update, g->btn_open_dir,
       g->btn_homepage, g->btn_uninstall, g->readme_edit};
   for (HWND c : normal_ctrls) {
@@ -2255,6 +2374,9 @@ void build_controls() {
   SendMessageW(g->search_edit, EM_SETCUEBANNER, TRUE,
                (LPARAM)L"搜索插件名称、ID、说明或作者…");
 
+  g->update_all_btn = create_ctrl(L"BUTTON", L"全部更新",
+                                  BS_PUSHBUTTON | WS_TABSTOP, IDC_UPDATE_ALL);
+  ShowWindow(g->update_all_btn, SW_HIDE);
   g->refresh_btn = create_ctrl(L"BUTTON", L"刷新市场",
                                BS_PUSHBUTTON | WS_TABSTOP, IDC_REFRESH_MARKET);
   g->source_btn = create_ctrl(L"BUTTON", L"源设置…",
@@ -2492,6 +2614,8 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           if (!g->market_loaded && !g->fetching_market)
             start_fetch_registry();
         }
+      } else if (id == IDC_UPDATE_ALL) {
+        start_update_all();
       } else if (id == IDC_REFRESH_MARKET) {
         start_fetch_registry();
       } else if (id == IDC_SOURCE_SETTINGS) {

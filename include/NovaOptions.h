@@ -359,6 +359,18 @@ inline void set_letter_jump_priority(DWORD on) {
   write_letter_jump(L"NovaLetterJumpPriority", on ? 1 : 0);
 }
 
+// 中英切换键预设（nova-windows#34、#46）：shift / lshift / lctrl / rctrl /
+// ctrl / off。实际由 default.custom.yaml 的 ascii_composer/switch_key 生效，
+// 这里存选中项 id 供设置页回显。
+inline std::wstring ascii_switch_key() {
+  const std::wstring v = reg_string(L"NovaAsciiSwitchKey");
+  return v.empty() ? L"shift" : v;
+}
+
+inline void set_ascii_switch_key(const std::wstring& id) {
+  set_reg_string(L"NovaAsciiSwitchKey", id.empty() ? L"shift" : id);
+}
+
 // 自动展开备选：auto（默认）/ focus_only（仅焦点或辅码）/ off（关闭）。
 inline std::wstring overview_mode() {
   // 备选展开策略已迁至插件市场（idle-reveal / last-word-alts），核心固定下发

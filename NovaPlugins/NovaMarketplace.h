@@ -132,11 +132,13 @@ struct RegistryEndpoint {
 };
 
 // 按优先级构造候选索引源：
-// 1. 自定义源（若非空：以 .json 结尾则直接拉取并取父路径为 base_url，否则去尾斜杠拼 /registry.json）
-// 2. https://raw.githubusercontent.com/nova-ime/nova-plugins/main
-// 3. https://cdn.jsdelivr.net/gh/nova-ime/nova-plugins@main
-// 4. https://fastly.jsdelivr.net/gh/nova-ime/nova-plugins@main
-std::vector<RegistryEndpoint> build_registry_endpoints(const std::string& custom_url_utf8);
+// 1. 自定义源（若非空：以 .json 结尾则直接拉取并取父路径为 base_url，
+//    否则去尾斜杠拼 /registry.json）
+// 2. 上次成功的默认镜像（preferred_base_utf8，仅在默认镜像列表内时优先）
+// 3. 其余默认镜像（GitHub Raw / jsDelivr / Fastly jsDelivr）
+std::vector<RegistryEndpoint> build_registry_endpoints(
+    const std::string& custom_url_utf8,
+    const std::string& preferred_base_utf8 = "");
 
 // 解析插件包下载候选 URL 列表（去重保序）：
 // - 若 entry.download_url 以 https:// 或 http:// 开头，优先尝试；

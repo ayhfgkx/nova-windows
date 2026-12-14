@@ -745,7 +745,9 @@ std::string join_url_path(const std::string& base, const std::string& rel) {
 
 }  // namespace
 
-std::vector<RegistryEndpoint> build_registry_endpoints(const std::string& custom_url_utf8) {
+std::vector<RegistryEndpoint> build_registry_endpoints(
+    const std::string& custom_url_utf8,
+    const std::string& preferred_base_utf8) {
   std::vector<RegistryEndpoint> out;
   auto add_ep = [&](const std::string& reg_url, const std::string& base_url) {
     if (reg_url.empty() || !is_http_or_https(reg_url))
@@ -781,6 +783,16 @@ std::vector<RegistryEndpoint> build_registry_endpoints(const std::string& custom
       "https://cdn.jsdelivr.net/gh/nova-ime/nova-plugins@main",
       "https://fastly.jsdelivr.net/gh/nova-ime/nova-plugins@main",
   };
+  const std::string pref =
+      strip_trailing_slashes(trim_all_ws(preferred_base_utf8));
+  if (!pref.empty()) {
+    for (const char* base : kDefaultBases) {
+      if (pref == base) {
+        add_ep(pref + "/registry.json", pref);
+        break;
+      }
+    }
+  }
   for (const char* base : kDefaultBases) {
     const std::string b(base);
     add_ep(b + "/registry.json", b);
@@ -826,6 +838,7 @@ std::vector<std::string> resolve_download_urls(const MarketEntry& entry,
 namespace {
 
 constexpr wchar_t kRegistryUrlValueName[] = L"NovaPluginRegistryUrl";
+constexpr wchar_t kRegistryLastBaseValueName[] = L"NovaPluginRegistryLastBase";
 
 void notify_ime_server() {
   weasel::Client client;
@@ -873,7 +886,7 @@ HINTERNET open_http_session() {
                     0);
   }
   if (s)
-    WinHttpSetTimeouts(s, 5000, 6000, 8000, 15000);
+    WinHttpSetTimeouts(s, 3000, 4000, 8000, 12000);
   return s;
 }
 
@@ -1035,7 +1048,9 @@ void set_custom_registry_url(const std::wstring& url) {
 FetchRegistryOutcome FetchRegistry() {
   FetchRegistryOutcome out;
   const std::string custom_u8 = wtou8(custom_registry_url());
-  const auto endpoints = build_registry_endpoints(custom_u8);
+  const std::string last_base_u8 =
+      trim_all_ws(wtou8(nova::reg_string(kRegistryLastBaseValueName)));
+  const auto endpoints = build_registry_endpoints(custom_u8, last_base_u8);
   if (endpoints.empty()) {
     out.error = L"没有可用的插件市场源地址。";
     return out;
@@ -1074,6 +1089,8 @@ FetchRegistryOutcome FetchRegistry() {
     out.registry = std::move(reg);
     out.succeeded_base = ep.base_url;
     out.used_registry_url = ep.registry_url;
+    if (!ep.base_url.empty())
+      nova::set_reg_string(kRegistryLastBaseValueName, u8tow(ep.base_url));
     return out;
   }
 
