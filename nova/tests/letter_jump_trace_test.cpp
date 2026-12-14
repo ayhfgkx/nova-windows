@@ -341,7 +341,7 @@ static const char* const kEventValues[] = {
     "dispatch",        "dispatch_skipped", "preserved",  "preserve_counts",
     "focus_change",    "composition_start", "composition_commit",
     "composition_abort", "key_route_dispatch", "key_route_hit", "key_route_miss", "key_route_replay",
-    "hook_arm_block", "hook_arm", "hook_disarm", "hook_install_ok", "hook_install_fail",
+    "hook_arm_block", "hook_jump_block", "hook_arm", "hook_disarm", "hook_install_ok", "hook_install_fail",
     "hook_module_fail", "capture_cleared", "elevated_disarm"};
 
 static const char* const kPhaseValues[] = {"Test", "Real", "Preserved"};

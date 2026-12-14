@@ -558,9 +558,19 @@ void WeaselTSF::_NovaLetterJumpChord(int letterIndex) {
   if (letterIndex < 0 || letterIndex > 25)
     return;
   com_ptr<ITfContext> context = _novaLetterJumpContext;
-  if (!context || !_LetterJumpAuthorized(context) ||
-      (_novaKeyCapture.scope != 1 && !_LetterJumpLetters()[letterIndex]))
+  const bool hasContext = context != nullptr;
+  const bool authorized = hasContext && _LetterJumpAuthorized(context);
+  const bool inSet = _novaKeyCapture.scope == 1 || _LetterJumpLetters()[letterIndex];
+  if (!hasContext || !authorized || !inSet) {
+    // 钩子已经吞了按键，这里再返回就等于“什么都没发生”。
+    unsigned satisfied = 0;
+    if (hasContext) satisfied |= 1u << 0;
+    if (authorized) satisfied |= 1u << 1;
+    if (inSet) satisfied |= 1u << 2;
+    nova::trace::JumpBlock(satisfied, _novaKeyCapture.tsfModifier(),
+                           nova::trace::LetterSetSize(_LetterJumpLetters()));
     return;
+  }
   const WPARAM key = static_cast<WPARAM>('A' + letterIndex);
   const LPARAM keyInfo = static_cast<LPARAM>(MapVirtualKeyW(
                              static_cast<UINT>(key), MAPVK_VK_TO_VSC))

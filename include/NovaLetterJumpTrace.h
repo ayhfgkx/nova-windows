@@ -436,6 +436,23 @@ inline void ArmBlock(unsigned satisfied, unsigned configured_mod, int setsize) {
   CountEventLocked(kCountState);
 }
 
+// 钩子请 UI 线程跳转时的阻塞点：位掩码含义
+//   0x1 跳转上下文非空  0x2 授权通过  0x4 字母在候选集内(或接管全部)
+inline void JumpBlock(unsigned satisfied, unsigned configured_mod, int setsize) {
+  if (!Enabled())
+    return;
+  std::lock_guard<std::mutex> lock(g_mutex);
+  std::string line;
+  AppendPrefix(line);
+  AppendField(line, "event", "hook_jump_block");
+  AppendInt(line, "blocked", static_cast<long long>(satisfied));
+  AppendInt(line, "configured_mod", static_cast<long long>(configured_mod));
+  AppendInt(line, "setsize", static_cast<long long>(setsize));
+  WriteHeaderLocked();
+  WriteLineLocked(line);
+  CountEventLocked(kCountState);
+}
+
 // 手动写一次会话汇总计数。
 inline void Summary() {
   if (!Enabled())
