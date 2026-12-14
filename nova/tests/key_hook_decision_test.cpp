@@ -4,7 +4,20 @@
 #include "NovaKeyHook.h"
 
 // 直接编译生产实现(带 stdafx.h 依赖,用构建目录里的桩头解析)。
+static unsigned jumps = 0;
+static WPARAM lastJump = 0;
+static BOOL RecordJump(HWND, UINT message, WPARAM index, LPARAM) {
+  if (message == nova::keyhook::kJumpMessage) {
+    ++jumps;
+    lastJump = index;
+  }
+  return TRUE;
+}
+#define CallNextHookEx(...) 0
+#define PostMessageW RecordJump
 #include "NovaKeyHook.cpp"
+#undef PostMessageW
+#undef CallNextHookEx
 
 using nova::keyhook::Decision;
 using nova::keyhook::Event;
@@ -34,6 +47,36 @@ static Event Key(unsigned vk, bool keyUp, unsigned physical, bool extended = fal
   e.physical = physical;
   e.extended = extended;
   return e;
+}
+
+// Exercise the production callback without installing a hook or sending input.
+static void CheckRemoteInput() {
+  using namespace nova::keyhook;
+  const auto send = [](DWORD vk, DWORD scan, DWORD flags, ULONG_PTR extra = 0) {
+    KBDLLHOOKSTRUCT key{vk, scan, flags, 0, extra};
+    const bool up = (flags & LLKHF_UP) != 0;
+    const WPARAM msg = (flags & LLKHF_ALTDOWN) ? (up ? WM_SYSKEYUP : WM_SYSKEYDOWN)
+                                              : (up ? WM_KEYUP : WM_KEYDOWN);
+    return HookProc(HC_ACTION, msg, reinterpret_cast<LPARAM>(&key)) == 1;
+  };
+  MakeState(g_state, true, kAlt, 1, 1u << ('W' - 'A'));
+  SetJumpWindow(HWND_MESSAGE);
+  Check("remote plain W passes", !send('W', 0x11, 0x10));
+  Check("remote plain W up passes", !send('W', 0x11, 0x90));
+  Check("remote Alt down", send(VK_LMENU, 0x38, 0x30));
+  Check("Nova replay passes during remote Alt",
+        !send('W', 0x11, 0x30, kChordReplayTag) &&
+        !send(VK_LMENU, 0x38, 0x90, kChordReplayTag));
+  Check("lower-integrity, marked and text injection pass",
+        !send('W', 0x11, 0x32) && !send('W', 0x11, 0x30, 1) &&
+        !send('W', 0, 0x30) && !send(VK_PACKET, 0x77, 0x30));
+  Check("remote W down", send('W', 0x11, 0x30));
+  Check("remote W up", send('W', 0x11, 0xb0));
+  Check("remote Alt up", send(VK_LMENU, 0x38, 0x90));
+  Check("remote Alt+W posts exactly one jump", jumps == 1 && lastJump == 'W' - 'A');
+  Check("remote release clears ownership", !OwnedEdgeMask() && !g_held_letters && !g_physical);
+  Check("plain W after remote release passes", !send('W', 0x11, 0));
+  SetJumpWindow(nullptr);
 }
 
 int main() {
@@ -138,6 +181,7 @@ int main() {
           Decide(Key(VK_MENU, false, alt), sAlt, 0).edge);
   }
 
+  CheckRemoteInput();
   if (g_failures == 0) {
     std::printf("PASS: key hook decision covers armed/unarmed, exact modifier match, "
                 "AltGr, scope 0/1, modifier edges owned by the hook, release "

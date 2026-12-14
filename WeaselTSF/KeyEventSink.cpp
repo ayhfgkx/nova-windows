@@ -952,6 +952,7 @@ void WeaselTSF::_NovaSendChord(
     input.ki.wVk = static_cast<WORD>(event.vk);
     input.ki.wScan =
         static_cast<WORD>(MapVirtualKeyW(event.vk, MAPVK_VK_TO_VSC));
+    input.ki.dwExtraInfo = nova::keyhook::kChordReplayTag;
     input.ki.dwFlags = event.extended ? KEYEVENTF_EXTENDEDKEY : 0u;
     if (event.up)
       input.ki.dwFlags |= KEYEVENTF_KEYUP;
@@ -963,17 +964,9 @@ void WeaselTSF::_NovaSendChord(
     return;
   // 部分投递（例如 UIPI 拦截）：把抬起补发出去，绝不让应用卡住修饰键。
   std::vector<INPUT> release;
-  for (const auto& event : events) {
-    if (!event.up)
-      continue;
-    INPUT input = {};
-    input.type = INPUT_KEYBOARD;
-    input.ki.wVk = static_cast<WORD>(event.vk);
-    input.ki.wScan =
-        static_cast<WORD>(MapVirtualKeyW(event.vk, MAPVK_VK_TO_VSC));
-    input.ki.dwFlags =
-        (event.extended ? KEYEVENTF_EXTENDEDKEY : 0u) | KEYEVENTF_KEYUP;
-    release.push_back(input);
+  for (const auto& input : inputs) {
+    if (input.ki.dwFlags & KEYEVENTF_KEYUP)
+      release.push_back(input);
   }
   if (!release.empty())
     ::SendInput(static_cast<UINT>(release.size()), release.data(),

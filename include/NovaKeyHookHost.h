@@ -3,6 +3,7 @@
 #define _WIN32_WINNT 0x0601
 #endif
 #include <windows.h>
+#include <NovaKeyHook.h>
 #include <shellapi.h>
 #include <aclapi.h>
 #include <sddl.h>
@@ -103,7 +104,17 @@ inline DWORD ModifierGroup(DWORD vk) {
 }
 struct KeyEvent {
   DWORD vk = 0, scan = 0;
-  bool extended = false, up = false, injected = false;
+  bool extended = false, up = false;
+
+  bool Read(const KBDLLHOOKSTRUCT& key, WPARAM message) {
+    if (keyhook::ShouldBypass(key))
+      return false;
+    vk = key.vkCode;
+    scan = key.scanCode;
+    extended = (key.flags & LLKHF_EXTENDED) != 0;
+    up = message == WM_KEYUP || message == WM_SYSKEYUP;
+    return true;
+  }
 };
 struct Decision {
   bool swallow = false;
@@ -136,7 +147,7 @@ struct KeyState {
                    bool active,
                    bool can_queue = true) {
     Decision result;
-    if (e.injected || e.vk > 255)
+    if (e.vk > 255)
       return result;
     if (!active || !ValidOptions(modifier, scope, mask)) {
       Reset();
@@ -275,7 +286,7 @@ inline int RunSelfTest() {
                         : std::initializer_list<DWORD>{VK_LMENU, VK_RMENU}) {
       KeyState state;
       const bool extended = vk == VK_RCONTROL || vk == VK_RMENU;
-      KeyEvent edge{vk, 0, extended, false, false};
+      KeyEvent edge{vk, 0, extended, false};
       if (!check(state.Process(edge, modifier, 0, 1, true).event == kOwnedEdge))
         return 1;
       if (!check(state.Process(edge, modifier, 0, 1, true).event == kNoEvent))
@@ -312,9 +323,8 @@ inline int RunSelfTest() {
       }
       state.Reset();
       state.down[vk] = true;
-      if (!check(
-              !state.Process({'A', 0, false, false, true}, modifier, 0, 1, true)
-                   .swallow))
+      KeyEvent key;
+      if (!check(!key.Read({'A', 0, LLKHF_INJECTED, 0, 0}, WM_KEYDOWN)))
         return 13;
       if (!check(!state.Process({'A'}, modifier, 0, 1, false).swallow &&
                  !state.Physical()))
@@ -324,6 +334,24 @@ inline int RunSelfTest() {
         return 15;
     }
   }
+  KeyState remote;
+  const DWORD remoteMask = 1u << ('W' - 'A');
+  const auto remoteKey = [&](DWORD vk, DWORD scan, DWORD flags, WPARAM message) {
+    KeyEvent event;
+    return event.Read({vk, scan, flags, 0, 0}, message)
+               ? remote.Process(event, kAlt, kScopeMatched, remoteMask, true)
+               : Decision{};
+  };
+  if (!check(remoteKey(VK_LMENU, 0x38, LLKHF_INJECTED | LLKHF_ALTDOWN,
+                       WM_SYSKEYDOWN).event == kOwnedEdge &&
+             remoteKey('W', 0x11, LLKHF_INJECTED | LLKHF_ALTDOWN,
+                       WM_SYSKEYDOWN).event == kChord &&
+             remoteKey('W', 0x11, LLKHF_INJECTED | LLKHF_ALTDOWN | LLKHF_UP,
+                       WM_SYSKEYUP).swallow &&
+             remoteKey(VK_LMENU, 0x38, LLKHF_INJECTED | LLKHF_UP,
+                       WM_KEYUP).event == kOwnedEdge &&
+             remote.Physical() == 0))
+    return 39;
   KeyState sides;
   sides.down[VK_LCONTROL] = sides.down[VK_RCONTROL] = true;
   sides.Process({VK_LCONTROL, 0, false, true}, kCtrl, 0, 1, true);

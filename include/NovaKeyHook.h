@@ -47,6 +47,17 @@ enum : unsigned {
 // 钩子线程向跳转窗口发的消息(带字母下标)。
 constexpr UINT kJumpMessage = WM_APP + 0x51;
 
+// 32/64 位共用的非零标记，防止定位快捷键的补注入再次进入钩子。
+constexpr ULONG_PTR kChordReplayTag = 0x4e4a5250u;  // NJRP
+
+inline bool ShouldBypass(const KBDLLHOOKSTRUCT& key) {
+  if (key.flags & LLKHF_LOWER_IL_INJECTED)
+    return true;
+  // 远程键盘也会带 INJECTED。只接收带扫描码、无额外标记的模拟按键。
+  return (key.flags & LLKHF_INJECTED) &&
+         (!key.scanCode || key.dwExtraInfo != 0 || key.vkCode == VK_PACKET);
+}
+
 // 钩子吞掉了修饰键边沿时通知 TSF 层:这样"字母没命中"时 TSF 层知道要把整条
 // 快捷键补注入给应用,而不是让裸字母漏下去。
 std::atomic<unsigned>& OwnedEdgeMask();

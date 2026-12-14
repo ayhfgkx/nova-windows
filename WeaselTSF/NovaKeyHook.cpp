@@ -149,7 +149,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(nullptr, code, wParam, lParam);
 
   const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
-  if (key->flags & LLKHF_INJECTED)
+  if (ShouldBypass(*key))
     return CallNextHookEx(nullptr, code, wParam, lParam);
   Event event;
   event.vk = key->vkCode;

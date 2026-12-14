@@ -144,7 +144,8 @@ LRESULT CALLBACK Hook(int code, WPARAM message, LPARAM data) {
                    message != WM_KEYUP && message != WM_SYSKEYUP))
     return CallNextHookEx(g.hook, code, message, data);
   const auto& key = *reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
-  if (key.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED))
+  KeyEvent event;
+  if (!event.Read(key, message))
     return CallNextHookEx(g.hook, code, message, data);
   if (g.provisional)
     return CallNextHookEx(g.hook, code, message, data);
@@ -152,8 +153,6 @@ LRESULT CALLBACK Hook(int code, WPARAM message, LPARAM data) {
     Clear();
     return CallNextHookEx(nullptr, code, message, data);
   }
-  KeyEvent event{key.vkCode, key.scanCode, (key.flags & LLKHF_EXTENDED) != 0,
-                 message == WM_KEYUP || message == WM_SYSKEYUP, false};
   const KeyState before = g.keys;
   const Decision decision =
       g.keys.Process(event, g.modifier, g.scope, g.mask, true,
