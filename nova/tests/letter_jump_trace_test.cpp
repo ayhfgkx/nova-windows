@@ -342,7 +342,7 @@ static const char* const kEventValues[] = {
     "focus_change",    "composition_start", "composition_commit",
     "composition_abort", "key_route_dispatch", "key_route_hit", "key_route_miss", "key_route_replay",
     "hook_arm_block", "hook_jump_block", "hook_arm", "hook_disarm", "hook_install_ok", "hook_install_fail",
-    "hook_module_fail", "capture_cleared", "elevated_disarm"};
+    "hook_module_fail", "capture_cleared"};
 
 static const char* const kPhaseValues[] = {"Test", "Real", "Preserved"};
 static const char* const kKeyClassValues[] = {"letter", "modifier", "other"};

@@ -3,7 +3,6 @@
 #include "NovaMarketplace.h"
 #include "NovaPluginsResource.h"
 #include "NovaPluginStore.h"
-#include <NovaKeyHookHost.h>
 #include <NovaOptions.h>
 #include <WeaselIPC.h>
 #include <WeaselUtility.h>
@@ -794,43 +793,13 @@ std::string format_slider_val(const np::PluginSetting& spec, double val) {
   return buf;
 }
 
-// 高权限助手的最小启停：启动走 UAC，停止只写一个请求位，助手自己退出。
-bool set_elevated_helper(bool enable) {
-  // 旧版助手的启停在 header 的客户端里：启动走 UAC 并等它 ready，停止走认证的
-  // STOP 请求；这里只做转发，状态判定的细节交给协议。
-  if (!g)
-    return false;
-  if (enable)
-    return nova::keyhookhost::LaunchElevatedHost(g->hwnd);
-  return nova::keyhookhost::StopElevatedHost(g->hwnd);
-}
 bool save_single_setting(const std::string& plugin_id,
                          const std::string& key,
                          const std::string& val,
                          bool notify) {
   const auto user_root = WeaselUserDataPath();
   auto vals = np::load_plugin_settings(user_root, plugin_id);
-  const auto previous = vals.find(key);
-  const std::string previous_value =
-      previous != vals.end() ? previous->second : std::string();
   vals[key] = val;
-  // 钩子权限是单个下拉：只有 elevated 才需要管理员助手。
-  // 切到禁用/普通权限时停止助手是"尽力而为"——本来没在跑就不该算保存失败。
-  // 助手启停必须在写盘之前完成，否则被拒时盘上会留下"已授权"的假状态。
-  if (plugin_id == "keymap-letter-cursor" && key == "hook") {
-    if (val == "elevated") {
-      if (!set_elevated_helper(true)) {
-        vals[key] = previous_value;
-        np::save_plugin_settings(user_root, plugin_id, vals);
-        nova::bump_plugins_gen();
-        set_status(L"管理员授权失败：助手没有启动或 15 秒内未就绪，已保留原设置。",
-                   true);
-        return false;
-      }
-    } else {
-      set_elevated_helper(false);
-    }
-  }
   if (!np::save_plugin_settings(user_root, plugin_id, vals)) {
     set_status(L"设置保存失败，请检查用户目录的写入权限。", true);
     return false;
@@ -910,16 +879,6 @@ void rebuild_setting_ctrls(const np::Plugin* p) {
       sc.hint_lbl = create_ctrl(L"STATIC", w(spec.hint).c_str(), SS_LEFT | SS_NOPREFIX);
     }
     g->setting_ctrls.push_back(sc);
-  }
-  // 配置是高级权限、但助手没在跑（重启/崩溃/被杀）时补一次拉起：否则界面
-  // 显示"高级权限"却永远不生效，而且重选同一项不会再发通知。
-  if (p->id == "keymap-letter-cursor") {
-    const auto hook = saved.find("hook");
-    if (hook != saved.end() && hook->second == "elevated" &&
-        !nova::keyhookhost::HostResponding(g->hwnd) &&
-        !nova::keyhookhost::LaunchElevatedHost(g->hwnd))
-      set_status(L"已配置高级权限，但管理员助手没有运行；请重新选择一次以重新授权。",
-                 true);
   }
 }
 

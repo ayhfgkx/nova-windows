@@ -90,16 +90,13 @@ class SettingsSmokeContracts(unittest.TestCase):
             self.assertIn(check, payload)
         self.assertIn("package_sha256 = $Expected[$item.Name].sha256; installed_sha256 = $digest", payload)
 
-    def test_receipt_and_existing_ui_no_uac_assertions_remain(self):
+    def test_receipt_and_settings_contract(self):
         for field in ("plugin_package_sha256", "package_files", "imported_files", "letter_cursor_plugin_bundled", "fresh_user_plugin", "fresh_settings", "payload_sha256_matches", "elapsed_ms", "status_text"):
             self.assertIn(field, SOURCE)
         for assertion in ("Wrong manifest default:",
                           "did not persist after reopen."):
             self.assertIn(assertion, SOURCE)
-        # 钩子权限是单个下拉：禁用 / 普通权限 / 高级权限，烟测不得去选会弹 UAC 的那一项。
-        self.assertIn("禁用", SOURCE)
-        self.assertIn("普通权限", SOURCE)
-        self.assertIn("高级权限", SOURCE)
+        self.assertIn("key = 'hook'; entries = @('禁用', '开启'); values = @('off', 'on'); default = 0", SOURCE)
         self.assertNotIn("3204", SOURCE)
         self.assertNotIn("Skip", SOURCE)
         self.assertIn("$result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Receipt", SOURCE)

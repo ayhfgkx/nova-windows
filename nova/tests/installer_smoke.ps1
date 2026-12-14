@@ -106,7 +106,7 @@ try {
     $nativeRows = @($sources.native_binaries)
     if (@($dataRows | Where-Object { $_.path -match '^plugins[\\/]keymap-letter-cursor([\\/]|$)' }).Count) { throw 'Host manifest must not bundle the independently installed letter-cursor plugin.' }
     if ($dataRows.Count -eq 0) { throw 'Build sources has no data_files.' }
-    $expectedBinaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'NovaKeyHookHost.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
+    $expectedBinaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
     if (@(Compare-Object $expectedBinaries @($nativeRows | ForEach-Object { $_.path })).Count -ne 0) {
         throw "Build sources native_binaries does not match the $($expectedBinaries.Count) required binaries."
     }
@@ -129,6 +129,7 @@ try {
     $receipt.installer_exit_code = Invoke-BoundedProcess $Installer $arguments 180000
     if ($receipt.installer_exit_code -ne 0) { throw "Installer failed: $($receipt.installer_exit_code)" }
     if (!(Test-Path -LiteralPath $installedRoot -PathType Container)) { throw "Expected versioned installation directory is missing: $installedRoot" }
+    if (Test-Path -LiteralPath (Join-Path $installedRoot 'NovaKeyHookHost.exe')) { throw 'The retired hook helper is present after installation.' }
     $aux = Join-Path $installedRoot 'data/plugins/aux-flypy/codes.tsv'
     if (!(Test-Path -LiteralPath $aux -PathType Leaf)) { throw 'Installed aux-flypy/codes.tsv is missing.' }
     $installedData = Join-Path $installedRoot 'data'

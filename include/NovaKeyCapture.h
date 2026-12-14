@@ -6,15 +6,13 @@
 namespace nova {
 
 // Plugin session property: v1,<IBus modifier>,<scope>,<26-bit
-// mask>,<hook>,<elevated>.
+// mask>,<hook>,<legacy flag>. Validate the final flag for v1 compatibility.
 struct KeyCapture {
   bool valid = false;
   unsigned modifier = 0;
   unsigned scope = 0;
   unsigned mask = 0;
   bool hook = false;
-  // 协议第 6 位，保留兼容；提权助手已移除，插件不再请求，恒为 false。
-  bool elevated = false;
 
   unsigned tsfModifier() const {
     return ((modifier & 4) ? 1u : 0u) | ((modifier & 8) ? 2u : 0u);
@@ -54,8 +52,7 @@ inline KeyCapture ParseKeyCapture(std::wstring_view text) {
   }
   if (values[0] != 4 && values[0] != 8)
     return {};
-  return {true,      values[0],      values[1],
-          values[2], values[3] != 0, values[4] != 0};
+  return {true, values[0], values[1], values[2], values[3] != 0};
 }
 
 }  // namespace nova

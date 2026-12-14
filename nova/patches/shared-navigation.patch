@@ -27,7 +27,7 @@ index 6d04523..f678966 100644
 +local TRACE_FIELDS = {
 +    keycode = true, modifier = true, mode = true, scope = true, cursor = true, target = true,
 +    segment_count = true, mask = true, accepted = true, focused = true, reason = true,
-+    input_length = true, raw_length = true, before = true, hook = true, elevated = true,
++    input_length = true, raw_length = true, before = true, hook = true,
 +}
 +local function navigation_trace(ctx, event, fields)
 +    if not ctx or not ctx.get_property or ctx:get_property("nova_navigation_trace") ~= "1" then return false end
@@ -65,8 +65,8 @@ index 6d04523..f678966 100644
 +            end
 +        end
 +    end
-+    local value = selected and string.format("v1,%d,%d,%d,%d,%d", selected.modifier,
-+        selected.scope, selected.mask, selected.hook and 1 or 0, selected.elevated and 1 or 0) or ""
++    local value = selected and string.format("v1,%d,%d,%d,%d,0", selected.modifier,
++        selected.scope, selected.mask, selected.hook and 1 or 0) or ""
 +    if (ctx:get_property("nova_key_capture") or "") ~= value then
 +        ctx:set_property("nova_key_capture", value)
 +        navigation_trace(ctx, value == "" and "capture_cleared" or "capture_published", selected)
@@ -76,7 +76,7 @@ index 6d04523..f678966 100644
  local function make_nova_api(plugin)
      local id, dir = plugin.id, plugin.dir
  
-@@ -969,6 +1029,61 @@ local function make_nova_api(plugin)
+@@ -969,6 +1029,60 @@ local function make_nova_api(plugin)
                  }
              end)
          end,
@@ -125,12 +125,11 @@ index 6d04523..f678966 100644
 +                if opts.scope ~= 0 and opts.scope ~= 1 then return false end
 +                if type(opts.mask) ~= "number" or opts.mask ~= math.floor(opts.mask) or opts.mask < 0 or opts.mask > 67108863 then return false end
 +                if opts.hook ~= nil and type(opts.hook) ~= "boolean" then return false end
-+                if opts.elevated ~= nil and type(opts.elevated) ~= "boolean" then return false end
 +                local nav = navigation_module()
 +                if not nav or not nav.snapshot(c) then bucket[plugin] = nil; publish_capture(c); return false end
 +                bucket[plugin] = { input = c.input, tree = c:get_property("nova_tree") or "",
 +                    modifier = opts.modifier, scope = opts.scope, mask = opts.mask,
-+                    hook = opts.hook == true, elevated = opts.elevated == true }
++                    hook = opts.hook == true }
 +                publish_capture(c)
 +                return true
 +            end)
@@ -138,7 +137,7 @@ index 6d04523..f678966 100644
          sp_to_zrm = function(pair_or_str, layout_id)
              return run_trusted(function()
                  if not quanpin or not quanpin.sp_pair_to_zrm then return nil end
-@@ -1219,9 +1334,25 @@ end
+@@ -1219,9 +1333,25 @@ end
  -- 调回调前指一遍，不在组件入口处指。
  local function call_hook(env, ctx, plugin, hook_name, fn, ...)
      local prev_engine, prev_ctx, prev_env = active_engine, active_ctx, active_env
@@ -164,7 +163,7 @@ index 6d04523..f678966 100644
      return ok, r1, r2
  end
  
-@@ -1288,6 +1419,7 @@ local function plugin_allows_point(plugin, point_name)
+@@ -1288,6 +1418,7 @@ local function plugin_allows_point(plugin, point_name)
  end
  
  function M.sync(ctx)
@@ -172,7 +171,7 @@ index 6d04523..f678966 100644
      local dirs = ctx:get_property("nova_hooks") or ""
      local gen = ctx:get_property("nova_plugins_gen") or ""
      local stamp = gen .. "\n" .. dirs
-@@ -1298,6 +1430,9 @@ function M.sync(ctx)
+@@ -1298,6 +1429,9 @@ function M.sync(ctx)
          return false
      end
      loaded_stamp = stamp
@@ -182,7 +181,7 @@ index 6d04523..f678966 100644
      plugins = {}
      alt_gates = {}
      services = {}
-@@ -1371,8 +1506,14 @@ local processor = {}
+@@ -1371,8 +1505,14 @@ local processor = {}
  
  function processor.init(env)
      local ctx = env.engine and env.engine.context
@@ -197,7 +196,7 @@ index 6d04523..f678966 100644
              M.sync(c)
              if c.set_property then
                  c:set_property("nova_idle_ms", "")
-@@ -1392,6 +1533,16 @@ function processor.init(env)
+@@ -1392,6 +1532,16 @@ function processor.init(env)
  end
  
  function processor.fini(env)

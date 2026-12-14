@@ -49,7 +49,7 @@ try {
     Copy-Item -LiteralPath "$repo/LICENSE.txt" -Destination "$output/LICENSE.txt" -Force
     Copy-Item -LiteralPath "$repo/WeaselSetup/WeaselLanguageProfile.ps1" -Destination "$output/WeaselLanguageProfile.ps1" -Force
 
-    $binaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'NovaKeyHookHost.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
+    $binaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
     foreach ($name in $binaries + @('start_service.bat', 'stop_service.bat', 'WeaselLanguageProfile.ps1', 'LICENSE.txt')) {
         $file = Get-Item -LiteralPath (Join-Path $output $name)
         if ($file.PSIsContainer -or $file.Length -eq 0) { throw "Missing package input: $name" }
@@ -87,6 +87,9 @@ try {
     $inventory = & $SevenZip l -slt $installer
     if ($LASTEXITCODE -ne 0) { throw 'Cannot inventory built installer' }
     $inventory | Set-Content -Encoding utf8 "$logs/installer-inventory.txt"
+    if ($inventory -match '^Path = (?:.*[\\/])?NovaKeyHookHost[.]exe$') {
+        throw 'Built installer contains the retired hook helper'
+    }
     $dataEntries = @($inventory | Where-Object { $_ -match '^Path = data[\\/]' })
     if ($dataEntries.Count -eq 0) { throw 'Built installer contains no static data' }
     foreach ($entry in $dataEntries) {

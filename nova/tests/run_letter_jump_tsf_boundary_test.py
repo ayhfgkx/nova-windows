@@ -183,12 +183,12 @@ static void setup(WeaselTSF& ime,ITfThreadMgr& tm,ITfKeystrokeMgr& km) {
   ime._pTextEditSinkContext=&ctx1;
   ime._novaLetterJumpAborted=FALSE; ime._status.composing=true;
   ime._status.ascii_mode=false; ime._isToOpenClose=false; disabled=false; keyboardOpen=true;
-  configuredOption=4; configuredScope=1; ime._novaKeyCapture={true,4,1,(1u<<26)-1,false,false};
+  configuredOption=4; configuredScope=1; ime._novaKeyCapture={true,4,1,(1u<<26)-1,false};
   ime._novaLetterJumpCandidates.fill(true);
   std::memset(keyboard,0,sizeof(keyboard)); keyboard[VK_CONTROL]=0x80;
 }
 static void publish(WeaselTSF& ime) {
-  ime._novaKeyCapture={true,configuredOption,configuredScope,(1u<<26)-1,false,false};
+  ime._novaKeyCapture={true,configuredOption,configuredScope,(1u<<26)-1,false};
 }
 int main(){
   // Only configured group is registered: 26 keys, and a second refresh is stable.

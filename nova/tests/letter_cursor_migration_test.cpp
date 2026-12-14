@@ -54,8 +54,6 @@ static void test_merge() {
   source.modifier = 12;
   source.mode = 2;
   source.scope = 1;
-  source.hook = 1;
-  source.priority = 1;
   const Values existing = {{"modifier", "alt"}, {"mode", ""},
                            {"scope", "matched"}, {"hook", "off"},
                            {"elevated", "false"}, {"custom", "keep"}};
@@ -72,24 +70,7 @@ static void test_merge() {
   invalid.modifier = 99;
   invalid.mode = 3;
   invalid.scope = 2;
-  invalid.hook = 2;
-  invalid.priority = 1;
   EXPECT(nova::MergeLegacyLetterCursorSettings({}, invalid).values.empty());
-
-  Legacy hook;
-  hook.hook = 0;
-  hook.priority = 1;
-  EXPECT(nova::MergeLegacyLetterCursorSettings({}, hook).values.at("hook") == "off");
-  hook.hook = 1;
-  hook.priority = 0;
-  EXPECT(nova::MergeLegacyLetterCursorSettings({}, hook).values.at("hook") == "normal");
-  hook.hook.reset();
-  EXPECT(nova::MergeLegacyLetterCursorSettings({}, hook).values.at("hook") == "off");
-  hook.priority = 1;
-  const auto fallback = nova::MergeLegacyLetterCursorSettings({}, hook);
-  EXPECT(fallback.values == Values({{"hook", "normal"}}));
-  hook.priority = 2;
-  EXPECT(nova::MergeLegacyLetterCursorSettings({}, hook).values.empty());
 }
 
 static void test_storage(const fs::path& root) {
@@ -97,7 +78,6 @@ static void test_storage(const fs::path& root) {
   source.modifier = 12;
   source.mode = 0;
   source.scope = 0;
-  source.priority = 1;
   const auto disabledRoot = root / "disabled";
   const auto disabled = nova::MigrateLetterCursorSettings(disabledRoot, false, source);
   EXPECT(!disabled.changed && !disabled.saved && !fs::exists(disabledRoot));
@@ -114,7 +94,7 @@ static void test_storage(const fs::path& root) {
   const auto migrated = nova::MigrateLetterCursorSettings(migratedRoot, true, source);
   EXPECT(migrated.changed && migrated.saved && migrated.legacy_ctrl_alt_disabled);
   const Values expected = {{"modifier", "off"}, {"mode", "any"},
-                           {"scope", "matched"}, {"hook", "normal"}};
+                           {"scope", "matched"}};
   EXPECT(nova_plugins::load_plugin_settings(migratedRoot, "keymap-letter-cursor") == expected);
   const auto repeated = nova::MigrateLetterCursorSettings(migratedRoot, true, source);
   EXPECT(!repeated.changed && !repeated.saved && !repeated.legacy_ctrl_alt_disabled);
@@ -134,13 +114,10 @@ static void test_storage(const fs::path& root) {
   const auto file = existingRoot / "plugin_settings" / "keymap-letter-cursor.tsv";
   std::string before, after;
   EXPECT(nova_plugins::read_file(file, &before));
-  // 旧布尔值会被就地归一成三态值，所以这里必须发生一次写入。
   const auto kept = nova::MigrateLetterCursorSettings(existingRoot, true, source);
-  EXPECT(kept.changed && kept.saved && !kept.legacy_ctrl_alt_disabled);
-  EXPECT(nova_plugins::read_file(file, &after) && before != after);
-  EXPECT(kept.values.at("hook") == "off" &&
-         kept.values.at("custom") == "untouched" &&
-         kept.values.at("modifier") == "ctrl");
+  EXPECT(!kept.changed && !kept.saved && !kept.legacy_ctrl_alt_disabled);
+  EXPECT(nova_plugins::read_file(file, &after) && before == after);
+  EXPECT(kept.values == existing);
 
   const auto blockedRoot = root / "not-a-directory";
   EXPECT(nova_plugins::write_file(blockedRoot, "fixture"));

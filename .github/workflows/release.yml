@@ -104,7 +104,6 @@ jobs:
             "NovaServer.exe",
             "WeaselDeployer.exe",
             "NovaPlugins.exe",
-            "NovaKeyHookHost.exe",
             "WeaselSetup.exe",
             "rime.dll",
             "rime_deployer.exe"
@@ -192,7 +191,7 @@ jobs:
         run: |
           $names = @(
             'weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe',
-            'NovaPlugins.exe', 'NovaKeyHookHost.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe'
+            'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe'
           )
           foreach ($name in $names) {
             $path = Join-Path "$PWD/nova-windows/output" $name

@@ -72,7 +72,7 @@ check(hooks.processor.func(key, failed_env) == 2 and #moves == 1, "failed callba
 local capture, capture_env = session([[return {on_key = function(key, ctx)
     assert(not nova.capture_keys(ctx, {modifier=12,scope=0,mask=1}))
     assert(not nova.capture_keys(ctx, {modifier=4,scope=0,mask=67108864}))
-    assert(nova.capture_keys(ctx, {modifier=4,scope=0,mask=129,hook=false,elevated=false}))
+    assert(nova.capture_keys(ctx, {modifier=4,scope=0,mask=129,hook=false}))
     return 1
 end}]])
 check(hooks.processor.func(key, capture_env) == 1, "capture callback")
@@ -95,7 +95,7 @@ capture.props.nova_hooks = ""
 hooks.sync(capture)
 check(capture.props.nova_key_capture == "", "plugin unload revokes capture")
 local broken, broken_env = session([[return {on_key=function(key, ctx)
-    nova.capture_keys(ctx,{modifier=8,scope=1,mask=1,hook=true,elevated=false})
+    nova.capture_keys(ctx,{modifier=8,scope=1,mask=1,hook=true})
     error("disable plugin")
 end}]])
 hooks.processor.func(key, broken_env)

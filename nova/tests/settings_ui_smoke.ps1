@@ -237,8 +237,7 @@ $settings = @(
     @{ id = 3200; key = 'modifier'; entries = @('Ctrl', 'Alt', '关闭'); values = @('ctrl', 'alt', 'off'); default = 0 },
     @{ id = 3201; key = 'mode'; entries = @('任意字母后', '片段前', '片段后'); values = @('any', 'before', 'after'); default = 1 },
     @{ id = 3202; key = 'scope'; entries = @('仅命中字母', '全部字母'); values = @('matched', 'all'); default = 0 },
-    # 只切到 off/normal：选 elevated 会真的弹 UAC，CI 上不允许。
-    @{ id = 3203; key = 'hook'; entries = @('禁用', '普通权限', '高级权限'); values = @('off', 'normal'); default = 0 }
+    @{ id = 3203; key = 'hook'; entries = @('禁用', '开启'); values = @('off', 'on'); default = 0 }
 )
 # Match WeaselUserDataPath(): REG_SZ RimeUserDir, otherwise %AppData%\Nova. Read only; no legacy locator DWORD fixtures.
 $userRoot = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Nova'
@@ -262,7 +261,7 @@ $result = [ordered]@{
     plugin_package = $PluginPackage; plugin_package_sha256 = $null; package_files = $null; imported_files = $null
     bundled_plugin_path = $bundledPluginPath; letter_cursor_plugin_bundled = $null; fresh_user_plugin = $false; fresh_settings = $false
     import = [ordered]@{ status = 'not-started'; arguments = ('--import "' + $PluginPackage + '"'); pid = $null; timeout_seconds = 60; elapsed_ms = $null; status_text = $null; manifest_found = $false; toolbar_idle = $false; selected_plugin_details = $false; payload_sha256_matches = $false }
-    scope = 'Installed unbundled host imports the independent data-only .novaplugin through the real --import window; bounded completion and exact ZIP-to-user-payload SHA256. Real core/settings controls, manifest defaults, TSV persistence and reopen. Rejects existing target plugin/TSV; leaves this run''s fresh data on the disposable runner. Elevated defaults off; no-hook enabling is rejected before UAC, ordinary saves never start a helper. Never authorizes UAC; does not validate capture, candidate navigation or visual pixels.'
+    scope = 'Installed unbundled host imports the independent data-only .novaplugin through the real --import window; bounded completion and exact ZIP-to-user-payload SHA256. Real core/settings controls, manifest defaults, TSV persistence and reopen. Rejects existing target plugin/TSV; leaves this run''s fresh data on the disposable runner. Does not validate capture, candidate navigation or visual pixels.'
 }
 try {
     Assert-FreshImport $pluginPath $settingsPath $bundledPluginPath
@@ -305,7 +304,6 @@ try {
     foreach ($setting in $settings) {
         Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, $setting.id), 0x147, 0, 0) -eq $setting.default) "Wrong manifest default: $($setting.key)"
     }
-    # 钩子权限是单个下拉，默认「禁用」；不要在这里选「高级权限」，那会真的弹 UAC。
     foreach ($setting in $settings) {
         $combo = [NovaSettingsSmoke]::GetDlgItem($window, $setting.id)
         for ($i = 0; $i -lt $setting.values.Count; $i++) {
@@ -320,7 +318,6 @@ try {
         Assert-True ([NovaSettingsSmoke]::Send([NovaSettingsSmoke]::GetDlgItem($window, $setting.id), 0x147, 0, 0) -eq ($setting.values.Count - 1)) "$($setting.key) did not persist after reopen."
         Assert-Saved $setting.key $setting.values[-1]
     }
-    Assert-True (@(Get-Process -Name NovaKeyHookHost -ErrorAction SilentlyContinue).Count -eq 0) 'Settings must not start the helper without authorization.'
     Close-Window $window
     $result.status = 'passed'
 } catch {

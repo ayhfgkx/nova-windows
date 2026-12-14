@@ -82,14 +82,10 @@ static Nav navigation(RimeApi* api, RimeSessionId session) {
 }
 static void reload(RimeApi* api, RimeSessionId session, const std::string& mode,
                    const std::string& modifier, bool enabled = true,
-                   const std::string& scope = "matched", bool hook = false,
-                   bool elevated = false) {
+                   const std::string& scope = "matched", bool hook = false) {
   std::ofstream settings(user_dir / "plugin_settings/keymap-letter-cursor.tsv", std::ios::binary);
-  // 钩子权限是单个下拉：off / normal / elevated（不再有布尔开关）。
-  const char* permission =
-      (hook && elevated) ? "elevated" : (hook ? "normal" : "off");
   settings << "mode\t" << mode << "\nmodifier\t" << modifier << "\nscope\t" << scope
-           << "\nhook\t" << permission << '\n';
+           << "\nhook\t" << (hook ? "on" : "off") << '\n';
   settings.close();
   require(!settings.fail(), "cannot write isolated plugin settings");
   api->set_property(session, "nova_hooks", enabled ? plugin_dir.c_str() : "");
@@ -128,16 +124,14 @@ static std::string compose(RimeApi* api, RimeSessionId session, const std::strin
   return top;
 }
 static void capture(RimeApi* api, RimeSessionId session, const std::string& mode,
-                    unsigned modifier, unsigned scope = 0, bool hook = false,
-                    bool elevated = false) {
+                    unsigned modifier, unsigned scope = 0, bool hook = false) {
   const auto nav = navigation(api, session);
   unsigned mask = 0;
   const auto add = [&](char c) { if (c >= 'a' && c <= 'z') mask |= 1u << (c - 'a'); };
   if (mode == "any") for (char c : nav.raw) add(c);
   else for (const auto& segment : nav.segments) add(nav.raw.at(segment.first));
   const std::string expected = "v1," + std::to_string(modifier) + "," + std::to_string(scope) + "," +
-      std::to_string(mask) + "," + (hook ? "1," : "0,") +
-      ((hook && elevated) ? "1" : "0");
+      std::to_string(mask) + (hook ? ",1,0" : ",0,0");
   require(property(api, session, "nova_key_capture") == expected,
           "capture mismatch: " + property(api, session, "nova_key_capture") + " expected " + expected);
 }
@@ -301,19 +295,17 @@ static void run_layout(RimeApi* api, const std::string& id) {
     reload(api, session, "before", "off");
     require(property(api, session, "nova_key_capture").empty(), "modifier off retained capture");
     pass_key(api, session, 'h', 4, "2");
-    // 钩子权限三态：off / normal / elevated，按发布值验证。
-    reload(api, session, "before", "alt", true, "all", false, true);
-    capture(api, session, "before", 8, 1, false, false);
-    reload(api, session, "before", "alt", true, "all", true, false);
-    capture(api, session, "before", 8, 1, true, false);
-    // Both ordinary modifier-off and plugin disable must revoke the published capture.
-    reload(api, session, "before", "off", true, "all", true, true);
-    require(property(api, session, "nova_key_capture").empty(), "modifier off retained elevated capture");
-    reload(api, session, "before", "alt", false, "all", true, true);
-    require(property(api, session, "nova_key_capture").empty(), "plugin disable retained elevated capture");
-    reload(api, session, "before", "alt", true, "all", true, true);
-    capture(api, session, "before", 8, 1, true, true);
-    std::printf("PASS layout=%s hook off=>0 normal=>1 elevated=>1,1 modifier-off/disable=clear\n", id.c_str());
+    reload(api, session, "before", "alt", true, "all");
+    capture(api, session, "before", 8, 1);
+    reload(api, session, "before", "alt", true, "all", true);
+    capture(api, session, "before", 8, 1, true);
+    reload(api, session, "before", "off", true, "all", true);
+    require(property(api, session, "nova_key_capture").empty(), "modifier off retained capture");
+    reload(api, session, "before", "alt", false, "all", true);
+    require(property(api, session, "nova_key_capture").empty(), "plugin disable retained capture");
+    reload(api, session, "before", "alt", true, "all", true);
+    capture(api, session, "before", 8, 1, true);
+    std::printf("PASS layout=%s hook off=>0 on=>1 modifier-off/disable=clear\n", id.c_str());
     pass_key(api, session, 'x', 8, "1");
     reload(api, session, "before", "alt");
     jump(api, session, 'n', 8, 0, "before", top);

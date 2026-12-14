@@ -13,8 +13,6 @@ struct LegacyLetterCursorSettings {
   std::optional<std::uint32_t> modifier;
   std::optional<std::uint32_t> mode;
   std::optional<std::uint32_t> scope;
-  std::optional<std::uint32_t> hook;
-  std::optional<std::uint32_t> priority;
 };
 
 struct LetterCursorMigrationResult {
@@ -60,22 +58,6 @@ inline LetterCursorMigrationResult MergeLegacyLetterCursorSettings(
   if (legacy.scope && *legacy.scope <= 1)
     insert("scope", *legacy.scope == 0 ? "matched" : "all");
 
-  // An explicit Hook DWORD takes precedence; Priority only supplies a missing
-  // Hook.
-  const auto hook = legacy.hook ? legacy.hook : legacy.priority;
-  if (hook && *hook <= 1)
-    insert("hook", *hook == 0 ? "off" : "normal");
-  // 旧版本把 hook 存成布尔字符串；三态下拉只认 off/normal/elevated，这里就地归一。
-  const auto hook_value = result.values.find("hook");
-  if (hook_value != result.values.end()) {
-    if (hook_value->second == "true") {
-      hook_value->second = "normal";
-      result.changed = true;
-    } else if (hook_value->second == "false") {
-      hook_value->second = "off";
-      result.changed = true;
-    }
-  }
   return result;
 }
 
@@ -109,8 +91,6 @@ inline LegacyLetterCursorSettings ReadLegacyLetterCursorSettings() {
   legacy.modifier = read(L"NovaLetterJumpModifier");
   legacy.mode = read(L"NovaLetterJumpMode");
   legacy.scope = read(L"NovaLetterJumpScope");
-  legacy.hook = read(L"NovaLetterJumpHook");
-  legacy.priority = read(L"NovaLetterJumpPriority");
 #endif
   return legacy;
 }

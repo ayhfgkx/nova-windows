@@ -10,7 +10,7 @@ permissions:
 
 env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
-  NOVA_PLUGINS_COMMIT: 8e96ec44f68016118be5e1c4eaf038e817bf7409
+  NOVA_PLUGINS_COMMIT: 89cdd48ba5ed41ad05b4b2c97d3d620e01ebdc01
 
 concurrency:
   group: nova-installer-${{ github.ref }}
@@ -198,8 +198,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           & ./nova/win-setup/setup.bat *>&1 | Tee-Object "$env:NOVA_ROOT/logs/setup.log"
           if ($LASTEXITCODE -ne 0) { throw 'Nova dependency/binary build failed' }
-          & ./output/NovaKeyHookHost.exe --self-test
-          if ($LASTEXITCODE -ne 0) { throw 'Elevated hook helper self-test failed' }
 
       - name: Restore x64 compiler for engine and installed smoke tests
         uses: ilammy/msvc-dev-cmd@v1

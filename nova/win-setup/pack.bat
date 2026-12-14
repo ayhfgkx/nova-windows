@@ -20,7 +20,7 @@ if not defined VI_VERSION set "VI_VERSION=%VERSION%.0"
 call :find_nsis || goto fail
 
 echo [pack] == check binaries and data
-for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaKeyHookHost.exe WeaselSetup.exe WeaselLanguageProfile.ps1 start_service.bat stop_service.bat rime.dll rime_deployer.exe LICENSE.txt nova.nsi) do (
+for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe WeaselLanguageProfile.ps1 start_service.bat stop_service.bat rime.dll rime_deployer.exe LICENSE.txt nova.nsi) do (
   if not exist "%OUT%\%%f" (
     echo [pack] missing %OUT%\%%f
     goto fail
@@ -53,7 +53,7 @@ if "%NOVA_SIGN%"=="0" (
 
 if "%SIGN_ENABLED%"=="1" (
   echo [pack] == sign binaries
-  for %%f in (weasel.dll weaselx64.dll rime.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaKeyHookHost.exe WeaselSetup.exe rime_deployer.exe) do (
+  for %%f in (weasel.dll weaselx64.dll rime.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe rime_deployer.exe) do (
     call "%SIGN_BAT%" "%OUT%\%%f" || goto fail
   )
 )
@@ -104,8 +104,11 @@ if "%NOVA_WIN_INSTALL_TEST%"=="1" (
     echo [pack] silent install failed
     goto fail
   )
-  set "INST=%ProgramFiles%\Nova\nova-%VERSION%"
-  for %%f in (NovaServer.exe NovaPlugins.exe NovaKeyHookHost.exe WeaselDeployer.exe rime.dll data\plugins\aux-zrm\codes.tsv data\plugins\aux-flypy\codes.tsv data\plugins\aux-moqi\codes.tsv) do (
+  if exist "%ProgramFiles%\Nova\nova-%VERSION%\NovaKeyHookHost.exe" (
+    echo [pack] install smoke test found the retired hook helper
+    goto fail
+  )
+  for %%f in (NovaServer.exe NovaPlugins.exe WeaselDeployer.exe rime.dll data\plugins\aux-zrm\codes.tsv data\plugins\aux-flypy\codes.tsv data\plugins\aux-moqi\codes.tsv) do (
     if not exist "%ProgramFiles%\Nova\nova-%VERSION%\%%f" (
       echo [pack] install smoke test missing: %ProgramFiles%\Nova\nova-%VERSION%\%%f
       goto fail

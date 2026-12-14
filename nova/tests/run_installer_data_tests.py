@@ -57,25 +57,37 @@ class InstallerDataTests(unittest.TestCase):
         for script in ("pack.bat", "package-installer.ps1"):
             text = (SOURCE.parent / script).read_text(encoding="utf-8")
             self.assertIn("-INPUTCHARSET UTF8", text, script)
-    def test_elevated_helper_is_built_and_shipped(self):
-        build = (SOURCE.parent / "build.bat").read_text(encoding="utf-8")
-        pack = (SOURCE.parent / "pack.bat").read_text(encoding="utf-8")
-        package = (SOURCE.parent / "package-installer.ps1").read_text(encoding="utf-8")
-        remote_package = (SOURCE.parent.parent / "package.sh").read_text(encoding="utf-8")
-        smoke = (SOURCE.parent.parent / "tests" / "installer_smoke.ps1").read_text(encoding="utf-8")
-        nsi = (SOURCE.parent.parent.parent / "output" / "nova.nsi").read_text(encoding="utf-8")
-        # 提权助手是产品的一部分：必须编译、打包、随安装器发布并纳入签名校验。
-        for label, text in (("build.bat", build), ("pack.bat", pack),
-                            ("package-installer.ps1", package),
-                            ("installer_smoke.ps1", smoke), ("nova.nsi", nsi)):
-            self.assertIn("NovaKeyHookHost", text, label)
-        self.assertIn("nova/hookhost/hook_host.cpp", build)
-        release = (SOURCE.parents[2] / '.github/workflows/release.yml').read_text(encoding='utf-8')
-        staging = release.split('name: Stage signable binaries', 1)[1].split('name: Upload unsigned binaries artifact', 1)[0]
-        signed = release.split('name: Verify signed binaries', 1)[1].split('name: Download unsigned binaries', 1)[0]
-        self.assertIn("$signature.Status -ne 'Valid'", signed)
-        self.assertIn('"NovaKeyHookHost.exe"', staging)
-        self.assertIn("'NovaKeyHookHost.exe'", signed)
+    def test_elevated_helper_is_not_built_or_shipped(self):
+        repo = SOURCE.parents[2]
+        for path in ('nova/win-setup/build.bat', '.github/workflows/nova-installer.yml',
+                     '.github/workflows/release.yml'):
+            source = (repo / path).read_text(encoding='utf-8')
+            self.assertNotIn('hookhost', source.lower(), path)
+
+        pack = (SOURCE.parent / 'pack.bat').read_text(encoding='utf-8')
+        package = (SOURCE.parent / 'package-installer.ps1').read_text(encoding='utf-8')
+        smoke = (repo / 'nova/tests/installer_smoke.ps1').read_text(encoding='utf-8')
+        self.assertNotIn('NovaKeyHookHost', '\n'.join(line for line in pack.splitlines() if 'for %%f in' in line))
+        self.assertNotIn('NovaKeyHookHost', next(line for line in package.splitlines() if '$binaries = @(' in line))
+        self.assertNotIn('NovaKeyHookHost', next(line for line in smoke.splitlines() if '$expectedBinaries = @(' in line))
+        self.assertIn('Built installer contains the retired hook helper', package)
+        self.assertIn('The retired hook helper is present after installation', smoke)
+        self.assertIn("$signature.Status -ne 'Valid'", (repo / '.github/workflows/release.yml').read_text(encoding='utf-8'))
+
+    def test_elevated_helper_cleanup_is_scoped_to_the_installation(self):
+        nsi = (SOURCE.parents[2] / 'output/nova.nsi').read_text(encoding='utf-8-sig')
+        self.assertNotRegex(nsi, r'(?im)^\s*(?:File\b|!insertmacro SafeFile\b|.*taskkill).*NovaKeyHookHost')
+        self.assertIn('RequestExecutionLevel admin', nsi)
+        cleanup = nsi.split('!macro RemoveLegacyHookHost root\n', 1)[1].split('!macroend', 1)[0]
+        self.assertIn('GetFullPathName $0 "${root}\\NovaKeyHookHost.exe"', cleanup)
+        self.assertIn('[string]::Equals($$_.Path, $$env:NOVA_LEGACY_HOOK_HOST, [StringComparison]::OrdinalIgnoreCase)', cleanup)
+        self.assertIn('Stop-Process -InputObject $$_', cleanup)
+        self.assertIn('Delete /REBOOTOK "${root}\\NovaKeyHookHost.exe"', cleanup)
+        remove_old = nsi.split('Function RemoveOld\n', 1)[1].split('FunctionEnd', 1)[0]
+        self.assertLess(remove_old.index('"$OldRoot\\weasel.dll"'), remove_old.index('!insertmacro RemoveLegacyHookHost "$OldRoot"'))
+        self.assertLess(remove_old.index('!insertmacro RemoveLegacyHookHost "$OldRoot"'), remove_old.index('RMDir /r /REBOOTOK "$OldRoot"'))
+        uninstall = nsi.split('Section "Uninstall"\n', 1)[1]
+        self.assertIn('!insertmacro RemoveLegacyHookHost "$INSTDIR"', uninstall)
 
     def test_letter_cursor_is_distributed_separately(self):
         repo = SOURCE.parents[2]
