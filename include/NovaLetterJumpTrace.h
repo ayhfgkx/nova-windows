@@ -417,6 +417,25 @@ inline void Composition(const char* what,
   CountEventLocked(kCountState);
 }
 
+// 钩子武装阻塞：只写「已满足条件的位掩码」，缺哪一位就是被哪个条件挡住。
+//   0x001 valid  0x002 scope/候选集  0x004 hasFocus  0x008 !aborted
+//   0x010 composing  0x020 !ascii  0x040 键盘可用  0x080 开关键盘
+//   0x100 钩子设置  0x200 跳转窗口  0x400 非提权接管
+inline void ArmBlock(unsigned satisfied, unsigned configured_mod, int setsize) {
+  if (!Enabled())
+    return;
+  std::lock_guard<std::mutex> lock(g_mutex);
+  std::string line;
+  AppendPrefix(line);
+  AppendField(line, "event", "hook_arm_block");
+  AppendInt(line, "blocked", static_cast<long long>(satisfied));
+  AppendInt(line, "configured_mod", static_cast<long long>(configured_mod));
+  AppendInt(line, "setsize", static_cast<long long>(setsize));
+  WriteHeaderLocked();
+  WriteLineLocked(line);
+  CountEventLocked(kCountState);
+}
+
 // 手动写一次会话汇总计数。
 inline void Summary() {
   if (!Enabled())

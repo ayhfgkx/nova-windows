@@ -313,7 +313,7 @@ static const char* const kFieldNames[] = {
     "state",                     "proc",
     "count_key_entry",           "count_decision", "count_dispatch",
     "count_preserved",           "count_preserve_counts", "count_state",
-    "count_events"};
+    "count_events",  "blocked"};
 
 // 数值字段：只允许十进制整数。
 static const char* const kNumericFields[] = {
@@ -323,7 +323,7 @@ static const char* const kNumericFields[] = {
     "unpreserve_attempt",        "unpreserve_ok", "unpreserve_fail",
     "count_key_entry",           "count_decision", "count_dispatch",
     "count_preserved",           "count_preserve_counts", "count_state",
-    "count_events"};
+    "count_events",  "blocked"};
 
 // 布尔字段：只允许 0 / 1。
 static const char* const kBooleanFields[] = {
@@ -340,7 +340,9 @@ static const char* const kEventValues[] = {
     "session_header",  "session_summary", "key_entry",   "route_decision",
     "dispatch",        "dispatch_skipped", "preserved",  "preserve_counts",
     "focus_change",    "composition_start", "composition_commit",
-    "composition_abort", "key_route_dispatch", "key_route_hit", "key_route_miss", "key_route_replay"};
+    "composition_abort", "key_route_dispatch", "key_route_hit", "key_route_miss", "key_route_replay",
+    "hook_arm_block", "hook_arm", "hook_disarm", "hook_install_ok", "hook_install_fail",
+    "hook_module_fail", "capture_cleared", "elevated_disarm"};
 
 static const char* const kPhaseValues[] = {"Test", "Real", "Preserved"};
 static const char* const kKeyClassValues[] = {"letter", "modifier", "other"};

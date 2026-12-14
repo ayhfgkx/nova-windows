@@ -345,6 +345,23 @@ void WeaselTSF::_RefreshLetterJumpKeyHook() {
   else if (_novaLetterJumpHookState.armed && _novaLetterJumpHookState.enabled)
     nova::trace::Composition("hook_disarm", state.configured,
                              nova::trace::LetterSetSize(letters));
+  if (!(state.armed && state.enabled)) {
+    // 未武装时把每个前置条件的满足情况写成位掩码，缺哪一位就是被它挡住。
+    unsigned satisfied = 0;
+    if (_novaKeyCapture.valid) satisfied |= 1u << 0;
+    if (_novaKeyCapture.scope == 1 || mask != 0) satisfied |= 1u << 1;
+    if (_novaLetterJumpHasFocus) satisfied |= 1u << 2;
+    if (!_novaLetterJumpAborted) satisfied |= 1u << 3;
+    if (_status.composing) satisfied |= 1u << 4;
+    if (!_status.ascii_mode) satisfied |= 1u << 5;
+    if (!_IsKeyboardDisabled()) satisfied |= 1u << 6;
+    if (!(_isToOpenClose && !_IsKeyboardOpen())) satisfied |= 1u << 7;
+    if (_novaKeyCapture.hook) satisfied |= 1u << 8;
+    if (_novaLetterJumpWindow != nullptr) satisfied |= 1u << 9;
+    if (!_novaElevatedReady) satisfied |= 1u << 10;
+    nova::trace::ArmBlock(satisfied, state.configured,
+                          nova::trace::LetterSetSize(letters));
+  }
   if (!_novaKeyCapture.valid && _novaLetterJumpHookState.configured != 0)
     nova::trace::Composition("capture_cleared", 0, 0);
   _novaLetterJumpHookState = state;
