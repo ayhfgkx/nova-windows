@@ -770,6 +770,13 @@ void WeaselTSF::_UpdateComposition(com_ptr<ITfContext> pContext,
                                    bool keyboardInput) {
   HRESULT hr;
 
+  // 键盘事件能送到这个实例，说明它就是前台线程的输入法实例。Explorer 的
+  // 焦点事件可能落在同进程的另一个 TSF 实例上，只靠 OnSetFocus 会让这里的
+  // 焦点标志长期为假，进而让下面的中止标志永远清不掉、钩子永远不武装。
+  // 只在按键注册仍在（未注销）时推断焦点：注销之后键盘输入不得恢复授权。
+  if (keyboardInput && !_novaLetterJumpHasFocus && pContext &&
+      _novaLetterJumpMgr != nullptr)
+    _novaLetterJumpHasFocus = TRUE;
   if (keyboardInput && _novaLetterJumpHasFocus && _pThreadMgr && pContext &&
       (_novaLetterJumpAborted || _novaLetterJumpContext != pContext)) {
     // The text-edit sink can lag behind the focused context on first input.
