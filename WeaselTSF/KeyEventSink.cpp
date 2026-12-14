@@ -339,9 +339,15 @@ void WeaselTSF::_RefreshLetterJumpKeyHook() {
   state.candidateMask = mask;
   if (state == _novaLetterJumpHookState)
     return;
-  if (state.armed && state.enabled)
+  if (state.armed && state.enabled) {
     nova::trace::Composition("hook_arm", state.configured,
                              nova::trace::LetterSetSize(letters));
+    // 跳转消息必须发给真正武装的这个实例：同进程可能同时存在多个 TSF 实例，
+    // 激活顺序和武装顺序不一定一致，全局跳转窗口会让请求落到别的实例上，
+    // 那个实例没有上下文也没有候选集，表现就是“按键被吞但什么都没发生”。
+    if (_novaLetterJumpWindow != nullptr)
+      nova::keyhook::SetJumpWindow(_novaLetterJumpWindow);
+  }
   else if (_novaLetterJumpHookState.armed && _novaLetterJumpHookState.enabled)
     nova::trace::Composition("hook_disarm", state.configured,
                              nova::trace::LetterSetSize(letters));
