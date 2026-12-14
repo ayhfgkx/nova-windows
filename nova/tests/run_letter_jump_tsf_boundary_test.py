@@ -288,6 +288,31 @@ int main(){
     i._UninitPreservedKey();i._UpdateComposition(&ctx2,true);i._RefreshLetterJumpPreservedKeys();
     check(i._novaLetterJumpAborted&&!i._LetterJumpAuthorized(&ctx2)&&i._novaLetterJumpMgr==nullptr,"input after uninit cannot restore authorization");
   }
+  // A first keyboard update can arrive before the text-edit sink catches up.
+  { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k);
+    check(i._InitPreservedKey(), "manager init for cold focused input");
+    i._novaLetterJumpHasFocus=TRUE;
+    publish(i);
+    i._novaLetterJumpCandidates=i._novaKeyCapture.letters();
+    i._novaKeyCapture.hook=true;
+    for (ITfContext* sink : {static_cast<ITfContext*>(nullptr), &ctx2}) {
+      i._pTextEditSinkContext=sink;
+      i._novaLetterJumpAborted=TRUE;
+      i._novaLetterJumpContext=nullptr;
+      i._RefreshLetterJumpPreservedKeys();
+      i._UpdateComposition(&ctx2,true);
+      check(!i._LetterJumpArmed(), "stale keyboard input cannot arm capture");
+      t.focusHr=E_FAIL;
+      i._UpdateComposition(&ctx1,true);
+      check(!i._LetterJumpArmed(), "unknown focus cannot arm capture");
+      t.focusHr=S_OK;
+      i._UpdateComposition(&ctx1,true);
+      i._RefreshLetterJumpPreservedKeys();
+      check(i._LetterJumpArmed()&&i._LetterJumpAuthorized(&ctx1)&&k.present[0][0],
+            "first focused input arms capture and registers preserved keys");
+    }
+    i._UninitPreservedKey();
+  }
   // Alt bypass retains the exact release identity and resets on a fresh press.
   { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k);
     configuredOption=8;i._novaKeyCapture.modifier=8;configuredScope=0;i._novaKeyCapture.scope=0;keyboard[VK_CONTROL]=0;keyboard[VK_MENU]=0x80;

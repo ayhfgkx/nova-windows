@@ -770,10 +770,16 @@ void WeaselTSF::_UpdateComposition(com_ptr<ITfContext> pContext,
                                    bool keyboardInput) {
   HRESULT hr;
 
-  if (keyboardInput && _novaLetterJumpHasFocus &&
-      pContext == _pTextEditSinkContext) {
-    _novaLetterJumpContext = pContext;
-    _novaLetterJumpAborted = FALSE;
+  if (keyboardInput && _novaLetterJumpHasFocus && _pThreadMgr && pContext &&
+      (_novaLetterJumpAborted || _novaLetterJumpContext != pContext)) {
+    // The text-edit sink can lag behind the focused context on first input.
+    com_ptr<ITfDocumentMgr> document;
+    com_ptr<ITfContext> top;
+    if (_pThreadMgr->GetFocus(&document) == S_OK && document &&
+        document->GetTop(&top) == S_OK && top == pContext) {
+      _novaLetterJumpContext = pContext;
+      _novaLetterJumpAborted = FALSE;
+    }
   }
   _pEditSessionContext = pContext;
 
