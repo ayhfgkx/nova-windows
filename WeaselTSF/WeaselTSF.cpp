@@ -3,6 +3,7 @@
 #include <WeaselIPCData.h>
 #include <NovaDiagLog.h>
 #include <NovaLoaderLock.h>
+#include <atomic>
 #include <thread>
 #include <shellapi.h>
 #include <tlhelp32.h>
@@ -13,6 +14,10 @@
 #include "LanguageBar.h"
 #include "Compartment.h"
 #include "ResponseParser.h"
+
+// 进程内还活着几个带跳转窗口的 TSF 实例。低层钩子是进程级的，最后一个
+// 实例停用前不能拆，否则同进程别的窗口会突然失去键盘钩子。
+static std::atomic<int> g_novaLetterJumpInstances{0};
 
 static void error_message(const WCHAR* msg) {
   static DWORD next_tick = 0;
@@ -109,14 +114,18 @@ STDMETHODIMP WeaselTSF::Deactivate() {
   _novaElevatedHook.Close();
   _NovaClearElevatedOwnedEdges();
   _novaElevatedReady = false;
+  bool lastJumpInstance = false;
   if (_novaLetterJumpWindow != nullptr) {
     SetWindowLongPtrW(_novaLetterJumpWindow, GWLP_USERDATA, 0);
     DestroyWindow(_novaLetterJumpWindow);
     _novaLetterJumpWindow = nullptr;
+    lastJumpInstance = g_novaLetterJumpInstances.fetch_sub(1) <= 1;
   }
-  // Nova 最高优先级模式:卸载低层钩子,系统上不留 Nova 的全局钩子。
-  nova::keyhook::SetJumpWindow(NULL);
-  nova::keyhook::Stop();
+  // Nova 最高优先级模式:只有进程内最后一个实例停用时才卸载低层钩子。
+  if (lastJumpInstance) {
+    nova::keyhook::SetJumpWindow(NULL);
+    nova::keyhook::Stop();
+  }
   try {
     if (!nova_win::IsLoaderLockHeld())
       m_client.EndSession();
@@ -172,6 +181,7 @@ STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
       SetWindowLongPtrW(_novaLetterJumpWindow, GWLP_USERDATA,
                         reinterpret_cast<LONG_PTR>(this));
       nova::keyhook::SetJumpWindow(_novaLetterJumpWindow);
+      g_novaLetterJumpInstances.fetch_add(1);
     }
   }
   com_ptr<ITfDocumentMgr> pDocMgrFocus;
