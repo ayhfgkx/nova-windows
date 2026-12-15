@@ -24,13 +24,12 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
     _novaKeyCapture = ok && _status.composing
                           ? nova::ParseKeyCapture(context->nova.key_capture)
                           : nova::KeyCapture{};
-    _novaLetterJumpCandidates = _novaKeyCapture.letters();
     nova::trace::Composition(
         _novaKeyCapture.valid               ? "capture_received"
         : context->nova.key_capture.empty() ? "capture_cleared"
                                             : "capture_invalid",
         _novaKeyCapture.tsfModifier(),
-        nova::trace::LetterSetSize(_novaLetterJumpCandidates));
+        _novaKeyCapture.letterCount());
     _RefreshLetterJumpKeyHook();
     _RefreshLetterJumpPreservedKeys();
     _UpdateLanguageBar(_status);
@@ -119,7 +118,6 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
     return S_OK;
   } catch (...) {
     _novaKeyCapture = {};
-    _novaLetterJumpCandidates = {};
     _RefreshLetterJumpKeyHook();
     _RefreshLetterJumpPreservedKeys();
     return E_FAIL;

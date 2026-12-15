@@ -112,11 +112,10 @@ class WeaselTSF {
   com_ptr<ITfThreadMgr> _pThreadMgr;
   com_ptr<ITfKeystrokeMgr> _novaLetterJumpMgr;
   bool _novaLetterJumpOwned[3][26]{};
-  std::array<bool,26> _novaLetterJumpCandidates{};
   nova::KeyCapture _novaKeyCapture;
   DWORD _novaLetterJumpAppliedModifier=static_cast<DWORD>(-1);
   DWORD _novaLetterJumpAppliedScope=static_cast<DWORD>(-1);
-  std::array<bool,26> _novaLetterJumpAppliedLetters{};
+  std::bitset<26> _novaLetterJumpAppliedLetters;
   BOOL _novaLetterJumpRegistrationRetry=TRUE;
   // H2: 修饰键边沿闩锁，按 (vk, extended) 组合独立记账（12 组）。
   bool _novaModifierEdgeBypass[12]{};
@@ -145,10 +144,10 @@ class WeaselTSF {
   bool _LetterJumpAuthorized(ITfContext*);
   bool _LetterJumpArmed();
   void _RefreshLetterJumpPreservedKeys();
-  const std::array<bool,26>& _LetterJumpLetters() const;
+  void _ResetLetterJumpContext();
   bool _RouteLetterJumpKey(ITfContext*, WPARAM, LPARAM, BOOL*, bool);
   bool _NovaReplayLetter(unsigned key);
-  bool _DispatchLetterJump(ITfContext*, WPARAM, LPARAM, const char*);
+  bool _DispatchLetterJump(ITfContext*, WPARAM, const char*);
   void _UpdateComposition(com_ptr<ITfContext> pContext, bool keyboardInput=false);
   STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL*);
   BOOL _InitPreservedKey();
@@ -160,7 +159,8 @@ class WeaselTSF {
       return armed==o.armed&&enabled==o.enabled&&configured==o.configured&&scope==o.scope&&candidateMask==o.candidateMask; }
   };
   LetterJumpHookState _novaLetterJumpHookState;
-  void _RefreshLetterJumpKeyHook(){}
+  HWND _novaLetterJumpWindow = HWND_MESSAGE;
+  void _RefreshLetterJumpKeyHook();
   void _NovaNoteHookOwnedEdge(){}
 };
 // 槽位编号与生产实现一致：vk 序号（Ctrl:0/1/2，Alt:3/4/5）× extended 位。
@@ -181,7 +181,6 @@ static void setup(WeaselTSF& ime,ITfThreadMgr& tm,ITfKeystrokeMgr& km) {
   ime._novaLetterJumpAborted=FALSE; ime._status.composing=true;
   ime._status.ascii_mode=false; ime._isToOpenClose=false; disabled=false; keyboardOpen=true;
   configuredOption=4; configuredScope=1; ime._novaKeyCapture={true,4,1,(1u<<26)-1,false};
-  ime._novaLetterJumpCandidates.fill(true);
   std::memset(keyboard,0,sizeof(keyboard)); keyboard[VK_CONTROL]=0x80;
 }
 static void publish(WeaselTSF& ime) {
@@ -193,17 +192,17 @@ int main(){
     unsigned n=0; for(int g=0;g<3;++g)for(int l=0;l<26;++l){check(i._novaLetterJumpOwned[g][l]==(g==0),"only selected group ownership");check(k.present[g][l]==(g==0),"only selected group registration");n+=k.present[g][l];}
     check(n==26&&k.preserveCalls==26,"exactly 26 selected keys");i._RefreshLetterJumpPreservedKeys();check(k.preserveCalls==26,"idempotent refresh"); }
   // Default scope owns only the live w/u/m initials, and reacts to set/scope changes.
-  { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k); configuredScope=0;i._novaKeyCapture.scope=0;i._novaLetterJumpCandidates={};
-    i._novaLetterJumpCandidates[22]=i._novaLetterJumpCandidates[20]=i._novaLetterJumpCandidates[12]=true;
+  { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k); configuredScope=0;
     check(i._InitPreservedKey(),"dynamic-scope manager initialization");i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;publish(i);
-    i._novaLetterJumpCandidates[22]=i._novaLetterJumpCandidates[20]=i._novaLetterJumpCandidates[12]=true;i._RefreshLetterJumpPreservedKeys();
+    i._novaKeyCapture.letters = (1u << 22) | (1u << 20) | (1u << 12);
+    i._RefreshLetterJumpPreservedKeys();
     for(int l=0;l<26;++l) check(k.present[0][l]==(l==22||l==20||l==12),"default scope registers only w/u/m");
     check(k.preserveCalls==3,"default scope registers three initials");i._RefreshLetterJumpPreservedKeys();check(k.preserveCalls==3,"same letter set is stable");
-    i._novaLetterJumpCandidates={};i._novaLetterJumpCandidates[0]=i._novaLetterJumpCandidates[2]=true;i._RefreshLetterJumpPreservedKeys();
-    check(i._LetterJumpLetters()[0]&&i._LetterJumpLetters()[2]&&!i._LetterJumpLetters()[22]&&k.present[0][0]&&k.present[0][2]&&!k.present[0][22],"same composition mode switch refreshes A-Z-any registrations immediately");
-    i._novaLetterJumpCandidates={};i._novaLetterJumpCandidates[22]=i._novaLetterJumpCandidates[20]=i._novaLetterJumpCandidates[12]=true;i._RefreshLetterJumpPreservedKeys();
-    check(i._LetterJumpLetters()[22]&&i._LetterJumpLetters()[20]&&i._LetterJumpLetters()[12]&&!i._LetterJumpLetters()[0]&&k.present[0][22]&&k.present[0][20]&&k.present[0][12]&&!k.present[0][0],"switch back refreshes syllable-initial registrations immediately");
-    i._novaLetterJumpCandidates[22]=i._novaLetterJumpCandidates[20]=i._novaLetterJumpCandidates[12]=false;i._novaLetterJumpCandidates[0]=i._novaLetterJumpCandidates[1]=true;
+    i._novaKeyCapture.letters={};i._novaKeyCapture.letters[0]=i._novaKeyCapture.letters[2]=true;i._RefreshLetterJumpPreservedKeys();
+    check(i._novaKeyCapture.letters[0]&&i._novaKeyCapture.letters[2]&&!i._novaKeyCapture.letters[22]&&k.present[0][0]&&k.present[0][2]&&!k.present[0][22],"same composition mode switch refreshes A-Z-any registrations immediately");
+    i._novaKeyCapture.letters={};i._novaKeyCapture.letters[22]=i._novaKeyCapture.letters[20]=i._novaKeyCapture.letters[12]=true;i._RefreshLetterJumpPreservedKeys();
+    check(i._novaKeyCapture.letters[22]&&i._novaKeyCapture.letters[20]&&i._novaKeyCapture.letters[12]&&!i._novaKeyCapture.letters[0]&&k.present[0][22]&&k.present[0][20]&&k.present[0][12]&&!k.present[0][0],"switch back refreshes syllable-initial registrations immediately");
+    i._novaKeyCapture.letters[22]=i._novaKeyCapture.letters[20]=i._novaKeyCapture.letters[12]=false;i._novaKeyCapture.letters[0]=i._novaKeyCapture.letters[1]=true;
     i._RefreshLetterJumpPreservedKeys();check(k.present[0][0]&&k.present[0][1]&&!k.present[0][22]&&!k.present[0][20]&&!k.present[0][12],"changed initials unregister old and register new");
     configuredScope=1;i._novaKeyCapture.scope=1;i._RefreshLetterJumpPreservedKeys();for(int l=0;l<26;++l)check(k.present[0][l],"all-letter scope registers A-Z");
     configuredScope=0;i._novaKeyCapture.scope=0;i._RefreshLetterJumpPreservedKeys();for(int l=0;l<26;++l)check(k.present[0][l]==(l==0||l==1),"switching back restores current initials only"); }
@@ -224,11 +223,11 @@ int main(){
   { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k); check(i._InitPreservedKey(),"init for partial failures");i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;publish(i);
     k.preserveFail[0][2]=true;i._RefreshLetterJumpPreservedKeys();check(!i._novaLetterJumpOwned[0][2]&&!k.present[0][2],"failed preserve is not owned");
     k.preserveFail[0][2]=false;i._RefreshLetterJumpPreservedKeys();check(i._novaLetterJumpOwned[0][2]&&k.present[0][2],"failed preserve retried");
-    configuredScope=0;i._novaKeyCapture.scope=0;i._novaLetterJumpCandidates[3]=false;i._RefreshLetterJumpPreservedKeys();
-    k.preserveFail[0][3]=true;i._novaLetterJumpCandidates[3]=true;i._RefreshLetterJumpPreservedKeys();check(i._novaLetterJumpRegistrationRetry&&!k.present[0][3],"failed registration schedules refresh retry");
+    configuredScope=0;i._novaKeyCapture.scope=0;i._novaKeyCapture.letters[3]=false;i._RefreshLetterJumpPreservedKeys();
+    k.preserveFail[0][3]=true;i._novaKeyCapture.letters[3]=true;i._RefreshLetterJumpPreservedKeys();check(i._novaLetterJumpRegistrationRetry&&!k.present[0][3],"failed registration schedules refresh retry");
     k.preserveFail[0][3]=false;i._RefreshLetterJumpPreservedKeys();check(k.present[0][3]&&i._novaLetterJumpOwned[0][3],"next refresh retries failed registration");
     configuredScope=1;i._novaKeyCapture.scope=1;i._RefreshLetterJumpPreservedKeys();
-    k.unpreserveFail[0][4]=true;configuredScope=0;i._novaKeyCapture.scope=0;i._novaLetterJumpCandidates[4]=false;i._RefreshLetterJumpPreservedKeys();
+    k.unpreserveFail[0][4]=true;configuredScope=0;i._novaKeyCapture.scope=0;i._novaKeyCapture.letters[4]=false;i._RefreshLetterJumpPreservedKeys();
     check(i._novaLetterJumpOwned[0][4]&&k.present[0][4],"failed unpreserve remains in ledger");
     BOOL eaten=TRUE;i.OnPreservedKey(&ctx1,LetterJumpGuid(0,4),&eaten);
     check(!eaten&&i.dispatches==0,"failed unpreserve ledger cannot authorize actual Preserved callback");
@@ -243,12 +242,12 @@ int main(){
     oldK.unpreserveFail[0][7]=false;check(i._InitPreservedKey(),"manager switch succeeds after retry");
     check(i._novaLetterJumpMgr==&newK&&!i._novaLetterJumpOwned[0][7]&&!oldK.present[0][7],"old registrations released before replacement");
     i._novaModifierEdgeBypass[edgeSlot(VK_MENU,true)]=true;i._novaModifierEdgeJudged[edgeSlot(VK_MENU,true)]=true;
-    i._novaLetterJumpCandidates[0]=true;i._novaLetterJumpAppliedScope=0;i._novaLetterJumpAppliedLetters[0]=true;
+    i._novaKeyCapture.letters[0]=true;i._novaLetterJumpAppliedScope=0;i._novaLetterJumpAppliedLetters[0]=true;
     check(i._novaLetterJumpDispatch.claim(0,nova::tsf::LetterJumpDispatch::Phase::Test,0,nova::tsf::kControl),"seed owned callback state before uninit");
     check(i._novaLetterJumpDispatch.held(0),"seeded callback owns a key before uninit");
     i._UninitPreservedKey();check(i._novaLetterJumpMgr==nullptr,"successful uninit clears manager");
     check(!i._novaModifierEdgeBypass[edgeSlot(VK_MENU,true)]&&!i._novaModifierEdgeJudged[edgeSlot(VK_MENU,true)],"uninit clears the stale modifier pairing");
-    check(i._novaLetterJumpCandidates==std::array<bool,26>{}&&!i._novaKeyCapture.valid&&i._novaLetterJumpAppliedLetters==std::array<bool,26>{},"uninit clears dynamic candidate cache");
+    check(i._novaKeyCapture.letters.none()&&!i._novaKeyCapture.valid&&i._novaLetterJumpAppliedLetters.none(),"uninit clears dynamic candidate cache");
     check(!i._novaLetterJumpDispatch.held(0),"uninit clears callback pairing state");
   }
   // Stale response refreshes cannot undo invalidation; a new valid input can.
@@ -290,7 +289,6 @@ int main(){
     check(i._InitPreservedKey(), "manager init for cold focused input");
     i._novaLetterJumpHasFocus=TRUE;
     publish(i);
-    i._novaLetterJumpCandidates=i._novaKeyCapture.letters();
     i._novaKeyCapture.hook=true;
     for (ITfContext* sink : {static_cast<ITfContext*>(nullptr), &ctx2}) {
       i._pTextEditSinkContext=sink;
@@ -364,6 +362,18 @@ int main(){
     eaten=FALSE;check(i._RouteLetterJumpKey(&ctx1,VK_MENU,up,&eaten,false)&&eaten,"the eaten Alt release is still eaten after the composition ended");
     eaten=FALSE;check(i._RouteLetterJumpKey(&ctx1,VK_MENU,up,&eaten,true)&&eaten&&!i._novaModifierEdgeBypass[edgeSlot(VK_MENU,false)],"the matching Real release is eaten and finishes the pairing");
   }
+  { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k);
+    check(i._InitPreservedKey(), "manager init before context switch");
+    i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;
+    i._novaKeyCapture=nova::ParseKeyCapture(L"v1,4,0,33554433,1,0");
+    i._RefreshLetterJumpKeyHook();i._RefreshLetterJumpPreservedKeys();
+    check(i._novaLetterJumpHookState.armed && i._novaLetterJumpHookState.candidateMask==33554433 &&
+          k.present[0][0] && k.present[0][25] && !k.present[0][1], "hook and preserved keys share A/Z snapshot");
+    i._ResetLetterJumpContext();
+    check(!i._novaKeyCapture.valid && !i._novaLetterJumpHookState.armed &&
+          i._novaLetterJumpContext==nullptr && !k.present[0][0] && !k.present[0][25],
+          "context switch revokes the previous hook and preserved keys");
+  }
   std::puts("PASS: extracted authorization, mode selector, physical modifiers, registration refresh, dispatch, Alt bypass and preserved-key lifecycle");
 }
 '''
@@ -408,16 +418,16 @@ def main():
     assert hook_state_fields(HARNESS)==production,"boundary stub"
     names=("_LetterJumpPhysicalModifiers","_LetterJumpAuthorized","_LetterJumpArmed","_RefreshLetterJumpPreservedKeys","_InitPreservedKey","_UninitPreservedKey","_NovaReplayLetter","_DispatchLetterJump","_RouteLetterJumpKey","OnPreservedKey")
     methods="\n\n".join(extract(source,n) for n in names)
-    methods+="\n\n"+extract(source,"_LetterJumpLetters",prefix=r"const std::array<bool, 26>& WeaselTSF::")
+    methods+="\n\n"+extract(source,"_ResetLetterJumpContext")+"\n\n"+extract(source,"_RefreshLetterJumpKeyHook")
     methods+="\n\n"+extract(COMPOSITION.read_text(encoding="utf-8-sig"),"_UpdateComposition")
-    helpers="\n\n".join((extract(source,"LetterJumpGuid",prefix=r"GUID "),extract(source,"LetterJumpNativeModifiers",prefix=r"UINT ")))
+    helpers="\n\n".join((extract(source,"LetterJumpGuid",prefix=r"GUID "),extract(source,"LetterJumpNativeModifiers",prefix=r"UINT "),extract(source,"LetterJumpModifierSlot",prefix=r"int ")))
     code=HARNESS.replace("__POLICY__",policy).replace("// @HELPERS@",helpers).replace("// @METHODS@",methods)
     if args.self_test:
         assert "__POLICY__" not in code and "// @HELPERS@" not in code and "// @METHODS@" not in code
         for declaration in ("nova::tsf::LetterJumpDispatch _novaLetterJumpDispatch;",
-                            "std::array<bool,26> _novaLetterJumpCandidates{};",
+                            "nova::KeyCapture _novaKeyCapture;",
                             "DWORD _novaLetterJumpAppliedScope=static_cast<DWORD>(-1);",
-                            "std::array<bool,26> _novaLetterJumpAppliedLetters{};"):
+                            "std::bitset<26> _novaLetterJumpAppliedLetters;"):
             assert code.count(declaration)==1
         assert "_novaLetterJumpAltConsumed" not in code
         assert "_novaLetterJumpLetters" not in code and "_novaLetterJumpRaw" not in code

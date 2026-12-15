@@ -10,7 +10,7 @@ permissions:
 
 env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
-  NOVA_PLUGINS_COMMIT: 11ff886debd4312aacad4bd8342fa4b11893b9c5
+  NOVA_PLUGINS_COMMIT: 170d99936b90c3485e24b439347bb6920f4eb01e
 
 concurrency:
   group: nova-installer-${{ github.ref }}
@@ -93,9 +93,9 @@ jobs:
         working-directory: nova-build/nova-windows
     env:
       NOVA_ROOT: ${{ github.workspace }}\nova-build
-      NOVA_VERSION: 1.0.6.3-letter-cursor
-      NOVA_VI_VERSION: 1.0.6.3
-      NOVA_APP_VERSION: 1.0.6.3
+      NOVA_VERSION: 1.0.6.4-letter-cursor
+      NOVA_VI_VERSION: 1.0.6.4
+      NOVA_APP_VERSION: 1.0.6.4
       NOVA_MACOS_COMMIT: 1fd649233ccd855f848877092db58dd09ff3b230
     steps:
       - name: Keep build checkouts byte-stable
@@ -188,10 +188,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Capture parser compilation failed' }
           & ./build/capture-parser.exe
           if ($LASTEXITCODE -ne 0) { throw 'Capture parser regression failed' }
-          cl /nologo /std:c++17 /EHsc /W4 /WX /wd4310 /utf-8 /Iinclude /Iresource nova/tests/letter_cursor_migration_test.cpp advapi32.lib /Fo:build/cursor-migration.obj /Fe:build/cursor-migration.exe
-          if ($LASTEXITCODE -ne 0) { throw 'Settings migration compilation failed' }
-          & ./build/cursor-migration.exe "$env:NOVA_ROOT/migration-test-user"
-          if ($LASTEXITCODE -ne 0) { throw 'Settings migration regression failed' }
 
       - name: Build x64 and Win32 binaries from this commit
         run: |

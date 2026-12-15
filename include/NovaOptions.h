@@ -267,21 +267,6 @@ inline void set_caps_shift_to_chinese(bool on) {
   set_reg_dword(L"NovaCapsShiftToChinese", on ? 1 : 0);
 }
 
-// Only letter-jump preferences share the 64/32-bit registry views.
-inline bool read_letter_jump_view(const wchar_t* name,
-                                  REGSAM view,
-                                  DWORD& value) {
-  HKEY key = nullptr;
-  if (RegOpenKeyExW(HKEY_CURRENT_USER, WEASEL_REG_KEY, 0,
-                    KEY_QUERY_VALUE | view, &key) != ERROR_SUCCESS)
-    return false;
-  DWORD type = 0, size = sizeof(value);
-  const LSTATUS status = RegQueryValueExW(
-      key, name, nullptr, &type, reinterpret_cast<LPBYTE>(&value), &size);
-  RegCloseKey(key);
-  return status == ERROR_SUCCESS && type == REG_DWORD && size == sizeof(value);
-}
-
 // 中英切换键预设（nova-windows#34、#46）：shift / lshift / lctrl / rctrl /
 // ctrl / off。实际由 default.custom.yaml 的 ascii_composer/switch_key 生效，
 // 这里存选中项 id 供设置页回显。

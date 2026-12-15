@@ -18,7 +18,7 @@
 |---|---|---|
 | 插件 PR | [hook.lua](../nova-plugins/plugins/keymap-letter-cursor/hook.lua)、[manifest.yaml](../nova-plugins/plugins/keymap-letter-cursor/manifest.yaml)、[插件测试](../nova-plugins/scripts/test_letter_cursor_plugin.lua) | 字母搜索、首字母选择、循环、Ctrl/Alt/off、any/before/after、matched/all 和 hook 设置 |
 | 共享宿主 PR | [导航实现](../nova-macos-upstream/nova-schema/lua/nova_navigation.lua)、[会话关联](../nova-macos-upstream/nova-schema/lua/nova_navigation_session.lua)、hooks/quanpin/tree_keys/sentences 接线 | 复用内部 raw/code 映射、对齐 LetterBreaks 分段、受控移动/焦点/刷新、快照失效与日志 |
-| Windows 宿主 PR | [快照解析](include/NovaKeyCapture.h)、[旧配置迁移](include/NovaLetterCursorMigration.h)、TSF/IPC/server 接线 | 原键交给 Lua，验证并转送插件接管快照，维护修饰键所有权、回放、可选普通钩子及生命周期 |
+| Windows 宿主 PR | [快照解析](include/NovaKeyCapture.h)、TSF/IPC/server 接线 | 原键交给 Lua，验证并转送插件接管快照，维护修饰键所有权、回放、可选普通钩子及生命周期 |
 | 分支构建配套 | [共享补丁](nova/patches/shared-navigation.patch)、[运行时暂存](nova/win-setup/stage_navigation_runtime.py)、[CI](.github/workflows/nova-installer.yml) | 固定官方 1.0.6 静态数据载体，补丁化最新共享 Lua；宿主不携带字母插件，CI 独立构建插件并真实导入验收 |
 
 当前上游：Windows `2b5859d49cb65b7dcb2f3db5a4c54776d6c47627`（本轮重新 fetch，behind=0），plugins `8e06dc64b06aec1645dc00013c6180a691dea7a2`（先快进同步，无冲突），共享 `4af06f5d864857d03e3358f6442782ea8d57ba07`（8 新提交）。共享导航先保存 `97f1482` 再合并，feature `fcbe28ff511234a2dac791eae37c4487e1c44f74`；唯一 tree_keys 导出冲突同时保留 clear_clause 与 set_cursor/navigation_enabled。独立插件提交 `a94f7a9c909873824003e0a08ef1d8ec24e6d3aa` 已推个人 fork 功能分支，未发正式 PR。主仓的插件源码/旧包副本已移除，旧 stash 未动。
@@ -35,7 +35,7 @@
 
 ## 行为和安全边界
 
-默认 Ctrl、before、matched，普通钩子关闭。仅 ctrl/alt/off，不支持 Ctrl+Alt；组合掩码 12 在插件和宿主解析中拒绝。旧配置 12 迁为 off，显式 TSV 值优先；禁用插件不创建迁移文件，不迁移管理员选项。
+默认 Ctrl、before、matched，普通钩子关闭。仅 ctrl/alt/off，不支持 Ctrl+Alt；组合掩码 12 在插件和宿主解析中拒绝。设置沿用插件 TSV，缺项使用插件声明的默认值。宿主不再导入旧版字母定位注册表值。
 
 若真实字母行是 `ni | hc | abc`：A 在 before 到 raw=4，在 after 到 7，在 any 到 5；before/after 不匹配 abc 内部 B/C。自然码实测该原串是 `ni | hcabc`，因此 A 不作为首字母命中；不能用固定 fixture 取代真实引擎分段。
 
@@ -63,7 +63,7 @@ aux/typo 的候选保护与 add_alts 拒绝逻辑保留；作者关于 aux/typo�
 | 插件/导航/导航事务回归 | 122 / 143 / 12 项通过 |
 | 官方 hooks/sessions/hotkeys/learning/layout 回归 | 89 / 23 / 94 / 147 / 866 项通过 |
 | Windows 模拟路由及编译 | ordinary/route/boundary/hook 的 x64/x86 基线通过；6 个 TSF 生产编译单元双架构语法检查通过 |
-| 协议/迁移 | 严格解析及生产 hook Decide 测试通过；迁移 x64/x86 各 50 项 |
+| 协议 | 严格解析及生产 hook Decide 测试通过 |
 | stage fixture | 新版24项通过；仅shared/data/patch接口，旧plugin参数/receipt拒绝，载体已有该插件（含大小写及空目录）写入前拒绝，精确复制/幂等/数据保护保留 |
 | installer-data fixture | 新版17项，Windows本地3项条件跳过，其余通过；新增主仓无插件源码/包、prepare/package无plugin输入、CI独立包及真实导入契约 |
 | 日志回归 | 修复旧原生配置抽取 fixture，生产路由抽取后的匿名字段白名单/开关 x64、x86 均编译运行通过 |

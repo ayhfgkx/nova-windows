@@ -9,19 +9,20 @@ int main() {
   const auto ctrl = ParseKeyCapture(L"v1,4,0,33554433,0,0");
   assert(ctrl.valid && ctrl.modifier == 4 && ctrl.tsfModifier() == 1);
   assert(ctrl.scope == 0 && !ctrl.hook);
-  assert(ctrl.letters()[0] && ctrl.letters()[25] && !ctrl.letters()[1]);
+  assert(ctrl.captures(0) && ctrl.captures(25) && !ctrl.captures(1));
+  assert(ctrl.letters.to_ulong() == 33554433 && ctrl.letterCount() == 2);
   const auto alt = ParseKeyCapture(L"v1,8,1,67108863,1,1");
   assert(alt.valid && alt.tsfModifier() == 2 && alt.hook);
   const auto normalAlt = ParseKeyCapture(L"v1,8,1,67108863,1,0");
   assert(normalAlt.valid && normalAlt.modifier == alt.modifier &&
-         normalAlt.scope == alt.scope && normalAlt.mask == alt.mask &&
+         normalAlt.scope == alt.scope && normalAlt.letters == alt.letters &&
          normalAlt.hook == alt.hook);
   const auto legacyHookOff = ParseKeyCapture(L"v1,8,1,0,0,1");
   assert(legacyHookOff.valid && !legacyHookOff.hook);
-  for (bool letter : alt.letters())
-    assert(letter);
+  assert(alt.letters.all());
   const auto empty = ParseKeyCapture(L"v1,8,1,0,0,0");
-  assert(empty.valid && empty.mask == 0 && empty.scope == 1);
+  assert(empty.valid && empty.letters.none() && empty.scope == 1);
+  assert(empty.captures(0) && empty.captures(25) && empty.letterCount() == 0);
   const wchar_t* invalid[] = {
       L"",
       L"v2,4,0,1,0,0",
@@ -44,10 +45,8 @@ int main() {
   };
   for (const auto text : invalid) {
     const auto capture = ParseKeyCapture(text);
-    assert(!capture.valid && capture.modifier == 0 && capture.mask == 0);
-    assert(!capture.hook);
-    for (bool letter : capture.letters())
-      assert(!letter);
+    assert(!capture.valid && capture.modifier == 0 && capture.letters.none());
+    assert(!capture.hook && !capture.captures(0));
   }
   std::wstring nul = L"v1,4,0,1,0,0";
   nul.push_back(0);

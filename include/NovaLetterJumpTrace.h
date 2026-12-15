@@ -14,9 +14,7 @@
 //   * 每行的字段名来自固定白名单，测试会校验白名单之外的字段不存在。
 //
 // 开关：HKCU\Software\Nova\NovaLetterJumpTrace（REG_DWORD，1=开，其它=关，缺失=关）。
-//   读法沿用 include/NovaOptions.h 的 read_letter_jump_view：先 KEY_WOW64_64KEY
-//   再 KEY_WOW64_32KEY。开关最多 3 秒内生效（TTL 缓存）；关闭态每次调用只有一次
-//   时间读和两次原子读：不写文件、不格式化、不分配。
+//   先读 64 位视图，再读 32 位视图。开关缓存 3 秒，关闭时不写日志。
 //
 // 输出：%TEMP%\rime.nova\nova_letter_trace.log（追加写，每行一条）。日志目录不存在
 //   就不写、不创建、不报错。只用 Win32 + 标准库，没有第三方依赖。
@@ -233,8 +231,18 @@ inline void WriteSummaryLocked() {
   WriteLineLocked(line);
 }
 
-// 计数，并在到量时写一次汇总。调用方持有 g_mutex。
-inline void CountEventLocked(CountSlot slot) {
+// 关闭时跳过字段格式化。事件和汇总共用同一把锁，计数与写入顺序一致。
+template <typename AppendFields>
+inline void WriteEvent(CountSlot slot, const char* event, AppendFields append) {
+  if (!Enabled())
+    return;
+  std::lock_guard<std::mutex> lock(g_mutex);
+  std::string line;
+  AppendPrefix(line);
+  AppendField(line, "event", event);
+  append(line);
+  WriteHeaderLocked();
+  WriteLineLocked(line);
   ++g_counts[slot];
   const unsigned long long total =
       g_event_total.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -242,30 +250,19 @@ inline void CountEventLocked(CountSlot slot) {
     WriteSummaryLocked();
 }
 
-// ---------------------------------------------------------------------------
-// 事件
-// ---------------------------------------------------------------------------
-
 // 按键入口：只记阶段、键类别和修饰键掩码。
 inline void KeyEntry(const char* phase,
                      const char* keyclass,
                      unsigned configured_mod,
                      unsigned physical_mod,
                      bool key_up) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", "key_entry");
-  AppendField(line, "phase", phase);
-  AppendField(line, "keyclass", keyclass);
-  AppendInt(line, "configured_mod", static_cast<long long>(configured_mod));
-  AppendInt(line, "physical_mod", static_cast<long long>(physical_mod));
-  AppendField(line, "edge", key_up ? "up" : "down");
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountKeyEntry);
+  WriteEvent(kCountKeyEntry, "key_entry", [&](std::string& line) {
+    AppendField(line, "phase", phase);
+    AppendField(line, "keyclass", keyclass);
+    AppendInt(line, "configured_mod", configured_mod);
+    AppendInt(line, "physical_mod", physical_mod);
+    AppendField(line, "edge", key_up ? "up" : "down");
+  });
 }
 
 // 路由判定：记判否/吞掉的类别和布尔状态，不记是哪个字母。
@@ -273,90 +270,33 @@ inline void Decision(const char* decision,
                      bool authorized,
                      bool allowed,
                      bool eaten) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", "route_decision");
-  AppendField(line, "decision", decision);
-  AppendBool(line, "authorized", authorized);
-  AppendBool(line, "allowed", allowed);
-  AppendBool(line, "pfEaten", eaten);
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountDecision);
-}
-
-// 最高优先级钩子:记下"为什么放行"以及当时的修饰键数值。
-// 只记类别和掩码数字,不记字母/扫描码(与其它字段同一隐私约束)。
-inline void Hook(const char* reason,
-                 const char* keyclass,
-                 unsigned configured,
-                 unsigned physical) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", "hook");
-  AppendField(line, "decision", reason);
-  AppendField(line, "keyclass", keyclass);
-  AppendInt(line, "configured_mod", static_cast<long long>(configured));
-  AppendInt(line, "physical_mod", static_cast<long long>(physical));
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountDecision);
+  WriteEvent(kCountDecision, "route_decision", [&](std::string& line) {
+    AppendField(line, "decision", decision);
+    AppendBool(line, "authorized", authorized);
+    AppendBool(line, "allowed", allowed);
+    AppendBool(line, "pfEaten", eaten);
+  });
 }
 
 // 派发：记派发归属和候选集合大小。
 inline void Dispatch(const char* phase, int setsize) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", "dispatch");
-  AppendField(line, "dispatch", "1");
-  AppendField(line, "dispatch_phase", phase);
-  AppendField(line, "dispatch_owner", "ime");
-  AppendInt(line, "setsize", static_cast<long long>(setsize));
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountDispatch);
-}
-
-// 早退未派发：只记原因类别和候选集合大小。
-inline void DispatchSkipped(const char* reason, int setsize) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", "dispatch_skipped");
-  AppendField(line, "dispatch_skipped", reason);
-  AppendInt(line, "setsize", static_cast<long long>(setsize));
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountDispatch);
+  WriteEvent(kCountDispatch, "dispatch", [&](std::string& line) {
+    AppendField(line, "dispatch", "1");
+    AppendField(line, "dispatch_phase", phase);
+    AppendField(line, "dispatch_owner", "ime");
+    AppendInt(line, "setsize", setsize);
+  });
 }
 
 // Preserved 回调：只记组号（修饰键组），不记字母下标。
 inline void Preserved(int group, bool authorized, bool eaten, bool dispatched) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", "preserved");
-  AppendField(line, "preserved_enter", "1");
-  AppendInt(line, "preserved_guid_group", static_cast<long long>(group));
-  AppendBool(line, "preserved_authorized", authorized);
-  AppendBool(line, "preserved_pfEaten", eaten);
-  AppendBool(line, "preserved_dispatched", dispatched);
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountPreserved);
+  WriteEvent(kCountPreserved, "preserved", [&](std::string& line) {
+    AppendField(line, "preserved_enter", "1");
+    AppendInt(line, "preserved_guid_group", group);
+    AppendBool(line, "preserved_authorized", authorized);
+    AppendBool(line, "preserved_pfEaten", eaten);
+    AppendBool(line, "preserved_dispatched", dispatched);
+  });
 }
 
 // Preserve/Unpreserve 计数：每次刷新一条汇总行，不逐字母逐条。
@@ -366,55 +306,33 @@ inline void PreserveCounts(unsigned preserve_attempt,
                            unsigned unpreserve_attempt,
                            unsigned unpreserve_ok,
                            unsigned unpreserve_fail) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", "preserve_counts");
-  AppendInt(line, "preserve_attempt", static_cast<long long>(preserve_attempt));
-  AppendInt(line, "preserve_ok", static_cast<long long>(preserve_ok));
-  AppendInt(line, "preserve_fail", static_cast<long long>(preserve_fail));
-  AppendInt(line, "unpreserve_attempt",
-            static_cast<long long>(unpreserve_attempt));
-  AppendInt(line, "unpreserve_ok", static_cast<long long>(unpreserve_ok));
-  AppendInt(line, "unpreserve_fail", static_cast<long long>(unpreserve_fail));
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountPreserveCounts);
+  WriteEvent(kCountPreserveCounts, "preserve_counts", [&](std::string& line) {
+    AppendInt(line, "preserve_attempt", preserve_attempt);
+    AppendInt(line, "preserve_ok", preserve_ok);
+    AppendInt(line, "preserve_fail", preserve_fail);
+    AppendInt(line, "unpreserve_attempt", unpreserve_attempt);
+    AppendInt(line, "unpreserve_ok", unpreserve_ok);
+    AppendInt(line, "unpreserve_fail", unpreserve_fail);
+  });
 }
 
 // 焦点变化。
 inline void Focus(bool foreground, unsigned configured_mod, int setsize) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", "focus_change");
-  AppendBool(line, "state", foreground);
-  AppendInt(line, "configured_mod", static_cast<long long>(configured_mod));
-  AppendInt(line, "setsize", static_cast<long long>(setsize));
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountState);
+  WriteEvent(kCountState, "focus_change", [&](std::string& line) {
+    AppendBool(line, "state", foreground);
+    AppendInt(line, "configured_mod", configured_mod);
+    AppendInt(line, "setsize", setsize);
+  });
 }
 
 // 组字状态迁移：composition_start / composition_commit / composition_abort。
 inline void Composition(const char* what,
                         unsigned configured_mod,
                         int setsize) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", what);
-  AppendInt(line, "configured_mod", static_cast<long long>(configured_mod));
-  AppendInt(line, "setsize", static_cast<long long>(setsize));
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountState);
+  WriteEvent(kCountState, what, [&](std::string& line) {
+    AppendInt(line, "configured_mod", configured_mod);
+    AppendInt(line, "setsize", setsize);
+  });
 }
 
 // 钩子武装阻塞：只写「已满足条件的位掩码」，缺哪一位就是被哪个条件挡住。
@@ -422,35 +340,21 @@ inline void Composition(const char* what,
 //   0x010 composing  0x020 !ascii  0x040 键盘可用  0x080 开关键盘
 //   0x100 钩子设置  0x200 跳转窗口
 inline void ArmBlock(unsigned satisfied, unsigned configured_mod, int setsize) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", "hook_arm_block");
-  AppendInt(line, "blocked", static_cast<long long>(satisfied));
-  AppendInt(line, "configured_mod", static_cast<long long>(configured_mod));
-  AppendInt(line, "setsize", static_cast<long long>(setsize));
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountState);
+  WriteEvent(kCountState, "hook_arm_block", [&](std::string& line) {
+    AppendInt(line, "blocked", satisfied);
+    AppendInt(line, "configured_mod", configured_mod);
+    AppendInt(line, "setsize", setsize);
+  });
 }
 
 // 钩子请 UI 线程跳转时的阻塞点：位掩码含义
 //   0x1 跳转上下文非空  0x2 授权通过  0x4 字母在候选集内(或接管全部)
 inline void JumpBlock(unsigned satisfied, unsigned configured_mod, int setsize) {
-  if (!Enabled())
-    return;
-  std::lock_guard<std::mutex> lock(g_mutex);
-  std::string line;
-  AppendPrefix(line);
-  AppendField(line, "event", "hook_jump_block");
-  AppendInt(line, "blocked", static_cast<long long>(satisfied));
-  AppendInt(line, "configured_mod", static_cast<long long>(configured_mod));
-  AppendInt(line, "setsize", static_cast<long long>(setsize));
-  WriteHeaderLocked();
-  WriteLineLocked(line);
-  CountEventLocked(kCountState);
+  WriteEvent(kCountState, "hook_jump_block", [&](std::string& line) {
+    AppendInt(line, "blocked", satisfied);
+    AppendInt(line, "configured_mod", configured_mod);
+    AppendInt(line, "setsize", setsize);
+  });
 }
 
 // 手动写一次会话汇总计数。
@@ -486,20 +390,6 @@ inline const char* KeyClass(WPARAM wparam) {
     default:
       return "other";
   }
-}
-
-// 候选集合大小：只写个数，不写是哪些字母。
-template <typename Letters>
-inline int LetterSetSize(const Letters& letters) {
-  int size = 0;
-  for (bool value : letters)
-    size += value ? 1 : 0;
-  return size;
-}
-
-// IBus 掩码（4=Ctrl，8=Alt，12=Ctrl+Alt）→ trace 掩码（1=Ctrl，2=Alt）。
-inline unsigned MaskFromIbus(unsigned ibus_mask) {
-  return ((ibus_mask & 4u) ? 1u : 0u) | ((ibus_mask & 8u) ? 2u : 0u);
 }
 
 }  // namespace trace

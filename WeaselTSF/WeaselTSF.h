@@ -228,11 +228,10 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _InitPreservedKey();
   void _UninitPreservedKey();
   void _RefreshLetterJumpPreservedKeys();
-  const std::array<bool, 26>& _LetterJumpLetters() const;
+  void _ResetLetterJumpContext();
   bool _NovaReplayLetter(unsigned key);
   bool _DispatchLetterJump(ITfContext* pContext,
                            WPARAM key,
-                           LPARAM keyInfo,
                            const char* tracePhase);
   bool _LetterJumpAuthorized(ITfContext* pContext);
   bool _LetterJumpArmed();
@@ -290,10 +289,9 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   com_ptr<ITfContext> _novaLetterJumpContext;
   nova::tsf::LetterJumpDispatch _novaLetterJumpDispatch;
   nova::KeyCapture _novaKeyCapture;
-  std::array<bool, 26> _novaLetterJumpCandidates{};
   DWORD _novaLetterJumpAppliedModifier = static_cast<DWORD>(-1);
   DWORD _novaLetterJumpAppliedScope = static_cast<DWORD>(-1);
-  std::array<bool, 26> _novaLetterJumpAppliedLetters = {};
+  std::bitset<26> _novaLetterJumpAppliedLetters;
   BOOL _novaLetterJumpRegistrationRetry = TRUE;
   // Nova 字母定位的修饰键边沿闩锁（六个 vk：Ctrl/Alt 各左右两侧）。
   // 槽位编号 = vk 序号（Ctrl: 0/1/2，Alt: 3/4/5）× extended

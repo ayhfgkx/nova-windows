@@ -37,6 +37,8 @@ def contract_check():
         problems.append("the hook must default off and require the plugin snapshot opt-in")
     if "NovaLetterJumpPriority" in source or "RegOpenKey" in source:
         problems.append("runtime hook policy must use the plugin snapshot, not legacy registry settings")
+    if "CreateFile" in source or "WriteFile" in source:
+        problems.append("hook diagnostics must use the opt-in trace writer")
     # the hook must be a low level hook (the only tier that can outrank other
     # global hooks) and must chain to the next hook
     if "WH_KEYBOARD_LL" not in source:

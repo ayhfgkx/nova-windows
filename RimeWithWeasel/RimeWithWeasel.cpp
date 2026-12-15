@@ -15,7 +15,6 @@
 #include <NovaOptions.h>
 #include <NovaLetterJumpTrace.h>
 #include <NovaPlugins.h>
-#include <NovaLetterCursorMigration.h>
 #include <NovaWireCodec.h>
 
 #define TRANSPARENT_COLOR 0x00000000
@@ -999,14 +998,6 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
         m_nova_dicts += '\n';
       m_nova_dicts += NovaLuaPath(p.dir);
     } else if (p.type == "hook") {
-      if (p.id == "keymap-letter-cursor") {
-        const auto migration =
-            nova::MigrateLetterCursorSettings(user_root, true);
-        if (migration.saved && migration.legacy_ctrl_alt_disabled)
-          nova::trace::Composition("legacy_ctrl_alt_disabled", 0, 0);
-        else if (migration.changed && !migration.saved)
-          nova::trace::Composition("legacy_settings_save_failed", 0, 0);
-      }
       if (!m_nova_hooks.empty())
         m_nova_hooks += '\n';
       m_nova_hooks += NovaLuaPath(p.dir);

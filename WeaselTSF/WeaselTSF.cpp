@@ -299,7 +299,6 @@ STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
   if (!isActivated) {
     _novaLetterJumpAborted = TRUE;
     _novaKeyCapture = {};
-    _novaLetterJumpCandidates = {};
     _RefreshLetterJumpKeyHook();
     _RefreshLetterJumpPreservedKeys();
   }

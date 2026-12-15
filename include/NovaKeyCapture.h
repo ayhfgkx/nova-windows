@@ -1,6 +1,6 @@
 #pragma once
 
-#include <array>
+#include <bitset>
 #include <string_view>
 
 namespace nova {
@@ -11,18 +11,14 @@ struct KeyCapture {
   bool valid = false;
   unsigned modifier = 0;
   unsigned scope = 0;
-  unsigned mask = 0;
+  std::bitset<26> letters;
   bool hook = false;
 
   unsigned tsfModifier() const {
     return ((modifier & 4) ? 1u : 0u) | ((modifier & 8) ? 2u : 0u);
   }
-  std::array<bool, 26> letters() const {
-    std::array<bool, 26> result{};
-    for (unsigned i = 0; i < result.size(); ++i)
-      result[i] = (mask & (1u << i)) != 0;
-    return result;
-  }
+  bool captures(unsigned letter) const { return scope == 1 || letters[letter]; }
+  int letterCount() const { return static_cast<int>(letters.count()); }
 };
 
 inline KeyCapture ParseKeyCapture(std::wstring_view text) {

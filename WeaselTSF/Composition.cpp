@@ -222,7 +222,7 @@ void WeaselTSF::_StartComposition(com_ptr<ITfContext> pContext,
   // Nova trace: 组字开始（只有计数和修饰键掩码，没有输入内容）。
   if (nova::trace::Enabled())
     nova::trace::Composition("composition_start", _novaKeyCapture.tsfModifier(),
-                             nova::trace::LetterSetSize(_LetterJumpLetters()));
+                             _novaKeyCapture.letterCount());
   com_ptr<CStartCompositionEditSession> pStartCompositionEditSession;
   pStartCompositionEditSession.Attach(
       new CStartCompositionEditSession(this, pContext, fCUASWorkaroundEnabled));
@@ -885,15 +885,8 @@ void WeaselTSF::_AbortComposition(bool clear) {
   // Nova trace: 组字中止（只有计数和修饰键掩码，没有输入内容）。
   if (nova::trace::Enabled())
     nova::trace::Composition("composition_abort", _novaKeyCapture.tsfModifier(),
-                             nova::trace::LetterSetSize(_LetterJumpLetters()));
-  _novaLetterJumpAborted = TRUE;
-  _novaLetterJumpContext = nullptr;
-  _novaKeyCapture = {};
-  _novaLetterJumpCandidates = {};
-  _RefreshLetterJumpKeyHook();
-  // Already consumed key-downs retain their T/R/P and key-up debt through
-  // abort.
-  _RefreshLetterJumpPreservedKeys();
+                             _novaKeyCapture.letterCount());
+  _ResetLetterJumpContext();
   _hasPendingUI = false;
   _pendingUIContext.reset();
   _status.composing = false;

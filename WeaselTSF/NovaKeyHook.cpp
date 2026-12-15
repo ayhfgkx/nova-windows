@@ -2,23 +2,6 @@
 
 #include <NovaKeyHook.h>
 #include <NovaLetterJumpTrace.h>
-
-// 最高优先级模式的低层键盘钩子(最终形态)。
-//
-// 目标:把「修饰键 + 字母」整条组合键在别的全局热键之前抢过来,应用和其它全局
-// 钩子都收不到。
-//
-// 三个要点(缺一个就会被 AutoHotkey 之类的程序抢走):
-//   1. 钩子装在专用线程上,并且由这个线程抽消息 —— 低层钩子的回调在安装它的线程
-//      上执行,不抽消息就等于装了个不会回调的钩子。
-//   2. 修饰键边沿也由钩子吞掉 —— 对方(AHK)在条件热键的条件变化时会重装自己的
-//      键盘钩子从而排到链首;我们吞掉修饰键,对方就看不到这个修饰键,条件不会变,
-//      也就不会重装,我们就永久保持链首。
-//   3. 每次修饰键按下时同步重装(Unhook + SetWindowsHookEx) ——
-//   低层钩子按安装顺序
-//      的逆序调用,重装一次才能抢回链首;对同一个 hook proc 重复 SetWindowsHookEx
-//      不会改变链位置,所以必须先卸再装。
-#include <cstdio>
 #include <mutex>
 
 namespace nova {
@@ -147,28 +130,6 @@ unsigned SeedPhysicalFromSystem() {
   return physical;
 }
 
-
-// 独立于 trace 的探针：trace 关闭或字段被过滤时，仍能确认"线程活了没有、
-// 回调有没有进来"。只写几个关键节点，正常使用几乎无开销。
-void Probe(const char* tag) {
-  wchar_t path[MAX_PATH] = {};
-  if (GetTempPathW(MAX_PATH, path) == 0)
-    return;
-  wcscat_s(path, L"nova_hook_probe.log");
-  HANDLE file = CreateFileW(path, FILE_APPEND_DATA,
-                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (file == INVALID_HANDLE_VALUE)
-    return;
-  char line[160] = {};
-  const int count = sprintf_s(line, "%s pid=%lu thread=%lu ts=%llu\r\n", tag,
-                              GetCurrentProcessId(), GetCurrentThreadId(),
-                              static_cast<unsigned long long>(GetTickCount64()));
-  DWORD written = 0;
-  if (count > 0)
-    WriteFile(file, line, static_cast<DWORD>(count), &written, nullptr);
-  CloseHandle(file);
-}
 LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   if (code < 0)
     return CallNextHookEx(nullptr, code, wParam, lParam);
@@ -268,7 +229,6 @@ void InstallOnHookThread() {
   }
   g_hook_module = module;
   g_hook = hook;
-  Probe("hook_install_ok");
   nova::trace::Composition("hook_install_ok", 0, 0);
 }
 
@@ -312,9 +272,9 @@ DWORD WINAPI HookThreadProc(LPVOID) {
   MSG msg;
   PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
   g_thread_id.store(GetCurrentThreadId(), std::memory_order_release);
-  Probe("hook_thread_start");
   if (g_ready != nullptr)
     SetEvent(g_ready);
+  nova::trace::Composition("hook_thread_start", 0, 0);
   for (;;) {
     // 带超时地等消息：超时这一拍用来把回调里累加的计数落盘（文件 I/O 不能出现在
     // 回调内，否则会超过 LowLevelHooksTimeout 被系统摘钩）。
@@ -359,8 +319,6 @@ bool PostToHookThread(DWORD message) {
   const DWORD threadId = g_thread_id.load(std::memory_order_acquire);
   return threadId != 0 && PostThreadMessage(threadId, message, 0, 0) != FALSE;
 }
-
-// 定时重装:一个独立线程按周期给钩子线程发消息(不依赖窗口定时器)。
 
 }  // namespace
 
@@ -500,10 +458,12 @@ void Stop() {
   const HANDLE current = g_thread.load(std::memory_order_acquire);
   if (current == nullptr)
     return;
-  Probe("hook_thread_stop");
+  nova::trace::Composition("hook_thread_stop", 0, 0);
   const bool posted = PostToHookThread(kMsgQuit);
   if (WaitForSingleObject(current, 5000) != WAIT_OBJECT_0) {
-    Probe(posted ? "hook_thread_stop_timeout" : "hook_thread_stop_post_fail");
+    nova::trace::Composition(posted ? "hook_thread_stop_timeout"
+                                    : "hook_thread_stop_post_fail",
+                             0, 0);
     return;
   }
   CloseStoppedThread();

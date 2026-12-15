@@ -12,12 +12,7 @@ STDMETHODIMP WeaselTSF::OnUninitDocumentMgr(ITfDocumentMgr* pDocMgr) {
 STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
                                    ITfDocumentMgr* pDocMgrPrevFocus) {
   // 定位：失焦时清掉本次组字的归属，重新按新焦点登记保留键。
-  _novaLetterJumpAborted = TRUE;
-  _novaLetterJumpContext = nullptr;
-  _novaKeyCapture = {};
-  _novaLetterJumpCandidates = {};
-  _RefreshLetterJumpKeyHook();
-  _RefreshLetterJumpPreservedKeys();
+  _ResetLetterJumpContext();
   if (pDocMgrFocus != pDocMgrPrevFocus) {
     _needSurroundingSync = true;
     _hadExternalEdit = false;
@@ -62,22 +57,12 @@ STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
 }
 
 STDMETHODIMP WeaselTSF::OnPushContext(ITfContext* pContext) {
-  _novaLetterJumpAborted = TRUE;
-  _novaLetterJumpContext = nullptr;
-  _novaKeyCapture = {};
-  _novaLetterJumpCandidates = {};
-  _RefreshLetterJumpKeyHook();
-  _RefreshLetterJumpPreservedKeys();
+  _ResetLetterJumpContext();
   return S_OK;
 }
 
 STDMETHODIMP WeaselTSF::OnPopContext(ITfContext* pContext) {
-  _novaLetterJumpAborted = TRUE;
-  _novaLetterJumpContext = nullptr;
-  _novaKeyCapture = {};
-  _novaLetterJumpCandidates = {};
-  _RefreshLetterJumpKeyHook();
-  _RefreshLetterJumpPreservedKeys();
+  _ResetLetterJumpContext();
   return S_OK;
 }
 

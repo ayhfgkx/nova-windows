@@ -140,10 +140,9 @@ class WeaselTSF {
   com_ptr<ITfKeystrokeMgr> _novaLetterJumpMgr;
   bool _novaLetterJumpOwned[3][26]{};
   nova::KeyCapture _novaKeyCapture;
-  std::array<bool, 26> _novaLetterJumpCandidates{};
   DWORD _novaLetterJumpAppliedModifier = static_cast<DWORD>(-1);
   DWORD _novaLetterJumpAppliedScope = static_cast<DWORD>(-1);
-  std::array<bool, 26> _novaLetterJumpAppliedLetters{};
+  std::bitset<26> _novaLetterJumpAppliedLetters;
   BOOL _novaLetterJumpRegistrationRetry = TRUE;
   // H2: 修饰键边沿闩锁，按 (vk, extended) 组合独立记账（12 组）。
   bool _novaModifierEdgeBypass[12]{};
@@ -185,13 +184,12 @@ class WeaselTSF {
   void _UpdateComposition(com_ptr<ITfContext>, bool) { ++compositionUpdates; }
   void _AbortComposition() {}
   void _LeaveComposition() {}  // Upstream focus-out commit is outside this trace fixture.
-  const std::array<bool, 26>& _LetterJumpLetters() const;
   bool _LetterJumpAuthorized(ITfContext* pContext);
   bool _LetterJumpArmed();
   bool _RouteLetterJumpKey(ITfContext* pContext, WPARAM wParam, LPARAM lParam,
                            BOOL* pfEaten, bool realEvent);
   bool _NovaReplayLetter(unsigned key);
-  bool _DispatchLetterJump(ITfContext* pContext, WPARAM key, LPARAM keyInfo,
+  bool _DispatchLetterJump(ITfContext* pContext, WPARAM key,
                            const char* tracePhase);
   void _RefreshLetterJumpPreservedKeys();
   STDMETHODIMP OnPreservedKey(ITfContext* pContext, REFGUID rguid,
@@ -204,10 +202,9 @@ class WeaselTSF {
       return armed==o.armed&&enabled==o.enabled&&configured==o.configured&&scope==o.scope&&candidateMask==o.candidateMask; }
   };
   LetterJumpHookState _novaLetterJumpHookState;
-  void _RefreshLetterJumpKeyHook(){
-    unsigned mask=0;
-    for (unsigned i=0; i<26; ++i) if (_novaLetterJumpCandidates[i]) mask |= 1u << i;
-    _novaKeyCapture = nova::ParseKeyCapture(L"v1,"+std::to_wstring(configuredOption)+L","+std::to_wstring(configuredScope)+L","+std::to_wstring(mask)+L",0,0");
+  void _RefreshLetterJumpKeyHook() {
+    _novaKeyCapture.modifier = configuredOption;
+    _novaKeyCapture.scope = configuredScope;
   }
   void _NovaNoteHookOwnedEdge(){}
 };
@@ -305,7 +302,7 @@ static const char* const kFieldNames[] = {
     "configured_mod",            "physical_mod", "decision",
     "authorized",                "allowed",      "pfEaten",
     "dispatch",                  "dispatch_phase", "dispatch_owner",
-    "dispatch_skipped",          "setsize",      "preserved_enter",
+    "setsize",                   "preserved_enter",
     "preserved_guid_group",      "preserved_authorized",
     "preserved_pfEaten",         "preserved_dispatched",
     "preserve_attempt",          "preserve_ok",  "preserve_fail",
@@ -332,28 +329,25 @@ static const char* const kBooleanFields[] = {
     "preserved_pfEaten",   "preserved_dispatched", "state"};
 
 // 枚举字段：只允许固定取值。
-static const char* const kEnumFields[] = {
-    "event",         "phase",        "keyclass",   "edge",
-    "decision",      "dispatch_phase", "dispatch_owner", "dispatch_skipped"};
-
 static const char* const kEventValues[] = {
     "session_header",  "session_summary", "key_entry",   "route_decision",
-    "dispatch",        "dispatch_skipped", "preserved",  "preserve_counts",
+    "dispatch",        "preserved",        "preserve_counts",
     "focus_change",    "composition_start", "composition_commit",
     "composition_abort", "key_route_dispatch", "key_route_hit", "key_route_miss", "key_route_replay",
     "hook_arm_block", "hook_jump_block", "hook_arm", "hook_disarm", "hook_install_ok", "hook_install_fail",
-    "hook_module_fail", "capture_cleared"};
+    "hook_module_fail", "hook_uninstall_fail", "hook_stats", "hook_thread_start",
+    "hook_thread_stop", "hook_thread_stop_timeout", "hook_thread_stop_post_fail",
+    "capture_received", "capture_invalid", "capture_cleared"};
 
-static const char* const kPhaseValues[] = {"Test", "Real", "Preserved"};
+static const char* const kPhaseValues[] = {"Test", "Real", "Preserved", "Hook"};
 static const char* const kKeyClassValues[] = {"letter", "modifier", "other"};
 static const char* const kEdgeValues[] = {"down", "up"};
 static const char* const kDecisionValues[] = {
     "alt_bypass", "ctrl_bypass", "letter_passthrough_nomodifier", "letter_eaten_authorized",
     "letter_eaten_not_authorized", "letter_held_branch", "not_a_letter",
-    "miss_reinject", "synthetic_passthrough",
+    "letter_dispatch_rejected", "miss_reinject", "synthetic_passthrough",
     "other"};
 static const char* const kOwnerValues[] = {"ime"};
-static const char* const kSkippedValues[] = {"not_in_candidate_set"};
 
 // 特征字母：足够独特，避免和字段名冲突。
 static const char kFeatureLetters[] = {'Q', 'J', 'X'};
@@ -465,14 +459,6 @@ static void CheckPrivacy(const std::string& content) {
       if (name == "dispatch_owner") {
         if (!InList(value, kOwnerValues, std::size(kOwnerValues))) {
           std::fprintf(stderr, "FAIL: unknown trace dispatch owner: %s\n",
-                       value.c_str());
-          std::exit(2);
-        }
-        continue;
-      }
-      if (name == "dispatch_skipped") {
-        if (!InList(value, kSkippedValues, std::size(kSkippedValues))) {
-          std::fprintf(stderr, "FAIL: unknown trace skip reason: %s\n",
                        value.c_str());
           std::exit(2);
         }
@@ -599,9 +585,10 @@ int main() {
   configuredOption = 4;       // Ctrl
   configuredScope = 0;
   // 候选集合正好是三个特征字母（trace 只会写 setsize=3）。
-  ime._novaLetterJumpCandidates['Q' - 'A'] = true;
-  ime._novaLetterJumpCandidates['J' - 'A'] = true;
-  ime._novaLetterJumpCandidates['X' - 'A'] = true;
+  ime._novaKeyCapture = nova::ParseKeyCapture(L"v1,4,0,0,0,0");
+  ime._novaKeyCapture.letters['Q' - 'A'] = true;
+  ime._novaKeyCapture.letters['J' - 'A'] = true;
+  ime._novaKeyCapture.letters['X' - 'A'] = true;
 
   // --- 场景一：开关为 0（等价于注册表里没有这个值） ---
   SetTraceSwitch(false);
