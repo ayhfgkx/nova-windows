@@ -19,7 +19,7 @@ package.loaded.nova_navigation = {
     move = function(ctx, position, before)
         assert(debug.gethook() == nil, "navigation must execute after sandbox debug hook is restored")
         moves[#moves + 1] = {ctx, position, before}
-        return true
+        return not ctx.reject_move
     end,
 }
 local hooks = require("nova_hooks")
@@ -69,6 +69,21 @@ local failed, failed_env = session([[return {on_key = function(key, ctx)
     assert(nova.move_cursor(ctx, 0, true)); error("reject request")
 end}]])
 check(hooks.processor.func(key, failed_env) == 2 and #moves == 1, "failed callback discards navigation")
+local rejected, rejected_env = session([[return {on_key = function(key, ctx)
+    assert(nova.move_cursor(ctx, 0, true))
+    return true
+end}]])
+rejected.reject_move = true
+local result = hooks.processor.func(key, rejected_env)
+check(#moves == 2 and moves[2][1] == rejected, "queued move attempted once")
+check(result == 0, "failed move must override true with kRejected, got " .. tostring(result))
+local stale, stale_env = session([[return {on_key = function(key, ctx)
+    assert(nova.move_cursor(ctx, 0, true))
+    assert(nova.commit_text("x"))
+    return 1
+end}]])
+function stale_env.engine:commit_text() stale.input = "changed" end
+check(hooks.processor.func(key, stale_env) == 0 and #moves == 2, "stale request rejects without moving")
 local capture, capture_env = session([[return {on_key = function(key, ctx)
     assert(not nova.capture_keys(ctx, {modifier=12,scope=0,mask=1}))
     assert(not nova.capture_keys(ctx, {modifier=4,scope=0,mask=67108864}))

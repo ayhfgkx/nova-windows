@@ -282,67 +282,6 @@ inline bool read_letter_jump_view(const wchar_t* name,
   return status == ERROR_SUCCESS && type == REG_DWORD && size == sizeof(value);
 }
 
-inline void write_letter_jump(const wchar_t* name, DWORD value) {
-  for (REGSAM view : {KEY_WOW64_64KEY, KEY_WOW64_32KEY}) {
-    HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, WEASEL_REG_KEY, 0, nullptr, 0,
-                        KEY_SET_VALUE | view, nullptr, &key,
-                        nullptr) != ERROR_SUCCESS)
-      continue;
-    RegSetValueExW(key, name, 0, REG_DWORD,
-                   reinterpret_cast<const BYTE*>(&value), sizeof(value));
-    RegCloseKey(key);
-  }
-}
-
-// IBus masks: 0 disables letter jump, 4 Ctrl (default), 8 Alt, 12 Ctrl+Alt.
-inline DWORD letter_jump_modifier() {
-  DWORD value = 0;
-  for (REGSAM view : {KEY_WOW64_64KEY, KEY_WOW64_32KEY})
-    if (read_letter_jump_view(L"NovaLetterJumpModifier", view, value) &&
-        (value == 0 || value == 4 || value == 8 || value == 12))
-      return value;
-  return 4;
-}
-
-inline void set_letter_jump_modifier(DWORD modifier) {
-  write_letter_jump(L"NovaLetterJumpModifier", modifier == 0 || modifier == 4 ||
-                                                       modifier == 8 ||
-                                                       modifier == 12
-                                                   ? modifier
-                                                   : 4);
-}
-
-// 0 any letter; 1 before the syllable (default); 2 after the syllable.
-inline DWORD letter_jump_mode() {
-  DWORD value = 0;
-  for (REGSAM view : {KEY_WOW64_64KEY, KEY_WOW64_32KEY})
-    if (read_letter_jump_view(L"NovaLetterJumpMode", view, value) && value <= 2)
-      return value;
-  return 1;
-}
-
-inline void set_letter_jump_mode(DWORD mode) {
-  write_letter_jump(L"NovaLetterJumpMode", mode <= 2 ? mode : 1);
-}
-
-// 0
-// 跟随定位方式（默认）：任意字母取候选半开范围内全部小写原码字母；音节前/后只取音节首原码。
-// 1 接管全部
-// A-Z；无匹配也吃键但不移动。模式切换后动态集合即时更新，不改存储值。
-inline DWORD letter_jump_scope() {
-  DWORD value = 0;
-  for (REGSAM view : {KEY_WOW64_64KEY, KEY_WOW64_32KEY})
-    if (read_letter_jump_view(L"NovaLetterJumpScope", view, value) &&
-        value <= 1)
-      return value;
-  return 0;
-}
-
-inline void set_letter_jump_scope(DWORD scope) {
-  write_letter_jump(L"NovaLetterJumpScope", scope <= 1 ? scope : 0);
-}
-
 // 中英切换键预设（nova-windows#34、#46）：shift / lshift / lctrl / rctrl /
 // ctrl / off。实际由 default.custom.yaml 的 ascii_composer/switch_key 生效，
 // 这里存选中项 id 供设置页回显。

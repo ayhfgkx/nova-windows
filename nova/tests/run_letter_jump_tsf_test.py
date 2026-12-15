@@ -39,12 +39,12 @@ struct NovaTraceAlwaysOffInstall {
 // @POLICY@
 static unsigned configuredModifier=1, configuredScope=0, configuredMode=1;
 namespace nova { namespace keyhook {
+  enum : unsigned { kCtrl=1, kAlt=2, kShift=4, kWin=8, kAltGr=16 };
   inline std::atomic<unsigned>& OwnedEdgeMask() { static std::atomic<unsigned> mask{0}; return mask; }
   inline unsigned OwnedEdgeVk() { return 0; }
   inline bool OwnedEdgeExtended() { return false; }
   inline void OnModifierPressed(unsigned) {}
-  inline void UpdateArmed(bool, unsigned, unsigned, unsigned, bool) {}
-  inline void SetJumpWindow(void*) {}
+  inline bool UpdateArmed(HWND, bool, unsigned, unsigned, unsigned, bool) { return true; }
   inline bool Start() { return true; }
   inline void Stop() {}
   constexpr unsigned kJumpMessage = 0x8000 + 0x51;
@@ -53,7 +53,7 @@ namespace nova { namespace keyhook {
 
 namespace weasel {
 struct KeyEvent { unsigned key, mask; KeyEvent(unsigned k,unsigned m):key(k),mask(m){} };
-struct Client { unsigned calls=0,key=0,mask=0; bool ProcessKeyEvent(KeyEvent e){++calls;key=e.key;mask=e.mask;return true;} };
+struct Client { unsigned calls=0,key=0,mask=0; bool accepted=true; bool ProcessKeyEvent(KeyEvent e){++calls;key=e.key;mask=e.mask;return accepted;} };
 }
 struct ITfContext {};
 // @GUID@
@@ -97,7 +97,7 @@ class WeaselTSF {
   void _UpdateComposition(ITfContext*,bool){if(updateRevokes){_novaLetterJumpCandidates={};authorizedState=false;}}
   void _ProcessKeyEvent(WPARAM key,LPARAM,BOOL* eaten){++calls;*eaten=m_client.ProcessKeyEvent(weasel::KeyEvent(static_cast<unsigned>(key-'A'+'a'),configuredModifier==1?4:configuredModifier==2?8:12));}
   const std::array<bool,26>& _LetterJumpLetters() const;
-  void _DispatchLetterJump(ITfContext*,WPARAM,LPARAM,const char*);
+  bool _DispatchLetterJump(ITfContext*,WPARAM,LPARAM,const char*);
   bool _RouteLetterJumpKey(ITfContext*,WPARAM,LPARAM,BOOL*,bool);
   STDMETHODIMP OnTestKeyDown(ITfContext*,WPARAM,LPARAM,BOOL*);
   STDMETHODIMP OnKeyDown(ITfContext*,WPARAM,LPARAM,BOOL*);
@@ -112,12 +112,22 @@ class WeaselTSF {
   };
   LetterJumpHookState _novaLetterJumpHookState;
   void _RefreshLetterJumpKeyHook(){}
-  void _NovaNoteHookOwnedEdge(){}
+  void _NovaNoteHookOwnedEdge();
+  unsigned _novaHookOwnedSlots=0;
 };
 // @METHODS@
 static void check(bool v,const char* why){if(!v){std::fprintf(stderr,"FAIL: %s\n",why);std::exit(2);}}
-static nova::tsf::LetterJumpCandidateSets xiaoheCandidates(bool pending=false){
-  return nova::tsf::LetterJumpCandidateLetters(L"s\t0\t6\twzufme\tcandidate",pending?L"wzufmeb":L"wzufme",pending?L"wwufmeb":L"wwufme",pending?L"0,0,2,2,4,4,6,7":L"0,0,2,2,4,4,6");
+struct TestCandidateSets {
+  std::array<bool,26> any{},initials{};
+  const std::array<bool,26>& forMode(unsigned mode) const{return mode==0?any:initials;}
+};
+// 候选集合来自插件快照，这里直接给出两种模式（any/initials）的夹具。
+static TestCandidateSets xiaoheCandidates(bool pending=false){
+  TestCandidateSets sets;
+  for(char c: {'w','u','f','m','e'})sets.any[c-'a']=true;
+  for(char c: {'w','u','m'})sets.initials[c-'a']=true;
+  if(pending){sets.any['b'-'a']=true;sets.initials['b'-'a']=true;}
+  return sets;
 }
 static LPARAM down(unsigned scan,unsigned repeat=1,bool previous=false){return static_cast<LPARAM>((scan<<16)|(repeat&0xffff)|(previous?0x40000000u:0));}
 // TestKeyDown eaten=false means the host forwards the chord to the app and does not call Real.
@@ -163,17 +173,6 @@ static unsigned appReplay(WeaselTSF& ime,ITfContext& ctx,const std::vector<nova:
 int main(){
   ITfContext ctx;
   configuredModifier=1;configuredScope=0;configuredMode=1;
-  const auto factorySets=xiaoheCandidates();
-  std::array<bool,26> expectedAny{},expectedInitials{};
-  for(char c: {'w','u','f','m','e'})expectedAny[c-'a']=true;
-  for(char c: {'w','u','m'})expectedInitials[c-'a']=true;
-  check(factorySets.any==expectedAny&&factorySets.initials==expectedInitials,
-        "production factory maps wwufme to any=wufme and initials=wum");
-  const auto pendingSets=xiaoheCandidates(true);
-  // 未完成的一键音节(末尾的 b)没有候选行,但引擎照样给它算落点 —— 所以它可定位,
-  // 与接管范围无关。
-  check(pendingSets.initials['b'-'a'],
-        "a pending one-key syllable is locatable like any other syllable");
   // The plugin-selected mask feeds each callback order; the legacy factory is fixture input only.
   for(unsigned mod=1;mod<=2;++mod)for(unsigned mode: {0u,1u,2u})for(unsigned key: {'F','E'})for(unsigned order: {0u,1u,2u}){
     configuredModifier=mod;configuredScope=0;configuredMode=mode;
@@ -533,7 +532,22 @@ int main(){
   noSnapshot._novaKeyCapture={};
   hostDown(noSnapshot,ctx,'A',down(0x1e),false);
   check(noSnapshot.appKeys==1&&noSnapshot.m_client.calls==0,"missing snapshot never claims a fresh chord");
-  std::puts("PASS: plugin masks, exact modifiers, Alt latch, callback orders, held repeat, stale debt reclaim and absent snapshot");
+  configuredModifier=1;configuredScope=0;
+  WeaselTSF rejected;
+  rejected.physicalModifiers=1;
+  rejected._novaLetterJumpCandidates[22]=true;
+  rejected.m_client.accepted=false;
+  hostDown(rejected,ctx,'W',down(0x11),false);
+  check(rejected.appKeys==1&&rejected.m_client.calls==1,"ordinary navigation rejection does not claim the key");
+  WeaselTSF replayRejected;
+  replayRejected.physicalModifiers=1;
+  replayRejected._novaLetterJumpCandidates[22]=true;
+  replayRejected.m_client.accepted=false;
+  BOOL replayEaten=FALSE;
+  replayRejected._RouteLetterJumpKey(&ctx,VK_CONTROL,down(0x1d),&replayEaten,false);
+  hostDown(replayRejected,ctx,'W',down(0x11),false);
+  check(replayRejected.appKeys==0&&replayRejected.chords.size()==1&&replayRejected.chords[0].size()==4,"hook-owned navigation rejection replays the complete chord");
+  std::puts("PASS: plugin masks, exact modifiers, Alt latch, callback orders, held repeat, stale debt reclaim, absent snapshot and rejected navigation");
 }
 '''
 
@@ -552,14 +566,14 @@ def main():
     ap.add_argument("--baseline-only",action="store_true",help="compile and execute baseline scenarios without mutation executables")
     args=ap.parse_args()
     source=SOURCE.read_text(encoding="utf-8-sig");policy=POLICY.read_text(encoding="utf-8")
-    names=("_RouteLetterJumpKey","_DispatchLetterJump","OnTestKeyDown","OnKeyDown","OnTestKeyUp","OnKeyUp","OnPreservedKey")
+    names=("_RouteLetterJumpKey","_DispatchLetterJump","_NovaNoteHookOwnedEdge","OnTestKeyDown","OnKeyDown","OnTestKeyUp","OnKeyUp","OnPreservedKey")
     methods=extract(source,"_LetterJumpLetters",prefix=r"const std::array<bool, 26>& WeaselTSF::")+"\n\n"+"\n\n".join(extract(source,n) for n in names);guid=extract(source,"LetterJumpGuid",prefix=r"GUID ")
     code=HARNESS.replace("// @POLICY@",policy).replace("// @GUID@",guid).replace("// @METHODS@",methods)
     mutants={
         "mutant_leak":lambda c:c.replace("*pfEaten = authorized && allowed;","*pfEaten = authorized && allowed && (wParam == VK_F24);",1),
-        "mutant_double":lambda c:c.replace("if (fresh && stillAuthorized)","if ((fresh || _novaLetterJumpDispatch.held(letter)) && stillAuthorized)",1),
-        "mutant_authorize":lambda c:c.replace("const bool authorized = _LetterJumpAuthorized(pContext);","const bool authorized = true;",1),
-        "mutant_repeat":lambda c:c.replace("if (fresh && stillAuthorized)","if (fresh && stillAuthorized && !(lParam & 0x40000000))",1),
+        "mutant_double":lambda c:c.replace("if (fresh && stillAuthorized &&\n          !_DispatchLetterJump", "if ((fresh || _novaLetterJumpDispatch.held(letter)) && stillAuthorized &&\n          !_DispatchLetterJump",1),
+        "mutant_authorize":lambda c:c.replace("const bool authorized = _LetterJumpAuthorized(pContext);","const bool authorized = true;",1).replace("if (!_LetterJumpAuthorized(pContext))\n    return false;","if (false)\n    return false;",1),
+        "mutant_repeat":lambda c:c.replace("if (fresh && stillAuthorized &&\n          !_DispatchLetterJump", "if (fresh && stillAuthorized &&\n          !(lParam & 0x40000000) &&\n          !_DispatchLetterJump",1),
         # S1: the armed modifier edge must be eaten, not passed to the application.
         "mutant_alt_eaten":lambda c:c.replace("*pfEaten = TRUE;\n      // Nova trace: the modifier edge was eaten by the IME (pfEaten=1).\n      nova::trace::Decision(bypassDecision, true, false, true);","*pfEaten = FALSE;\n      // Nova trace: the modifier edge was eaten by the IME (pfEaten=1).\n      nova::trace::Decision(bypassDecision, true, false, false);",1),
         # S5: the release of an eaten modifier down must stay eaten as well.
@@ -572,6 +586,10 @@ def main():
         "mutant_reinject_letter_only":lambda c:c.replace("const std::vector<nova::tsf::LetterJumpChordEvent> events =\n        _novaReinject.BuildChord(static_cast<unsigned>(key), modifierExtended);","std::vector<nova::tsf::LetterJumpChordEvent> events;\n    events.push_back(nova::tsf::LetterJumpChordEvent{static_cast<unsigned>(key), modifierExtended, false});\n    events.push_back(nova::tsf::LetterJumpChordEvent{static_cast<unsigned>(key), modifierExtended, true});",1),
         # J: 补注入必须成对，不能把修饰键留在应用里（缺抬起）。
         "mutant_reinject_unpaired":lambda c:c.replace("const std::vector<nova::tsf::LetterJumpChordEvent> events =\n        _novaReinject.BuildChord(static_cast<unsigned>(key), modifierExtended);","std::vector<nova::tsf::LetterJumpChordEvent> events;\n    for(const auto& edge:_novaReinject.OwnedEdges())events.push_back(edge);\n    events.push_back(nova::tsf::LetterJumpChordEvent{static_cast<unsigned>(key), modifierExtended, false});",1),
+        # 默认关闭钩子时：输入法吞掉的修饰键必须算进物理修饰键，
+        # 否则后面的字母被当成裸键。
+        # 只有钩子自己导入的边沿才能被钩子清掉，TSF 自己的边沿必须留着。
+        "mutant_hook_edge_clear":lambda c:c.replace("if ((_novaHookOwnedSlots & bit) != 0 && (owned & group) == 0) {","if ((owned & group) == 0) {"),
         # J: 不命中时必须补注入，否则裸字母直接进应用。
         "mutant_reinject_missing":lambda c:c.replace("if (reinjectChord(wParam)) {\n      *pfEaten = TRUE;\n      nova::trace::Decision(\"miss_reinject\", authorized, allowed, true);","if (false) {\n      *pfEaten = TRUE;\n      nova::trace::Decision(\"miss_reinject\", authorized, allowed, true);",1),
     }

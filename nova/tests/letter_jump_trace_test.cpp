@@ -111,8 +111,7 @@ namespace keyhook {
   inline unsigned OwnedEdgeVk() { return 0; }
   inline bool OwnedEdgeExtended() { return false; }
   inline void OnModifierPressed(unsigned) {}
-  inline void UpdateArmed(bool, unsigned, unsigned, unsigned) {}
-  inline void SetJumpWindow(void*) {}
+  inline bool UpdateArmed(HWND, bool, unsigned, unsigned, unsigned, bool) { return true; }
   inline bool Start() { return true; }
   inline void Stop() {}
   constexpr unsigned kJumpMessage = 0x8000 + 0x51;
@@ -191,7 +190,7 @@ class WeaselTSF {
   bool _LetterJumpArmed();
   bool _RouteLetterJumpKey(ITfContext* pContext, WPARAM wParam, LPARAM lParam,
                            BOOL* pfEaten, bool realEvent);
-  void _DispatchLetterJump(ITfContext* pContext, WPARAM key, LPARAM keyInfo,
+  bool _DispatchLetterJump(ITfContext* pContext, WPARAM key, LPARAM keyInfo,
                            const char* tracePhase);
   void _RefreshLetterJumpPreservedKeys();
   STDMETHODIMP OnPreservedKey(ITfContext* pContext, REFGUID rguid,

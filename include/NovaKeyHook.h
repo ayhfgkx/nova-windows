@@ -66,36 +66,37 @@ unsigned OwnedEdgeVk();
 bool OwnedEdgeExtended();
 
 struct Snapshot {
+  // version is a seqlock: readers in the low-level hook never wait for the
+  // UI writer, and only accept a complete state/owner pair.
+  std::atomic<unsigned> version{0};
   std::atomic<bool> armed{false};
   std::atomic<unsigned> configured{0};
   std::atomic<unsigned> scope{0};
   std::atomic<unsigned> candidateMask{0};
+  std::atomic<HWND> window{nullptr};
 };
 
 // 启动/停止钩子线程。幂等;Start 必须在 UI 线程调用。
 bool Start();
 void Stop();
 
-// 发布武装状态(任意线程调用,只写原子)。
-void UpdateArmed(bool armed,
+// Publish the armed state and its jump-window owner as one snapshot.
+bool UpdateArmed(HWND window,
+                 bool armed,
                  unsigned configuredModifier,
                  unsigned scope,
                  unsigned candidateMask,
-                 bool enabled = false);
+                 bool enabled);
 
 // 武装状态下用户按下了配置的那个修饰键:装上/换手钩子,并把该修饰键记进钩子
 // 自己的按键状态机(装钩子时异步键状态可能还没更新)。
 void OnModifierPressed(unsigned modifierGroup);
-
-// 跳转请求的目标窗口(UI 线程拥有的消息窗口)。
-void SetJumpWindow(HWND hwnd);
 
 // 纯判定(单元测试直接编译本实现来验证)。
 struct Event {
   unsigned vk = 0;
   bool extended = false;
   bool keyUp = false;
-  bool repeat = false;
   unsigned physical = 0;
 };
 struct Decision {

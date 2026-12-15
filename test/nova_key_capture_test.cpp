@@ -54,7 +54,7 @@ int main() {
   assert(!ParseKeyCapture(nul).valid);
   weasel::NovaData a, b;
   a.key_capture = L"v1,4,0,1,0,0";
-  assert(!(a == b));
+  assert(a == b);  // capture-only changes do not repaint the panel
   a.clear();
   assert(a == b && a.key_capture.empty());
   std::cout << "capture parser: Ctrl/Alt, mask boundaries, invalid/absent "

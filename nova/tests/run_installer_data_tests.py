@@ -120,6 +120,32 @@ class InstallerDataTests(unittest.TestCase):
         self.assertEqual(len(pins), 1)
         self.assertIn(f"if ($sharedCommit -ne '{pins[0]}')", package)
         self.assertIn(f'NOVA_MACOS_COMMIT: {pins[0]}', workflow)
+        repo = SOURCE.parents[2]
+        release = (repo / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertIn(f'NOVA_MACOS_COMMIT: {pins[0]}', release)
+        self.assertIn('ref: ${{ inputs.macos_ref || env.NOVA_MACOS_COMMIT }}', release)
+        self.assertIn('(git -C nova-macos rev-parse HEAD) -ne $env:NOVA_MACOS_COMMIT', release)
+        self.assertIn('ref: ${{ env.NOVA_MACOS_COMMIT }}', release.split('  package-installer:', 1)[1])
+        local = (repo / 'nova/package.sh').read_text(encoding='utf-8')
+        self.assertIn(f'checkout -q --detach {pins[0]}', local)
+
+    def test_release_and_mac_package_stage_the_bridge_before_packing(self):
+        repo = SOURCE.parents[2]
+        release = (repo / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        package = (repo / 'nova/package.sh').read_text(encoding='utf-8')
+        for text, before, after in ((release, 'cp -R plugins', 'rime_deployer.exe" --build'),
+                                    (package, 'rsync -a', 'NOVA_SKIP_DATA')):
+            block = text[text.index(before):text.index(after)]
+            self.assertIn('stage_navigation_runtime.py', block)
+            self.assertIn('--data "$D"', block)
+            self.assertIn('shared-navigation.patch', block)
+            self.assertNotIn('patch_letter_focus.py', text)
+        self.assertNotIn('cp nova-schema/lua/', release)
+        reuse = package.split('NOVA_SKIP_DATA', 1)[1].split('else', 1)[0]
+        self.assertIn('wput "$D"/lua/*.lua', reuse)
+        self.assertIn('rmdir /s /q', reuse)
+        self.assertIn('output\\nova-data\\lua', reuse)
+        self.assertIn(r'plugins\keymap-letter-cursor', reuse)
 
     def test_synced_weasel_config_is_staged_and_hashed(self):
         repo = SOURCE.parents[2]

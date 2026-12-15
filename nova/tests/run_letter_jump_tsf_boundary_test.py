@@ -88,7 +88,6 @@ struct ITfThreadMgr {
 };
 static BYTE keyboard[256]{}; static bool keyboardOk=true;
 static DWORD configuredOption=4, configuredScope=1; static bool disabled=false, keyboardOpen=true;
-static DWORD configuredMode=1;
 
 static BOOL FakeGetKeyboardState(PBYTE out) { if(!keyboardOk)return FALSE; std::memcpy(out,keyboard,256); return TRUE; }
 static bool IsKeyboardDisabled() { return disabled; }
@@ -98,15 +97,11 @@ namespace nova { namespace keyhook {
   inline unsigned OwnedEdgeVk() { return 0; }
   inline bool OwnedEdgeExtended() { return false; }
   inline void OnModifierPressed(unsigned) {}
-  inline void UpdateArmed(bool, unsigned, unsigned, unsigned, bool) {}
-  inline void SetJumpWindow(void*) {}
+  inline bool UpdateArmed(HWND, bool, unsigned, unsigned, unsigned, bool) { return true; }
   inline bool Start() { return true; }
   inline void Stop() {}
   constexpr unsigned kJumpMessage = 0x8000 + 0x51;
 }  // namespace keyhook
-inline DWORD letter_jump_modifier() { return configuredOption; }
-inline DWORD letter_jump_scope() { return configuredScope; }
-inline DWORD letter_jump_mode() { return configuredMode; }
 }  // namespace nova
 namespace weasel {
 struct KeyEvent { unsigned key, mask; KeyEvent(unsigned k,unsigned m):key(k),mask(m){} };
@@ -128,6 +123,7 @@ class WeaselTSF {
   bool _novaModifierEdgeJudged[12]{};
   // J: 补注入状态机与注入批次记录（生产实现用 SendInput，测试只记录批次）。
   nova::tsf::LetterJumpReinject _novaReinject;
+  unsigned _novaHookOwnedSlots=0;
   std::vector<std::vector<nova::tsf::LetterJumpChordEvent>> chords;
   void _NovaSendChord(const std::vector<nova::tsf::LetterJumpChordEvent>& events){chords.push_back(events);}
   BOOL _novaLetterJumpHasFocus=FALSE, _novaLetterJumpAborted=TRUE;
@@ -151,7 +147,7 @@ class WeaselTSF {
   void _RefreshLetterJumpPreservedKeys();
   const std::array<bool,26>& _LetterJumpLetters() const;
   bool _RouteLetterJumpKey(ITfContext*, WPARAM, LPARAM, BOOL*, bool);
-  void _DispatchLetterJump(ITfContext*, WPARAM, LPARAM, const char*);
+  bool _DispatchLetterJump(ITfContext*, WPARAM, LPARAM, const char*);
   void _UpdateComposition(com_ptr<ITfContext> pContext, bool keyboardInput=false);
   STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL*);
   BOOL _InitPreservedKey();
@@ -202,9 +198,9 @@ int main(){
     i._novaLetterJumpCandidates[22]=i._novaLetterJumpCandidates[20]=i._novaLetterJumpCandidates[12]=true;i._RefreshLetterJumpPreservedKeys();
     for(int l=0;l<26;++l) check(k.present[0][l]==(l==22||l==20||l==12),"default scope registers only w/u/m");
     check(k.preserveCalls==3,"default scope registers three initials");i._RefreshLetterJumpPreservedKeys();check(k.preserveCalls==3,"same letter set is stable");
-    i._novaLetterJumpCandidates={};i._novaLetterJumpCandidates[0]=i._novaLetterJumpCandidates[2]=true;configuredMode=0;i._RefreshLetterJumpPreservedKeys();
+    i._novaLetterJumpCandidates={};i._novaLetterJumpCandidates[0]=i._novaLetterJumpCandidates[2]=true;i._RefreshLetterJumpPreservedKeys();
     check(i._LetterJumpLetters()[0]&&i._LetterJumpLetters()[2]&&!i._LetterJumpLetters()[22]&&k.present[0][0]&&k.present[0][2]&&!k.present[0][22],"same composition mode switch refreshes A-Z-any registrations immediately");
-    configuredMode=1;i._novaLetterJumpCandidates={};i._novaLetterJumpCandidates[22]=i._novaLetterJumpCandidates[20]=i._novaLetterJumpCandidates[12]=true;i._RefreshLetterJumpPreservedKeys();
+    i._novaLetterJumpCandidates={};i._novaLetterJumpCandidates[22]=i._novaLetterJumpCandidates[20]=i._novaLetterJumpCandidates[12]=true;i._RefreshLetterJumpPreservedKeys();
     check(i._LetterJumpLetters()[22]&&i._LetterJumpLetters()[20]&&i._LetterJumpLetters()[12]&&!i._LetterJumpLetters()[0]&&k.present[0][22]&&k.present[0][20]&&k.present[0][12]&&!k.present[0][0],"switch back refreshes syllable-initial registrations immediately");
     i._novaLetterJumpCandidates[22]=i._novaLetterJumpCandidates[20]=i._novaLetterJumpCandidates[12]=false;i._novaLetterJumpCandidates[0]=i._novaLetterJumpCandidates[1]=true;
     i._RefreshLetterJumpPreservedKeys();check(k.present[0][0]&&k.present[0][1]&&!k.present[0][22]&&!k.present[0][20]&&!k.present[0][12],"changed initials unregister old and register new");

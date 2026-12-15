@@ -2531,8 +2531,6 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         auto& sc = g->setting_ctrls[id - IDC_SETTING_BASE];
         if (sc.spec.type == "bool" && code == BN_CLICKED) {
           const bool on = Button_GetCheck(sc.control) == BST_CHECKED;
-          // 保存被拒（例如没开普通钩子就授权高权限）时把勾选状态还原，
-          // 否则界面显示"已开启"而实际没生效。
           if (!save_single_setting(g->settings_plugin_id, sc.spec.key,
                                    on ? "true" : "false", true))
             Button_SetCheck(sc.control, on ? BST_UNCHECKED : BST_CHECKED);
@@ -2543,8 +2541,6 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           if (sel >= 0 && static_cast<size_t>(sel) < sc.spec.options.size()) {
             if (!save_single_setting(g->settings_plugin_id, sc.spec.key,
                                      sc.spec.options[sel].value, true)) {
-              // 保存失败（例如管理员授权没拿到）时把下拉拉回磁盘上的真实值，
-              // 否则界面会显示一个并未生效的值。
               const auto saved = np::load_plugin_settings(
                   WeaselUserDataPath(), g->settings_plugin_id);
               const auto it = saved.find(sc.spec.key);

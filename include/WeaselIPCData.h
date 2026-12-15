@@ -130,7 +130,8 @@ struct NovaData {
       pending_prefix;
   void clear() { *this = NovaData(); }
   bool operator==(const NovaData& o) const {
-    return key_capture == o.key_capture && on == o.on &&
+    // Capture changes only affect TSF routing, not the candidate panel.
+    return on == o.on &&
            has_tree == o.has_tree && has_list == o.has_list &&
            has_cursor == o.has_cursor && has_raw == o.has_raw &&
            has_map == o.has_map && has_caret == o.has_caret &&

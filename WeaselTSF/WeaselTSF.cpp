@@ -110,16 +110,15 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
 STDMETHODIMP WeaselTSF::Deactivate() {
   bool lastJumpInstance = false;
   if (_novaLetterJumpWindow != nullptr) {
+    nova::keyhook::UpdateArmed(_novaLetterJumpWindow, false, 0, 0, 0, false);
     SetWindowLongPtrW(_novaLetterJumpWindow, GWLP_USERDATA, 0);
     DestroyWindow(_novaLetterJumpWindow);
     _novaLetterJumpWindow = nullptr;
     lastJumpInstance = g_novaLetterJumpInstances.fetch_sub(1) <= 1;
   }
   // Nova 最高优先级模式:只有进程内最后一个实例停用时才卸载低层钩子。
-  if (lastJumpInstance) {
-    nova::keyhook::SetJumpWindow(NULL);
+  if (lastJumpInstance)
     nova::keyhook::Stop();
-  }
   try {
     if (!nova_win::IsLoaderLockHeld())
       m_client.EndSession();
@@ -174,7 +173,6 @@ STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
     if (_novaLetterJumpWindow != NULL) {
       SetWindowLongPtrW(_novaLetterJumpWindow, GWLP_USERDATA,
                         reinterpret_cast<LONG_PTR>(this));
-      nova::keyhook::SetJumpWindow(_novaLetterJumpWindow);
       g_novaLetterJumpInstances.fetch_add(1);
     }
   }

@@ -229,7 +229,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _UninitPreservedKey();
   void _RefreshLetterJumpPreservedKeys();
   const std::array<bool, 26>& _LetterJumpLetters() const;
-  void _DispatchLetterJump(ITfContext* pContext,
+  bool _DispatchLetterJump(ITfContext* pContext,
                            WPARAM key,
                            LPARAM keyInfo,
                            const char* tracePhase);
@@ -333,6 +333,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   LetterJumpHookState _novaLetterJumpHookState;
   // Nova 补注入状态机：被吞掉的修饰键边沿、等待抬起的物理键、合成事件队列。
   nova::tsf::LetterJumpReinject _novaReinject;
+  // 从低层钩子导入补注入状态机的边沿槽位；钩子关闭时保留 TSF 自己的边沿。
+  unsigned _novaHookOwnedSlots = 0;
   WPARAM _testKeyDownWParam = 0;
   ULONGLONG _testKeyDownTick = 0;
   WPARAM _testKeyUpWParam = 0;

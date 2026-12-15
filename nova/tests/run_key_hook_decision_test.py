@@ -31,7 +31,9 @@ def contract_check():
     source = SOURCE.read_text(encoding="utf-8-sig")
     problems = []
     # Only a valid plugin snapshot may enable the optional hook.
-    if "g_enabled{false}" not in source or "armed = armed && enabled;" not in source:
+    if ("g_enabled{false}" not in source or
+            "armed = armed && enabled" not in source or
+            "std::atomic<HWND> window" not in header):
         problems.append("the hook must default off and require the plugin snapshot opt-in")
     if "NovaLetterJumpPriority" in source or "RegOpenKey" in source:
         problems.append("runtime hook policy must use the plugin snapshot, not legacy registry settings")
@@ -43,8 +45,10 @@ def contract_check():
         problems.append("the hook must chain with CallNextHookEx")
     # Rearming is serialized on the dedicated message thread.
     rearm = source[source.index("void RearmOnHookThread()"):source.index("void UninstallOnHookThread()")]
-    if rearm.index("UnhookWindowsHookEx") > rearm.index("InstallOnHookThread();"):
+    if rearm.index("RemoveHookOnHookThread()") > rearm.index("InstallOnHookThread();"):
         problems.append("rearm must remove the previous hook before reinstalling it")
+    if "if (!UnhookWindowsHookEx" not in source:
+        problems.append("hook removal must succeed before releasing the module reference")
     # fail open: every non-swallowed path has to chain to the next hook
     if "return 1;" not in source:
         problems.append("the hook must be able to swallow a key")

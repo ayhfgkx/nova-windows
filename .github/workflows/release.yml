@@ -11,9 +11,8 @@ on:
         required: true
         default: '1.0.6'
       macos_ref:
-        description: 'Branch or tag of nova-ime/nova-macos to pull shared nova-lm / nova-ui / schema from'
-        required: true
-        default: 'nova'
+        description: 'Shared ref resolving to the pinned navigation base (leave blank for the pin)'
+        required: false
 
 permissions:
   contents: write
@@ -24,6 +23,7 @@ concurrency:
 
 env:
   NOVA_ROOT: C:\nova
+  NOVA_MACOS_COMMIT: 47a98280196f20baf43b10354f30b3f8cf87a25a
 
 jobs:
   build-binaries:
@@ -63,9 +63,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: nova-ime/nova-macos
-          ref: ${{ inputs.macos_ref || 'nova' }}
+          ref: ${{ inputs.macos_ref || env.NOVA_MACOS_COMMIT }}
           path: nova-macos
           fetch-depth: 1
+
+      - name: Verify shared ref before compiling
+        shell: pwsh
+        run: |
+          if ((git -C nova-macos rev-parse HEAD) -ne $env:NOVA_MACOS_COMMIT) { throw 'Shared ref must match the pinned navigation base' }
 
       - name: Cache C:\nova pinned dependencies (Boost, ggml, librime deps)
         uses: actions/cache@v4
@@ -174,7 +179,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: nova-ime/nova-macos
-          ref: ${{ inputs.macos_ref || 'nova' }}
+          ref: ${{ env.NOVA_MACOS_COMMIT }}
           path: nova-macos
           fetch-depth: 1
 
@@ -277,12 +282,13 @@ jobs:
              nova-schema/nova_lexicon.txt nova-schema/nova_quanpin.txt nova-schema/nova_rare.txt nova-schema/nova_word_readings.txt \
              .scratch/wanxiang/nova_wx.dict.yaml .scratch/wanxiang/nova_wx_jp.dict.yaml \
              "$D/"
-          cp nova-schema/lua/*.lua "$D/lua/"
           cp nova-schema/en_dicts/*.dict.yaml "$D/en_dicts/"
           cp nova-ui/themes/*.yaml "$D/nova_themes/"
           cp .scratch/wanxiang/aux/nova_wx.base.txt "$D/nova_aux/nova_wx.base.txt"
 
           cp -R plugins "$D/plugins"
+          python3 -X utf8 -I -B ../nova-windows/nova/win-setup/stage_navigation_runtime.py \
+            --shared . --data "$D" --patch ../nova-windows/nova/patches/shared-navigation.patch
           for x in zrm flypy moqi; do
             cp ".scratch/wanxiang/aux/nova_aux_${x}.txt" "$D/plugins/aux-${x}/codes.tsv"
           done

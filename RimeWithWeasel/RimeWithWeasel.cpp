@@ -42,7 +42,6 @@ static bool NovaProperty(RimeSessionId session_id,
 // Returns true (and fills `nova`) when the Nova schema is driving this session.
 static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
   nova.clear();
-  NovaProperty(session_id, "nova_key_capture", 64, nova.key_capture);
   nova.has_tree = NovaProperty(session_id, "nova_tree", 8192, nova.tree);
   nova.has_list = NovaProperty(session_id, "nova_list", 1024, nova.list);
   // 标点暂存：只有暂存前文、还没开始打下一句时（没有树也没有列表），仍按 Nova
@@ -1195,6 +1194,8 @@ void RimeWithWeaselHandler::HandleServerNovaAction(int kind, int value) {
       !it->second.session_id)
     return;
   const RimeSessionId session = it->second.session_id;
+  if (kind == NOVA_ACT_CURSOR || kind == NOVA_ACT_LETTER)
+    rime_api->set_property(session, "nova_jump_before", "");
   constexpr int kKeyPageUp = 0xff55, kKeyPageDown = 0xff56, kKeyF20 = 0xffd1;
   switch (kind) {
     case NOVA_ACT_SELECT:
@@ -1717,14 +1718,14 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
           .append(L"\n");
     }
     if (is_composing) {
-      NovaData nova;
-      const bool has_nova_ui = FillNovaData(session_id, nova);
-      // Capture is independent of schema identity and in/out-of-process
-      // rendering.
+      // Capture is needed with either panel mode.
+      std::wstring key_capture;
+      NovaProperty(session_id, "nova_key_capture", 64, key_capture);
       body.append(L"ctx.nova.key_capture=")
-          .append(escape_string(nova.key_capture))
+          .append(escape_string(key_capture))
           .append(L"\n");
-      if (has_nova_ui && !session_status.oop_ui) {
+      NovaData nova;
+      if (!session_status.oop_ui && FillNovaData(session_id, nova)) {
         body.append(L"ctx.nova.input=")
             .append(escape_string(nova.input))
             .append(L"\n");

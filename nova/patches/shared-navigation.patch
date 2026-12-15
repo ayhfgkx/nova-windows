@@ -1,5 +1,5 @@
 diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
-index 6d04523..f678966 100644
+index 6d04523..3879690 100644
 --- a/nova-schema/lua/nova_hooks.lua
 +++ b/nova-schema/lua/nova_hooks.lua
 @@ -92,6 +92,12 @@ local active_engine = nil
@@ -137,7 +137,7 @@ index 6d04523..f678966 100644
          sp_to_zrm = function(pair_or_str, layout_id)
              return run_trusted(function()
                  if not quanpin or not quanpin.sp_pair_to_zrm then return nil end
-@@ -1219,9 +1333,25 @@ end
+@@ -1219,9 +1333,26 @@ end
  -- 调回调前指一遍，不在组件入口处指。
  local function call_hook(env, ctx, plugin, hook_name, fn, ...)
      local prev_engine, prev_ctx, prev_env = active_engine, active_ctx, active_env
@@ -156,6 +156,7 @@ index 6d04523..f678966 100644
 +            r1 = kAccepted
 +            navigation_trace(ctx, "navigation_applied", { target = request.position, before = request.before })
 +        else
++            r1 = kRejected
 +            navigation_trace(ctx, "navigation_rejected", { target = request.position, reason = "stale_request" })
 +        end
 +    end
@@ -163,7 +164,7 @@ index 6d04523..f678966 100644
      return ok, r1, r2
  end
  
-@@ -1288,6 +1418,7 @@ local function plugin_allows_point(plugin, point_name)
+@@ -1288,6 +1419,7 @@ local function plugin_allows_point(plugin, point_name)
  end
  
  function M.sync(ctx)
@@ -171,7 +172,7 @@ index 6d04523..f678966 100644
      local dirs = ctx:get_property("nova_hooks") or ""
      local gen = ctx:get_property("nova_plugins_gen") or ""
      local stamp = gen .. "\n" .. dirs
-@@ -1298,6 +1429,9 @@ function M.sync(ctx)
+@@ -1298,6 +1430,9 @@ function M.sync(ctx)
          return false
      end
      loaded_stamp = stamp
@@ -181,7 +182,7 @@ index 6d04523..f678966 100644
      plugins = {}
      alt_gates = {}
      services = {}
-@@ -1371,8 +1505,14 @@ local processor = {}
+@@ -1371,8 +1506,14 @@ local processor = {}
  
  function processor.init(env)
      local ctx = env.engine and env.engine.context
@@ -196,7 +197,7 @@ index 6d04523..f678966 100644
              M.sync(c)
              if c.set_property then
                  c:set_property("nova_idle_ms", "")
-@@ -1392,6 +1532,16 @@ function processor.init(env)
+@@ -1392,6 +1533,16 @@ function processor.init(env)
  end
  
  function processor.fini(env)

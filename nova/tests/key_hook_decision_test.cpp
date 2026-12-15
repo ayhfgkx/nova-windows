@@ -6,8 +6,11 @@
 // 直接编译生产实现(带 stdafx.h 依赖,用构建目录里的桩头解析)。
 static unsigned jumps = 0;
 static WPARAM lastJump = 0;
+static bool failJumpPost = false;
 static BOOL RecordJump(HWND, UINT message, WPARAM index, LPARAM) {
   if (message == nova::keyhook::kJumpMessage) {
+    if (failJumpPost)
+      return FALSE;
     ++jumps;
     lastJump = index;
   }
@@ -60,7 +63,7 @@ static void CheckRemoteInput() {
     return HookProc(HC_ACTION, msg, reinterpret_cast<LPARAM>(&key)) == 1;
   };
   MakeState(g_state, true, kAlt, 1, 1u << ('W' - 'A'));
-  SetJumpWindow(HWND_MESSAGE);
+  g_state.window.store(HWND_MESSAGE, std::memory_order_relaxed);
   Check("remote plain W passes", !send('W', 0x11, 0x10));
   Check("remote plain W up passes", !send('W', 0x11, 0x90));
   Check("remote Alt down", send(VK_LMENU, 0x38, 0x30));
@@ -76,7 +79,59 @@ static void CheckRemoteInput() {
   Check("remote Alt+W posts exactly one jump", jumps == 1 && lastJump == 'W' - 'A');
   Check("remote release clears ownership", !OwnedEdgeMask() && !g_held_letters && !g_physical);
   Check("plain W after remote release passes", !send('W', 0x11, 0));
-  SetJumpWindow(nullptr);
+  g_state.window.store(nullptr, std::memory_order_relaxed);
+}
+
+// A snapshot being published or a failed jump post must fail open. The hook
+// still has to pair the releases of keys it already swallowed.
+static void CheckFailOpen() {
+  using namespace nova::keyhook;
+  const auto send = [](DWORD vk, DWORD scan, DWORD flags) {
+    KBDLLHOOKSTRUCT key{vk, scan, flags, 0, 0};
+    const bool up = (flags & LLKHF_UP) != 0;
+    const WPARAM msg = (flags & LLKHF_ALTDOWN) ? (up ? WM_SYSKEYUP : WM_SYSKEYDOWN)
+                                              : (up ? WM_KEYUP : WM_KEYDOWN);
+    return HookProc(HC_ACTION, msg, reinterpret_cast<LPARAM>(&key)) == 1;
+  };
+  const auto reset = [](bool armed) {
+    MakeState(g_state, armed, kAlt, 1, 1u << ('W' - 'A'));
+    g_state.window.store(armed ? HWND_MESSAGE : nullptr,
+                         std::memory_order_relaxed);
+    g_state.version.store(0, std::memory_order_relaxed);
+    g_owned_edges.store(0, std::memory_order_relaxed);
+    g_held_letters.store(0, std::memory_order_relaxed);
+    g_physical.store(0, std::memory_order_relaxed);
+  };
+
+  reset(true);
+  Check("fail-open: Alt down owned", send(VK_LMENU, 0x38, 0));
+  g_state.version.store(1, std::memory_order_relaxed);
+  Check("odd snapshot: owned Alt release still swallowed",
+        send(VK_LMENU, 0x38, LLKHF_UP));
+  Check("odd snapshot: released Alt edge cleared", !OwnedEdgeMask());
+  Check("odd snapshot: unowned key passes", !send('Z', 0x2c, 0));
+  g_state.version.store(0, std::memory_order_relaxed);
+
+  Check("snapshot test: fresh Alt down owned", send(VK_LMENU, 0x38, 0));
+  Check("snapshot test: W down posts jump", send('W', 0x11, 0));
+  Check("snapshot test: W held",
+        (g_held_letters.load(std::memory_order_relaxed) &
+         (1u << ('W' - 'A'))) != 0);
+  g_state.version.store(1, std::memory_order_relaxed);
+  Check("odd snapshot: owned W release still swallowed",
+        send('W', 0x11, LLKHF_UP));
+  Check("odd snapshot: released W cleared",
+        (g_held_letters.load(std::memory_order_relaxed) &
+         (1u << ('W' - 'A'))) == 0);
+  g_state.version.store(0, std::memory_order_relaxed);
+
+  reset(true);
+  Check("post test: Alt down owned", send(VK_LMENU, 0x38, 0));
+  failJumpPost = true;
+  Check("post failure: W passes through", !send('W', 0x11, 0));
+  Check("post failure: W not held", !g_held_letters);
+  failJumpPost = false;
+  reset(false);
 }
 
 int main() {
@@ -182,10 +237,11 @@ int main() {
   }
 
   CheckRemoteInput();
+  CheckFailOpen();
   if (g_failures == 0) {
     std::printf("PASS: key hook decision covers armed/unarmed, exact modifier match, "
                 "AltGr, scope 0/1, modifier edges owned by the hook, release "
-                "pairing, extra Ctrl+Alt rejection and left/right symmetry\n");
+                "pairing, extra Ctrl+Alt rejection, left/right symmetry and fail-open\n");
     return 0;
   }
   std::printf("FAILED: %d checks\n", g_failures);

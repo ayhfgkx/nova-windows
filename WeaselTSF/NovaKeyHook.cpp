@@ -19,6 +19,7 @@
 //      的逆序调用,重装一次才能抢回链首;对同一个 hook proc 重复 SetWindowsHookEx
 //      不会改变链位置,所以必须先卸再装。
 #include <cstdio>
+#include <mutex>
 
 namespace nova {
 namespace keyhook {
@@ -35,10 +36,12 @@ Snapshot g_state;
 HHOOK g_hook = nullptr;
 std::atomic<unsigned> g_seen{0};
 std::atomic<unsigned> g_swallowed{0};
-DWORD g_thread_id = 0;
-HANDLE g_thread = nullptr;
+std::atomic<DWORD> g_thread_id{0};
+std::atomic<HANDLE> g_thread{nullptr};
 HANDLE g_ready = nullptr;
-std::atomic<HWND> g_jump_window{nullptr};
+HMODULE g_hook_module = nullptr;
+std::mutex g_state_mutex;
+std::mutex g_thread_mutex;
 
 // 钩子自己维护的修饰键状态:异步键状态(GetAsyncKeyState)在钩子回调**之后**才
 // 更新,刚按下的修饰键在那里还看不出来。
@@ -99,6 +102,32 @@ void TrackModifier(unsigned vk, bool extended, bool keyUp) {
 
 std::atomic<bool> g_enabled{false};
 
+// Read one state/owner pair without ever waiting for the UI publisher. A
+// transition in progress is fail-open: the key continues down the hook chain.
+bool LoadSnapshot(Snapshot& snapshot) {
+  for (unsigned attempt = 0; attempt < 4; ++attempt) {
+    const unsigned before = g_state.version.load(std::memory_order_acquire);
+    if ((before & 1u) != 0)
+      continue;
+    snapshot.armed.store(g_state.armed.load(std::memory_order_relaxed),
+                         std::memory_order_relaxed);
+    snapshot.configured.store(
+        g_state.configured.load(std::memory_order_relaxed),
+        std::memory_order_relaxed);
+    snapshot.scope.store(g_state.scope.load(std::memory_order_relaxed),
+                          std::memory_order_relaxed);
+    snapshot.candidateMask.store(
+        g_state.candidateMask.load(std::memory_order_relaxed),
+        std::memory_order_relaxed);
+    snapshot.window.store(g_state.window.load(std::memory_order_relaxed),
+                          std::memory_order_relaxed);
+    const unsigned after = g_state.version.load(std::memory_order_acquire);
+    if (before == after && (after & 1u) == 0)
+      return true;
+  }
+  return false;
+}
+
 bool PriorityEnabled() {
   return g_enabled.load(std::memory_order_relaxed) &&
          g_state.armed.load(std::memory_order_relaxed);
@@ -155,21 +184,39 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   event.vk = key->vkCode;
   event.extended = (key->flags & LLKHF_EXTENDED) != 0;
   event.keyUp = (key->flags & LLKHF_UP) != 0;
-  event.repeat = event.vk >= 'A' && event.vk <= 'Z' &&
-                 (g_held_letters.load(std::memory_order_relaxed) &
-                  (1u << (event.vk - 'A'))) != 0;
   TrackModifier(event.vk, event.extended, event.keyUp);
   event.physical = g_physical.load(std::memory_order_relaxed);
 
+  Snapshot state;
+  if (!LoadSnapshot(state)) {
+    const unsigned group = GroupOfVk(event.vk);
+    if (event.keyUp && group != kNone &&
+        (g_owned_edges.fetch_and(~group, std::memory_order_relaxed) & group))
+      return 1;
+    if (event.keyUp && event.vk >= 'A' && event.vk <= 'Z') {
+      const unsigned bit = 1u << (event.vk - 'A');
+      if (g_held_letters.fetch_and(~bit, std::memory_order_relaxed) & bit)
+        return 1;
+    }
+    return CallNextHookEx(nullptr, code, wParam, lParam);
+  }
   const unsigned held = g_held_letters.load(std::memory_order_relaxed);
-  const Decision decision = Decide(event, g_state, held);
+  const Decision decision = Decide(event, state, held);
   // 回调里绝对不能做文件 I/O：低层钩子超过 LowLevelHooksTimeout（默认 300ms）
   // 会被系统静默摘掉，之后再也收不到按键。这里只累加计数，由线程循环择机落盘。
   g_seen.fetch_add(1, std::memory_order_relaxed);
-  if (decision.swallow)
-    g_swallowed.fetch_add(1, std::memory_order_relaxed);
   if (!decision.swallow)
     return CallNextHookEx(nullptr, code, wParam, lParam);
+  if (decision.chord) {
+    // The TSF context is owned by the UI thread. Do not swallow a letter if
+    // its owner window disappeared or could not accept the request.
+    const HWND window = state.window.load(std::memory_order_relaxed);
+    if (window == nullptr ||
+        !PostMessageW(window, kJumpMessage, static_cast<WPARAM>(decision.index),
+                      0))
+      return CallNextHookEx(nullptr, code, wParam, lParam);
+  }
+  g_swallowed.fetch_add(1, std::memory_order_relaxed);
 
   if (decision.edge) {
     // 修饰键边沿:吞掉它。对方看不到这个修饰键,就不会因为条件变化重装钩子,
@@ -191,13 +238,6 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
       g_held_letters.fetch_and(~bit, std::memory_order_relaxed);
     else
       g_held_letters.fetch_or(bit, std::memory_order_relaxed);
-    if (decision.chord) {
-      // 跳转要在 UI 线程做(TSF 的上下文只能在 UI 线程操作)。
-      const HWND window = g_jump_window.load(std::memory_order_relaxed);
-      if (window != nullptr)
-        PostMessageW(window, kJumpMessage, static_cast<WPARAM>(decision.index),
-                     0);
-    }
   }
   return 1;  // 吞掉:应用与其它全局钩子都收不到
 }
@@ -223,11 +263,29 @@ void InstallOnHookThread() {
     // 装不上时必须能在 trace 里看见:否则只能靠"按键没被吞"反推。
     nova::trace::Composition("hook_install_fail",
                              static_cast<unsigned>(GetLastError()), 0);
+    FreeLibrary(module);
     return;
   }
+  g_hook_module = module;
   g_hook = hook;
   Probe("hook_install_ok");
   nova::trace::Composition("hook_install_ok", 0, 0);
+}
+
+bool RemoveHookOnHookThread() {
+  if (g_hook != nullptr) {
+    if (!UnhookWindowsHookEx(g_hook)) {
+      nova::trace::Composition("hook_uninstall_fail",
+                               static_cast<unsigned>(GetLastError()), 0);
+      return false;
+    }
+    g_hook = nullptr;
+  }
+  if (g_hook_module != nullptr) {
+    FreeLibrary(g_hook_module);
+    g_hook_module = nullptr;
+  }
+  return true;
 }
 
 // 先卸再装:低层钩子按安装顺序的逆序调用,重装一次才能抢回链首;对同一个
@@ -235,19 +293,15 @@ void InstallOnHookThread() {
 void RearmOnHookThread() {
   if (!PriorityEnabled())
     return;
-  if (g_hook != nullptr) {
-    UnhookWindowsHookEx(g_hook);
-    g_hook = nullptr;
-  }
+  if (!RemoveHookOnHookThread())
+    return;
   g_held_letters.store(0, std::memory_order_relaxed);
   InstallOnHookThread();
 }
 
 void UninstallOnHookThread() {
-  if (g_hook != nullptr) {
-    UnhookWindowsHookEx(g_hook);
-    g_hook = nullptr;
-  }
+  if (!RemoveHookOnHookThread())
+    return;
   g_held_letters.store(0, std::memory_order_relaxed);
   g_physical.store(SeedPhysicalFromSystem(), std::memory_order_relaxed);
   g_owned_edges.store(0, std::memory_order_relaxed);
@@ -257,7 +311,7 @@ DWORD WINAPI HookThreadProc(LPVOID) {
   // 建立消息队列后才能 PostThreadMessage。
   MSG msg;
   PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
-  g_thread_id = GetCurrentThreadId();
+  g_thread_id.store(GetCurrentThreadId(), std::memory_order_release);
   Probe("hook_thread_start");
   if (g_ready != nullptr)
     SetEvent(g_ready);
@@ -301,9 +355,9 @@ DWORD WINAPI HookThreadProc(LPVOID) {
   }
 }
 
-void PostToHookThread(DWORD message) {
-  if (g_thread_id != 0)
-    PostThreadMessage(g_thread_id, message, 0, 0);
+bool PostToHookThread(DWORD message) {
+  const DWORD threadId = g_thread_id.load(std::memory_order_acquire);
+  return threadId != 0 && PostThreadMessage(threadId, message, 0, 0) != FALSE;
 }
 
 // 定时重装:一个独立线程按周期给钩子线程发消息(不依赖窗口定时器)。
@@ -399,61 +453,98 @@ bool OwnedEdgeExtended() {
   return g_owned_edge_extended.load(std::memory_order_relaxed) != 0;
 }
 
-bool Start() {
-  if (g_thread != nullptr)
-    return true;
-  g_ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-  if (g_ready == nullptr)
-    return false;
-  g_thread = CreateThread(nullptr, 0, HookThreadProc, nullptr, 0, nullptr);
-  if (g_thread == nullptr) {
-    CloseHandle(g_ready);
-    g_ready = nullptr;
-    return false;
-  }
-  WaitForSingleObject(g_ready, 5000);
-  return true;
-}
-
-void Stop() {
-  if (g_thread == nullptr)
-    return;
-  Probe("hook_thread_stop");
-  PostToHookThread(kMsgQuit);
-  WaitForSingleObject(g_thread, 5000);
-  CloseHandle(g_thread);
-  g_thread = nullptr;
+void CloseStoppedThread() {
+  const HANDLE thread = g_thread.load(std::memory_order_acquire);
+  CloseHandle(thread);
+  g_thread.store(nullptr, std::memory_order_release);
   if (g_ready != nullptr) {
     CloseHandle(g_ready);
     g_ready = nullptr;
   }
-  g_thread_id = 0;
+  g_thread_id.store(0, std::memory_order_release);
 }
 
-void UpdateArmed(bool armed,
+bool Start() {
+  std::lock_guard<std::mutex> lock(g_thread_mutex);
+  const HANDLE current = g_thread.load(std::memory_order_acquire);
+  if (current != nullptr) {
+    const DWORD status = WaitForSingleObject(current, 0);
+    if (status == WAIT_TIMEOUT)
+      return g_ready != nullptr &&
+             WaitForSingleObject(g_ready, 0) == WAIT_OBJECT_0;
+    if (status != WAIT_OBJECT_0)
+      return false;
+    CloseStoppedThread();
+  }
+  g_ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (g_ready == nullptr)
+    return false;
+  g_thread.store(CreateThread(nullptr, 0, HookThreadProc, nullptr, 0, nullptr),
+                 std::memory_order_release);
+  if (g_thread.load(std::memory_order_acquire) == nullptr) {
+    CloseHandle(g_ready);
+    g_ready = nullptr;
+    return false;
+  }
+  if (WaitForSingleObject(g_ready, 5000) == WAIT_OBJECT_0)
+    return true;
+  if (PostToHookThread(kMsgQuit) &&
+      WaitForSingleObject(g_thread.load(std::memory_order_acquire), 5000) ==
+          WAIT_OBJECT_0)
+    CloseStoppedThread();
+  return false;
+}
+
+void Stop() {
+  std::lock_guard<std::mutex> lock(g_thread_mutex);
+  const HANDLE current = g_thread.load(std::memory_order_acquire);
+  if (current == nullptr)
+    return;
+  Probe("hook_thread_stop");
+  const bool posted = PostToHookThread(kMsgQuit);
+  if (WaitForSingleObject(current, 5000) != WAIT_OBJECT_0) {
+    Probe(posted ? "hook_thread_stop_timeout" : "hook_thread_stop_post_fail");
+    return;
+  }
+  CloseStoppedThread();
+}
+
+bool UpdateArmed(HWND window,
+                 bool armed,
                  unsigned configuredModifier,
                  unsigned scope,
                  unsigned candidateMask,
                  bool enabled) {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
+  const HWND owner = g_state.window.load(std::memory_order_acquire);
+  const bool ownerArmed = g_state.armed.load(std::memory_order_acquire);
+  armed = armed && enabled && window != nullptr;
+  // An active owner cannot be replaced by another TSF instance. A release from
+  // a non-owner is ignored for the same reason.
+  if (owner != nullptr && owner != window && (ownerArmed || !armed))
+    return false;
+  // The owner window is released together with the armed state: a destroyed
+  // window must never stay the jump target.
+  const HWND nextWindow = armed ? window : nullptr;
+  g_state.version.fetch_add(1, std::memory_order_acq_rel);
   g_enabled.store(enabled, std::memory_order_relaxed);
-  armed = armed && enabled;
+  g_state.window.store(nextWindow, std::memory_order_relaxed);
   g_state.configured.store(configuredModifier, std::memory_order_relaxed);
   g_state.scope.store(scope, std::memory_order_relaxed);
   g_state.candidateMask.store(candidateMask, std::memory_order_relaxed);
   g_state.armed.store(armed, std::memory_order_relaxed);
+  g_state.version.fetch_add(1, std::memory_order_release);
   if (armed) {
-    if (g_thread == nullptr)
-      Start();
-    PostToHookThread(kMsgInstall);
-  } else {
-    PostToHookThread(kMsgUninstall);
+    if (!Start())
+      return false;
+    return PostToHookThread(kMsgInstall);
   }
+  return g_thread.load(std::memory_order_acquire) == nullptr ||
+         PostToHookThread(kMsgUninstall);
 }
 
 void OnModifierPressed(unsigned modifierGroup) {
-  if (!PriorityEnabled())
-    return;
-  if (g_thread == nullptr && !Start())
+  if (!PriorityEnabled() || !Start())
     return;
   // 刚按下的修饰键在异步键状态里还看不出来(钩子回调先于状态更新),这里补上。
   if (modifierGroup != kNone)
@@ -461,10 +552,6 @@ void OnModifierPressed(unsigned modifierGroup) {
   else
     g_physical.store(SeedPhysicalFromSystem(), std::memory_order_relaxed);
   PostToHookThread(kMsgRearm);
-}
-
-void SetJumpWindow(HWND hwnd) {
-  g_jump_window.store(hwnd, std::memory_order_relaxed);
 }
 
 }  // namespace keyhook
