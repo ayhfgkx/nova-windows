@@ -97,6 +97,7 @@ class WeaselTSF {
   void _UpdateComposition(ITfContext*,bool){if(updateRevokes){_novaLetterJumpCandidates={};authorizedState=false;}}
   void _ProcessKeyEvent(WPARAM key,LPARAM,BOOL* eaten){++calls;*eaten=m_client.ProcessKeyEvent(weasel::KeyEvent(static_cast<unsigned>(key-'A'+'a'),configuredModifier==1?4:configuredModifier==2?8:12));}
   const std::array<bool,26>& _LetterJumpLetters() const;
+  bool _NovaReplayLetter(unsigned key);
   bool _DispatchLetterJump(ITfContext*,WPARAM,LPARAM,const char*);
   bool _RouteLetterJumpKey(ITfContext*,WPARAM,LPARAM,BOOL*,bool);
   STDMETHODIMP OnTestKeyDown(ITfContext*,WPARAM,LPARAM,BOOL*);
@@ -539,6 +540,24 @@ int main(){
   rejected.m_client.accepted=false;
   hostDown(rejected,ctx,'W',down(0x11),false);
   check(rejected.appKeys==1&&rejected.m_client.calls==1,"ordinary navigation rejection does not claim the key");
+  for (bool owned : {false,true}) {
+    WeaselTSF preserved;
+    preserved.physicalModifiers=1;
+    preserved._novaLetterJumpCandidates[22]=true;
+    preserved._novaLetterJumpOwned[0][22]=true;
+    preserved.m_client.accepted=false;
+    BOOL consumed=FALSE;
+    if (owned) preserved.OnTestKeyDown(&ctx,VK_CONTROL,down(0x1d),&consumed);
+    preserved.OnPreservedKey(&ctx,LetterJumpGuid(0,22),&consumed);
+    check(preserved.m_client.calls==1,"Preserved-first rejection dispatches once");
+    if (!owned) {
+      check(!consumed&&!preserved._novaLetterJumpDispatch.held(22)&&preserved.chords.empty(),"Preserved-first rejection leaves the shortcut to the application");
+    } else {
+      check(consumed&&preserved.chords.size()==1&&preserved.chords[0].size()==4,"Preserved-first rejection replays a swallowed modifier and letter");
+      hostDown(preserved,ctx,'W',down(0x11),false);
+      check(preserved.m_client.calls==1&&preserved.chords.size()==1,"Preserved-first replay is not repeated by Test or Real");
+    }
+  }
   WeaselTSF replayRejected;
   replayRejected.physicalModifiers=1;
   replayRejected._novaLetterJumpCandidates[22]=true;
@@ -566,7 +585,7 @@ def main():
     ap.add_argument("--baseline-only",action="store_true",help="compile and execute baseline scenarios without mutation executables")
     args=ap.parse_args()
     source=SOURCE.read_text(encoding="utf-8-sig");policy=POLICY.read_text(encoding="utf-8")
-    names=("_RouteLetterJumpKey","_DispatchLetterJump","_NovaNoteHookOwnedEdge","OnTestKeyDown","OnKeyDown","OnTestKeyUp","OnKeyUp","OnPreservedKey")
+    names=("_RouteLetterJumpKey","_NovaReplayLetter","_DispatchLetterJump","_NovaNoteHookOwnedEdge","OnTestKeyDown","OnKeyDown","OnTestKeyUp","OnKeyUp","OnPreservedKey")
     methods=extract(source,"_LetterJumpLetters",prefix=r"const std::array<bool, 26>& WeaselTSF::")+"\n\n"+"\n\n".join(extract(source,n) for n in names);guid=extract(source,"LetterJumpGuid",prefix=r"GUID ")
     code=HARNESS.replace("// @POLICY@",policy).replace("// @GUID@",guid).replace("// @METHODS@",methods)
     mutants={

@@ -22,6 +22,7 @@ BUILD = ROOT / "build/letter-jump-trace"
 
 METHODS = {
     "_RouteLetterJumpKey": r"bool WeaselTSF::",
+    "_NovaReplayLetter": r"bool WeaselTSF::",
     "_DispatchLetterJump": r"bool WeaselTSF::",
     "_LetterJumpLetters": r"const std::array<bool, 26>& WeaselTSF::",
     "_LetterJumpAuthorized": r"bool WeaselTSF::",

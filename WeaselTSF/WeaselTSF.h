@@ -229,6 +229,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _UninitPreservedKey();
   void _RefreshLetterJumpPreservedKeys();
   const std::array<bool, 26>& _LetterJumpLetters() const;
+  bool _NovaReplayLetter(unsigned key);
   bool _DispatchLetterJump(ITfContext* pContext,
                            WPARAM key,
                            LPARAM keyInfo,

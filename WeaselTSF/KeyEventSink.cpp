@@ -439,22 +439,23 @@ LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
   return DefWindowProcW(hwnd, message, wParam, lParam);
 }
 
+// 保留键和钩子回调都可能先于 Test 到达。只补发有修饰键的完整组合。
+bool WeaselTSF::_NovaReplayLetter(unsigned key) {
+  _NovaNoteHookOwnedEdge();
+  if (!_novaReinject.OwnsAnyEdge())
+    return false;
+  const auto events = _novaReinject.BuildChord(key, false);
+  _novaReinject.ExpectSent(events, GetTickCount64());
+  _NovaSendChord(events);
+  return true;
+}
+
 // 最高优先级模式:钩子吞掉了字母之后,由 UI 线程执行跳转(与普通按键路径
 // 同一线程)。
 void WeaselTSF::_NovaLetterJumpChord(int letterIndex) {
   if (letterIndex < 0 || letterIndex > 25)
     return;
-  const WPARAM key = static_cast<WPARAM>('A' + letterIndex);
-  const auto replay = [&]() {
-    _NovaNoteHookOwnedEdge();
-    const std::vector<nova::tsf::LetterJumpChordEvent> events =
-        _novaReinject.BuildChord(static_cast<unsigned>(key), false);
-    if (events.empty())
-      return;
-    const ULONGLONG now = GetTickCount64();
-    _novaReinject.ExpectSent(events, now);
-    _NovaSendChord(events);
-  };
+  const unsigned key = static_cast<unsigned>('A' + letterIndex);
   com_ptr<ITfContext> context = _novaLetterJumpContext;
   const bool hasContext = context != nullptr;
   const bool authorized = hasContext && _LetterJumpAuthorized(context);
@@ -466,16 +467,14 @@ void WeaselTSF::_NovaLetterJumpChord(int letterIndex) {
     if (inSet) satisfied |= 1u << 2;
     nova::trace::JumpBlock(satisfied, _novaKeyCapture.tsfModifier(),
                            nova::trace::LetterSetSize(_LetterJumpLetters()));
-    replay();
+    _NovaReplayLetter(key);
     return;
   }
   const LPARAM keyInfo = static_cast<LPARAM>(MapVirtualKeyW(
                              static_cast<UINT>(key), MAPVK_VK_TO_VSC))
                          << 16;
-  if (_DispatchLetterJump(context, key, keyInfo, "Hook"))
-    return;
-  // The low-level hook already consumed the physical chord.
-  replay();
+  if (!_DispatchLetterJump(context, key, keyInfo, "Hook"))
+    _NovaReplayLetter(key);
 }
 
 // Nova 武装状态：输入法侧有候选框且定位可用。
@@ -1218,10 +1217,15 @@ STDMETHODIMP WeaselTSF::OnPreservedKey(ITfContext* pContext,
         const LPARAM keyInfo =
             static_cast<LPARAM>(MapVirtualKeyW('A' + letter, MAPVK_VK_TO_VSC))
             << 16;
-        _DispatchLetterJump(pContext, 'A' + letter, keyInfo, "Preserved");
+        if (!_DispatchLetterJump(pContext, 'A' + letter, keyInfo, "Preserved")) {
+          *pfEaten = _NovaReplayLetter('A' + letter);
+          // 补发后保留这次按下，后续 Test/Real 不能再次派发。
+          if (!*pfEaten)
+            _novaLetterJumpDispatch.release(letter);
+        }
       }
-      nova::trace::Preserved(static_cast<int>(group), authorized, true,
-                             dispatched);
+      nova::trace::Preserved(static_cast<int>(group), authorized,
+                             *pfEaten != FALSE, dispatched);
       return S_OK;
     }
   }

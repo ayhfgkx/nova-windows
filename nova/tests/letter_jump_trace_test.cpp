@@ -190,6 +190,7 @@ class WeaselTSF {
   bool _LetterJumpArmed();
   bool _RouteLetterJumpKey(ITfContext* pContext, WPARAM wParam, LPARAM lParam,
                            BOOL* pfEaten, bool realEvent);
+  bool _NovaReplayLetter(unsigned key);
   bool _DispatchLetterJump(ITfContext* pContext, WPARAM key, LPARAM keyInfo,
                            const char* tracePhase);
   void _RefreshLetterJumpPreservedKeys();

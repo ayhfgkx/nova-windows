@@ -147,6 +147,7 @@ class WeaselTSF {
   void _RefreshLetterJumpPreservedKeys();
   const std::array<bool,26>& _LetterJumpLetters() const;
   bool _RouteLetterJumpKey(ITfContext*, WPARAM, LPARAM, BOOL*, bool);
+  bool _NovaReplayLetter(unsigned key);
   bool _DispatchLetterJump(ITfContext*, WPARAM, LPARAM, const char*);
   void _UpdateComposition(com_ptr<ITfContext> pContext, bool keyboardInput=false);
   STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL*);
@@ -405,7 +406,7 @@ def main():
     for stub in ("run_letter_jump_tsf_test.py","letter_jump_trace_test.cpp"):
         assert hook_state_fields((ROOT/"nova/tests" / stub).read_text(encoding="utf-8-sig"))==production,stub
     assert hook_state_fields(HARNESS)==production,"boundary stub"
-    names=("_LetterJumpPhysicalModifiers","_LetterJumpAuthorized","_LetterJumpArmed","_RefreshLetterJumpPreservedKeys","_InitPreservedKey","_UninitPreservedKey","_DispatchLetterJump","_RouteLetterJumpKey","OnPreservedKey")
+    names=("_LetterJumpPhysicalModifiers","_LetterJumpAuthorized","_LetterJumpArmed","_RefreshLetterJumpPreservedKeys","_InitPreservedKey","_UninitPreservedKey","_NovaReplayLetter","_DispatchLetterJump","_RouteLetterJumpKey","OnPreservedKey")
     methods="\n\n".join(extract(source,n) for n in names)
     methods+="\n\n"+extract(source,"_LetterJumpLetters",prefix=r"const std::array<bool, 26>& WeaselTSF::")
     methods+="\n\n"+extract(COMPOSITION.read_text(encoding="utf-8-sig"),"_UpdateComposition")
