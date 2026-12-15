@@ -62,6 +62,9 @@ Var RadioSogou
 Var RadioQuanpin
 Var RadioKeep
 Var OldRoot
+Var SetupExit
+Var DeployExit
+Var FinishText
 
 !define MUI_WELCOMEPAGE_TITLE "安装 Nova 星语 ${NOVA_VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "Nova 星语是整句输入法，用一个小型语言模型从整句上下文里挑字。$\r$\n$\r$\n安装需要约 300 MB 空间。Nova 星语和小狼毫互不影响，可以同时装。从旧版 Nova 升级时，学到的词和设置会自动带过来。"
@@ -70,7 +73,7 @@ Var OldRoot
 Page custom LayoutPage LayoutLeave
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Nova 星语装好了"
-!define MUI_FINISHPAGE_TEXT "在任务栏输入法列表里选「Nova 星语」就能用。$\r$\n$\r$\n覆盖升级后建议注销重登，让已打开的程序加载新版。"
+!define MUI_FINISHPAGE_TEXT "$FinishText"
 !define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\data\help.html"
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "打开使用说明"
 !define MUI_FINISHPAGE_RUN
@@ -366,14 +369,24 @@ Section "Nova"
   File "WeaselLanguageProfile.ps1"
   !insertmacro SafeFile "rime.dll"
   !insertmacro SafeFile "rime_deployer.exe"  ; 设置窗口换辅助码时用它在本机编译词库
+  !insertmacro SafeFile "ggml.dll"
+  !insertmacro SafeFile "ggml-base.dll"
+  Delete "$INSTDIR\ggml-cpu-*.dll"
+  File /nonfatal "ggml-cpu-*.dll"
   Delete "$INSTDIR\WinSparkle.dll"  ; 1.0.2 起不再自动更新
 
   SetOutPath $INSTDIR\data
   File /r "nova-data\*.*"
 
   SetOutPath $INSTDIR
-  ; /s：注册成简体中文输入法，不弹选项窗口。
-  ExecWait '"$INSTDIR\WeaselSetup.exe" /s'
+  ; /s：注册成简体中文输入法，不弹选项窗口。记录退出码以便在完成页提示异常。
+  StrCpy $SetupExit "0"
+  ExecWait '"$INSTDIR\WeaselSetup.exe" /s' $SetupExit
+  ${If} $SetupExit == 2
+    DetailPrint "提示：未能自动把 Nova 星语加入系统输入法列表（常见于精简版 Windows），稍后可在系统设置中手动添加。"
+  ${ElseIf} $SetupExit != 0
+    DetailPrint "警告：注册输入法返回错误码 $SetupExit，请查看 %TEMP%\Nova\nova_setup.log。"
+  ${EndIf}
 
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayName" "Nova 星语输入法"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayIcon" '"$INSTDIR\NovaServer.exe"'
@@ -395,7 +408,20 @@ Section "Nova"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 
   DetailPrint "准备方案（第一次约半分钟；用别的辅助码时约一分钟）……"
-  ExecWait '"$INSTDIR\WeaselDeployer.exe" /deploy'
+  StrCpy $DeployExit "0"
+  ExecWait '"$INSTDIR\WeaselDeployer.exe" /deploy' $DeployExit
+  ${If} $DeployExit != 0
+    DetailPrint "警告：方案初始化返回错误码 $DeployExit，请查看 %TEMP%\Nova 日志。"
+  ${EndIf}
+
+  StrCpy $FinishText "在任务栏输入法列表里选「Nova 星语」就能用。$\r$\n$\r$\n覆盖升级后建议注销重登，让已打开的程序加载新版。"
+  ${If} $SetupExit == 2
+    StrCpy $FinishText "Nova 星语文件已安装，但未能自动加入系统输入法列表（常见于精简版系统）。$\r$\n$\r$\n请打开「Windows 设置 → 时间和语言 → 语言和区域 → 中文 → 选项 → 添加键盘」，手动勾选「Nova 星语」。"
+  ${ElseIf} $SetupExit != 0
+    StrCpy $FinishText "警告：输入法注册未完全成功（错误码 $SetupExit），可能无法切换或打字。$\r$\n$\r$\n请以管理员身份重试，或导出 %TEMP%\Nova\nova_setup.log 反馈排查。"
+  ${ElseIf} $DeployExit != 0
+    StrCpy $FinishText "警告：方案初始化未完成（错误码 $DeployExit），可能导致无候选词。$\r$\n$\r$\n请检查显卡/系统组件或导出 %TEMP%\Nova 日志反馈排查。"
+  ${EndIf}
 
   SetRegView 64
   WriteRegStr HKLM "${RUN_KEY}" "NovaServer" "$INSTDIR\NovaServer.exe"

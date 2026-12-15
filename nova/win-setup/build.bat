@@ -13,7 +13,7 @@ if not defined NOVA_APP_VERSION (
   if defined NOVA_VI_VERSION (
     set "NOVA_APP_VERSION=%NOVA_VI_VERSION%"
   ) else (
-    if defined NOVA_VERSION (set "NOVA_APP_VERSION=%NOVA_VERSION%") else (set "NOVA_APP_VERSION=1.0.6.1")
+    if defined NOVA_VERSION (set "NOVA_APP_VERSION=%NOVA_VERSION%") else (set "NOVA_APP_VERSION=1.0.6.2")
   )
 )
 set "R=%NOVA_ROOT%"
@@ -24,10 +24,16 @@ set "W=%R%\nova-windows"
 set "M=%R%\nova-macos"
 call :find_vs || exit /b 1
 
+echo [build] == ggml dynamic backends
+if not exist "%R%\ggml-install\bin\ggml.dll" call :ggml || goto fail
+if not exist "%R%\ggml-install\bin\ggml.dll" goto fail
+
 echo [build] == rime.dll
 if not exist "%LR%\plugins\nova-lm" mkdir "%LR%\plugins\nova-lm"
 copy /y "%M%\nova-lm\nova_lm.cc" "%LR%\plugins\nova-lm\" >nul || goto fail
 copy /y "%M%\nova-lm\tree_lm.h" "%LR%\plugins\nova-lm\" >nul || goto fail
+copy /y "%M%\nova-lm\tree_lm_iface.h" "%LR%\plugins\nova-lm\" >nul || goto fail
+copy /y "%M%\nova-lm\beam_policy.h" "%LR%\plugins\nova-lm\" >nul || goto fail
 copy /y "%M%\nova-lm\mixed_tokenizer.h" "%LR%\plugins\nova-lm\" >nul || goto fail
 copy /y "%M%\nova-lm\nova_context_helpers.h" "%LR%\plugins\nova-lm\" >nul || goto fail
 copy /y "%M%\nova-lm\build-win.cmake" "%LR%\plugins\nova-lm\CMakeLists.txt" >nul || goto fail
@@ -48,6 +54,10 @@ copy /y "%LR%\dist\include\rime_*.h" "%W%\include\" >nul || goto fail
 copy /y "%LR%\dist\lib\rime.lib" "%W%\lib64\" >nul || goto fail
 copy /y "%LR%\dist\lib\rime.dll" "%W%\output\" >nul || goto fail
 if exist "%LR%\dist\bin\rime_deployer.exe" copy /y "%LR%\dist\bin\rime_deployer.exe" "%W%\output\" >nul || goto fail
+del /f /q "%W%\output\ggml*.dll" >nul 2>&1
+copy /y "%R%\ggml-install\bin\ggml.dll" "%W%\output\" >nul || goto fail
+copy /y "%R%\ggml-install\bin\ggml-base.dll" "%W%\output\" >nul || goto fail
+copy /y "%R%\ggml-install\bin\ggml-cpu-*.dll" "%W%\output\" >nul || goto fail
 rem Build Tools has no MFC; the .rc files only need afxres.h for winres.h, so use a stub
 copy /y "%~dp0inc\afxres.h" "%W%\include\afxres.h" >nul || goto fail
 call :weasel64 || goto fail
@@ -55,9 +65,10 @@ call :weasel64 || goto fail
 echo [build] == weasel Win32
 call :weasel32 || goto fail
 
-for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe rime.dll) do (
+for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe rime.dll ggml.dll ggml-base.dll) do (
   if not exist "%W%\output\%%f" (echo [build] missing output\%%f & goto fail)
 )
+if not exist "%W%\output\ggml-cpu-*.dll" (echo [build] missing output\ggml-cpu-*.dll & goto fail)
 echo [build] BUILD_OK
 exit /b 0
 
@@ -78,6 +89,18 @@ if not defined VSDIR (echo [build] VS C++ tools not found. & exit /b 1)
 set "VCVARS=%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat"
 set "CMAKEBIN=%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
 set "NINJABIN=%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+exit /b 0
+
+:ggml
+setlocal
+call "%VCVARS%" x64 >nul || exit /b 1
+set "PATH=%CMAKEBIN%;%NINJABIN%;%PATH%"
+if exist "%R%\src\ggml\build" rmdir /s /q "%R%\src\ggml\build"
+if exist "%R%\ggml-install" rmdir /s /q "%R%\ggml-install"
+cmake -S "%R%\src\ggml" -B "%R%\src\ggml\build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CPU_REPACK=ON -DGGML_LLAMAFILE=ON -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=%R:\=/%/ggml-install" > "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
+cmake --build "%R%\src\ggml\build" -j 8 >> "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
+cmake --install "%R%\src\ggml\build" >> "%R%\ggml.log" 2>&1 || exit /b 1
+endlocal
 exit /b 0
 
 :librime

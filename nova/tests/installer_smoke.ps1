@@ -106,7 +106,9 @@ try {
     $nativeRows = @($sources.native_binaries)
     if (@($dataRows | Where-Object { $_.path -match '^plugins[\\/]keymap-letter-cursor([\\/]|$)' }).Count) { throw 'Host manifest must not bundle the independently installed letter-cursor plugin.' }
     if ($dataRows.Count -eq 0) { throw 'Build sources has no data_files.' }
-    $expectedBinaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
+    $cpuBackends = @(Get-ChildItem -LiteralPath "$repo/output" -Filter 'ggml-cpu-*.dll' -File -Name | Sort-Object)
+    if (!$cpuBackends.Count) { throw 'Missing ggml CPU backends' }
+    $expectedBinaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe', 'ggml.dll', 'ggml-base.dll') + $cpuBackends
     if (@(Compare-Object $expectedBinaries @($nativeRows | ForEach-Object { $_.path })).Count -ne 0) {
         throw "Build sources native_binaries does not match the $($expectedBinaries.Count) required binaries."
     }

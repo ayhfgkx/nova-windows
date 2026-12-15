@@ -152,7 +152,8 @@ void FontSettingDialog::InitCtrlRects() {
 UINT FontSettingDialog::GetWindowDpi() {
   HMONITOR hMonitor = MonitorFromWindow(hDlg_, MONITOR_DEFAULTTONEAREST);
   UINT dpiX = 96, dpiY = 96;
-  if (SUCCEEDED(GetDpiForMonitor(hMonitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) {
+  if (SUCCEEDED(nova_win::GetDpiForMonitorCompat(hMonitor, MDT_EFFECTIVE_DPI,
+                                                 &dpiX, &dpiY))) {
     if (dpiX == 0)
       dpiX = 96;
     return dpiX;

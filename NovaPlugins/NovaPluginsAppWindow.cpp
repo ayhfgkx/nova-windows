@@ -443,7 +443,7 @@ int measure_text_height(HDC dc, HFONT font, const std::wstring& text, int width)
   DrawTextW(dc, text.c_str(), -1, &rc,
             DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
   SelectObject(dc, old);
-  return (rc.bottom - rc.top) + g->px(2);
+  return (rc.bottom - rc.top) + g->px(6);
 }
 
 void layout();
@@ -587,12 +587,12 @@ void layout() {
   const int imp_w = g->px(112);
   const int right_btns_w = update_all_w + update_all_gap + refresh_w +
                            g->px(6) + src_w + g->px(6) + imp_w;
-  const int right_btns_x = cw - m - right_btns_w;
+  const int right_btns_x = (std::max)(tx + g->px(80) + gap, cw - m - right_btns_w);
 
-  const int search_w = (std::max)(g->px(110), right_btns_x - gap - tx);
+  const int search_w = (std::max)(g->px(80), right_btns_x - gap - tx);
   move_ctrl(g->search_edit, tx, top_pad_y + g->px(2), search_w, top_h - g->px(4));
 
-  int bx = tx + search_w + gap;
+  int bx = right_btns_x;
   if (g->update_all_btn && g->update_all_visible) {
     move_ctrl(g->update_all_btn, bx, top_pad_y, update_all_w, top_h);
     bx += update_all_w + update_all_gap;
@@ -657,7 +657,7 @@ void layout() {
   }
 
   if (!g->desc_text.empty()) {
-    const int dh = (std::min)(g->px(54), measure_text_height(dc, g->font, g->desc_text, right_w));
+    const int dh = (std::min)(g->px(120), measure_text_height(dc, g->font, g->desc_text, right_w));
     move_ctrl(g->desc_lbl, right_x, y, right_w, dh);
     ShowWindow(g->desc_lbl, SW_SHOW);
     y += dh + g->px(8);
@@ -666,7 +666,7 @@ void layout() {
   }
 
   if (!g->meta_text.empty()) {
-    const int mh = (std::min)(g->px(96), measure_text_height(dc, g->small_font, g->meta_text, right_w));
+    const int mh = (std::min)(g->px(180), measure_text_height(dc, g->small_font, g->meta_text, right_w));
     move_ctrl(g->meta_lbl, right_x, y, right_w, mh);
     ShowWindow(g->meta_lbl, SW_SHOW);
     y += mh + g->px(8);
@@ -675,7 +675,7 @@ void layout() {
   }
 
   if (!g->problems_text.empty()) {
-    const int ph = (std::min)(g->px(76), measure_text_height(dc, g->small_font, g->problems_text, right_w));
+    const int ph = (std::min)(g->px(140), measure_text_height(dc, g->small_font, g->problems_text, right_w));
     move_ctrl(g->problems_lbl, right_x, y, right_w, ph);
     ShowWindow(g->problems_lbl, SW_SHOW);
     y += ph + g->px(8);
@@ -683,13 +683,17 @@ void layout() {
     ShowWindow(g->problems_lbl, SW_HIDE);
   }
 
-  // 操作按钮行（根据可见按钮自适应排布）
+  // 操作按钮行（根据可见按钮自适应排布，超出宽度自动折行）
   int ax = right_x;
   const int btn_h = g->px(30);
   const int bgap = g->px(8);
   auto place_if_visible = [&](HWND btn, int w_dip) {
     if (btn && IsWindowVisible(btn)) {
       const int bw = g->px(w_dip);
+      if (ax > right_x && ax + bw > right_x + right_w) {
+        ax = right_x;
+        y += btn_h + g->px(6);
+      }
       move_ctrl(btn, ax, y, bw, btn_h);
       ax += bw + bgap;
     }
@@ -707,32 +711,48 @@ void layout() {
     move_ctrl(g->settings_hdr, right_x, y, right_w, hdr_h);
     ShowWindow(g->settings_hdr, SW_SHOW);
     y += hdr_h + g->px(6);
+    auto measure_lbl_w = [&](HWND lbl, int min_dip) {
+      int w_px = g->px(min_dip);
+      if (lbl) {
+        const int len = GetWindowTextLengthW(lbl);
+        if (len > 0) {
+          std::wstring txt(static_cast<size_t>(len) + 1, L'\0');
+          GetWindowTextW(lbl, txt.data(), len + 1);
+          HGDIOBJ old_f = SelectObject(dc, g->font);
+          SIZE sz = {};
+          GetTextExtentPoint32W(dc, txt.c_str(), len, &sz);
+          SelectObject(dc, old_f);
+          w_px = (std::max)(w_px, static_cast<int>(sz.cx) + g->px(8));
+        }
+      }
+      return (std::min)(w_px, (std::max)(g->px(min_dip), right_w / 2));
+    };
     for (auto& sc : g->setting_ctrls) {
       if (sc.spec.type == "bool") {
-        const int cb_h = g->px(22);
+        const int cb_h = g->px(24);
         move_ctrl(sc.control, right_x, y, right_w, cb_h);
-        y += cb_h + g->px(3);
+        y += cb_h + g->px(4);
       } else if (sc.spec.type == "slider") {
-        const int row_h = g->px(24);
-        const int lbl_w = g->px(112);
+        const int row_h = g->px(26);
+        const int lbl_w = measure_lbl_w(sc.label, 112);
         const int val_w = g->px(68);
         const int tb_w = (std::max)(g->px(80), right_w - lbl_w - val_w - g->px(12));
-        move_ctrl(sc.label, right_x, y + g->px(3), lbl_w, g->px(20));
+        move_ctrl(sc.label, right_x, y + g->px(3), lbl_w, g->px(22));
         move_ctrl(sc.control, right_x + lbl_w + g->px(6), y, tb_w, row_h);
-        move_ctrl(sc.value_lbl, right_x + lbl_w + g->px(6) + tb_w + g->px(6), y + g->px(3), val_w, g->px(20));
-        y += row_h + g->px(3);
+        move_ctrl(sc.value_lbl, right_x + lbl_w + g->px(6) + tb_w + g->px(6), y + g->px(3), val_w, g->px(22));
+        y += row_h + g->px(4);
       } else if (sc.spec.type == "select") {
-        const int row_h = g->px(24);
-        const int lbl_w = g->px(120);
+        const int row_h = g->px(26);
+        const int lbl_w = measure_lbl_w(sc.label, 120);
         const int cb_w = (std::min)(g->px(240), (std::max)(g->px(100), right_w - lbl_w - g->px(8)));
-        move_ctrl(sc.label, right_x, y + g->px(3), lbl_w, g->px(20));
+        move_ctrl(sc.label, right_x, y + g->px(3), lbl_w, g->px(22));
         SetWindowPos(sc.control, NULL, right_x + right_w - cb_w, y, cb_w, g->px(180),
                      SWP_NOZORDER | SWP_NOACTIVATE);
         y += row_h + g->px(5);
       }
       if (sc.hint_lbl) {
         const std::wstring htxt = w(sc.spec.hint);
-        const int hh = (std::min)(g->px(40), measure_text_height(dc, g->small_font, htxt, right_w - g->px(16)));
+        const int hh = (std::min)(g->px(84), measure_text_height(dc, g->small_font, htxt, right_w - g->px(16)));
         move_ctrl(sc.hint_lbl, right_x + g->px(16), y, right_w - g->px(16), hh);
         y += hh + g->px(4);
       }
@@ -2411,9 +2431,9 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (g && mis && mis->CtlID == IDC_LIST) {
         const size_t idx = static_cast<size_t>(mis->itemID);
         if (idx < g->rows.size() && g->rows[idx].kind == ListRow::Kind::kHeader) {
-          mis->itemHeight = g->px(28);
+          mis->itemHeight = g->px(30);
         } else {
-          mis->itemHeight = g->px(54);
+          mis->itemHeight = g->px(58);
         }
         return TRUE;
       }
@@ -2444,7 +2464,7 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GETMINMAXINFO: {
       if (g) {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lp);
-        RECT r = {0, 0, g->px(840), g->px(540)};
+        RECT r = {0, 0, g->px(920), g->px(580)};
         AdjustWindowRectEx(&r, WS_OVERLAPPEDWINDOW, FALSE, 0);
         mmi->ptMinTrackSize.x = r.right - r.left;
         mmi->ptMinTrackSize.y = r.bottom - r.top;
@@ -2821,13 +2841,27 @@ int RunApp(const std::wstring& initial_import_path) {
   }
   recreate_fonts(g->dpi);
 
-  RECT r = {0, 0, g->px(980), g->px(650)};
+  RECT r = {0, 0, g->px(1020), g->px(680)};
   const DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
   AdjustWindowRectEx(&r, style, FALSE, 0);
   g->hwnd = CreateWindowExW(0, kWindowClass, L"Nova 插件中心", style,
                             CW_USEDEFAULT, CW_USEDEFAULT,
                             r.right - r.left, r.bottom - r.top,
                             NULL, NULL, inst, NULL);
+  if (g->hwnd) {
+    using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+    auto getDpi = reinterpret_cast<GetDpiForWindowFn>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+    const int win_dpi = getDpi ? static_cast<int>(getDpi(g->hwnd)) : g->dpi;
+    if (win_dpi > 0 && win_dpi != g->dpi) {
+      g->dpi = win_dpi;
+      recreate_fonts(g->dpi);
+      RECT r2 = {0, 0, g->px(1020), g->px(680)};
+      AdjustWindowRectEx(&r2, style, FALSE, 0);
+      SetWindowPos(g->hwnd, NULL, 0, 0, r2.right - r2.left, r2.bottom - r2.top,
+                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+  }
   if (!g->hwnd) {
     if (g->font)
       DeleteObject(g->font);

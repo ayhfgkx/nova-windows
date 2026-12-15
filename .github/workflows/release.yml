@@ -23,7 +23,7 @@ concurrency:
 
 env:
   NOVA_ROOT: C:\nova
-  NOVA_MACOS_COMMIT: 47a98280196f20baf43b10354f30b3f8cf87a25a
+  NOVA_MACOS_COMMIT: 1fd649233ccd855f848877092db58dd09ff3b230
 
 jobs:
   build-binaries:
@@ -111,8 +111,13 @@ jobs:
             "NovaPlugins.exe",
             "WeaselSetup.exe",
             "rime.dll",
-            "rime_deployer.exe"
+            "rime_deployer.exe",
+            "ggml.dll",
+            "ggml-base.dll"
           )
+          $cpuBackends = @(Get-ChildItem -LiteralPath "$env:NOVA_ROOT\nova-windows\output" -Filter 'ggml-cpu-*.dll' -File -Name | Sort-Object)
+          if (!$cpuBackends.Count) { throw 'Missing ggml CPU backends' }
+          $files += $cpuBackends
           foreach ($f in $files) {
             $src = "$env:NOVA_ROOT\nova-windows\output\$f"
             if (-not (Test-Path $src)) {
@@ -196,8 +201,12 @@ jobs:
         run: |
           $names = @(
             'weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe',
-            'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe'
+            'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe',
+            'ggml.dll', 'ggml-base.dll'
           )
+          $cpuBackends = @(Get-ChildItem -LiteralPath "$PWD/nova-windows/output" -Filter 'ggml-cpu-*.dll' -File -Name | Sort-Object)
+          if (!$cpuBackends.Count) { throw 'Missing ggml CPU backends' }
+          $names += $cpuBackends
           foreach ($name in $names) {
             $path = Join-Path "$PWD/nova-windows/output" $name
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "SignPath artifact omitted $name" }

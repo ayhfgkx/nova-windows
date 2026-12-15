@@ -1,6 +1,6 @@
 #include "d2d.h"
 #include <Dwmapi.h>
-#include <ShellScalingApi.h>
+#include <NovaDpiCompat.h>
 #include <VersionHelpers.hpp>
 #include <wincodec.h>
 #include <algorithm>
@@ -24,6 +24,33 @@ UINT GetDpiForWindowCompat(HWND hwnd) {
   static auto const pGetDpiForWindow = reinterpret_cast<GetDpiForWindowFunc>(
       GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
   return pGetDpiForWindow ? pGetDpiForWindow(hwnd) : 0;
+}
+
+// Delay-loaded graphics DLLs must be probed before calling into them; if a
+// stripped Windows image is missing any of these, return cleanly instead of
+// letting the MSVC delay-load helper raise an unhandled SEH exception.
+bool ProbeGraphicsDlls(const char** missing_name) {
+  static const struct {
+    const wchar_t* wide;
+    const char* ascii;
+  } kRequired[] = {
+      {L"d3d11.dll", "d3d11.dll"},
+      {L"dxgi.dll", "dxgi.dll"},
+      {L"d2d1.dll", "d2d1.dll"},
+      {L"dcomp.dll", "dcomp.dll"},
+      {L"dwrite.dll", "dwrite.dll"},
+  };
+  for (const auto& dll : kRequired) {
+    HMODULE h = ::GetModuleHandleW(dll.wide);
+    if (!h)
+      h = ::LoadLibraryW(dll.wide);
+    if (!h) {
+      if (missing_name)
+        *missing_name = dll.ascii;
+      return false;
+    }
+  }
+  return true;
 }
 }  // namespace
 
@@ -69,6 +96,13 @@ HRESULT DeviceResources::EnsureInitialized() {
     return E_UNEXPECTED;
   if (initialized)
     return S_OK;
+  const char* missing_dll = nullptr;
+  if (!ProbeGraphicsDlls(&missing_dll)) {
+    nova_diag::LogIfChanged(
+        "d2d.MissingDll",
+        nova_diag::Format("missing %s", missing_dll ? missing_dll : "unknown"));
+    return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+  }
   HRESULT hr = S_OK;
   // Prefer WARP to avoid loading the host process's hardware graphics driver.
   static const D3D_FEATURE_LEVEL featureLevels[] = {
@@ -729,7 +763,7 @@ void D2D::InitDpiInfo() {
     } else if (IsWindows8Point1OrGreater()) {
       HMONITOR const mon = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
       UINT x = 0, y = 0;
-      HR(GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &x, &y));
+      HR(nova_win::GetDpiForMonitorCompat(mon, MDT_EFFECTIVE_DPI, &x, &y));
       m_dpiX = static_cast<float>(x);
       m_dpiY = static_cast<float>(y);
       if (m_dpiY == 0)
@@ -758,7 +792,9 @@ void D2D::UpdateDpiForMonitor(HMONITOR mon) {
   if (!mon || !IsWindows8Point1OrGreater())
     return;
   UINT x = 0, y = 0;
-  if (FAILED(GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &x, &y)) || y == 0)
+  if (FAILED(nova_win::GetDpiForMonitorCompat(mon, MDT_EFFECTIVE_DPI, &x,
+                                              &y)) ||
+      y == 0)
     return;
   const auto oldDpiScaleFontPoint = m_dpiScaleFontPoint;
   const auto oldDpiScaleLayout = m_dpiScaleLayout;

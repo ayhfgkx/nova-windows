@@ -76,6 +76,10 @@ class WeaselPanel {
 
   void _UpdateOffsetY(CRect& arc, CRect& prc);
 
+  bool _EnterGdiFallback();
+  void _RefreshGdiFallback();
+  void _PaintGdiFallback();
+
   void DoPaint();
   void OnDestroy();
   HRESULT OnScroll(UINT uMsg, WPARAM wParam, LPARAM lParam);
@@ -138,6 +142,9 @@ class WeaselPanel {
   bool m_nova_tracking = false;
   int m_nova_left = 0;
   double m_nova_max_width = 0;
+  bool m_gdi_fallback = false;
+  HWND m_parent_hwnd = nullptr;
+  std::vector<RECT> m_gdi_cand_rects;
   int m_nova_hover = -1;
   int m_nova_pressed = -1;
   int m_nova_scroll = 0;

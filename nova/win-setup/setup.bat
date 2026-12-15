@@ -71,8 +71,8 @@ if not exist "%R%\src\librime\plugins\lua" mklink /j "%R%\src\librime\plugins\lu
 if not exist "%R%\src\librime\plugins\octagram" mklink /j "%R%\src\librime\plugins\octagram" "%R%\src\librime-octagram" >nul || goto fail
 
 echo [setup] == ggml
-if not exist "%R%\ggml-install\lib\ggml-cpu.lib" call :ggml || goto fail
-if not exist "%R%\ggml-install\lib\ggml-cpu.lib" goto fail
+if not exist "%R%\ggml-install\bin\ggml.dll" call :ggml || goto fail
+if not exist "%R%\ggml-install\bin\ggml.dll" goto fail
 
 echo [setup] == build
 call "%~dp0build.bat" || goto fail
@@ -160,8 +160,12 @@ rem :ggml   a subroutine because %PATH% inside a ( ) block expands before vcvars
 setlocal
 call "%VCVARS%" x64 >nul || exit /b 1
 set "PATH=%CMAKEBIN%;%NINJABIN%;%PATH%"
-rem GGML_LLAMAFILE: ~12%% faster GPT-2 on x86. GGML_CPU_REPACK has no Q8_0 layout on x86; tree_lm.h uses it on ARM only.
-cmake -S "%R%\src\ggml" -B "%R%\src\ggml\build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=OFF -DGGML_BACKEND_DL=OFF -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX=ON -DGGML_AVX512=OFF -DGGML_OPENMP=OFF -DGGML_CPU_REPACK=ON -DGGML_LLAMAFILE=ON -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=%R:\=/%/ggml-install" > "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
+rem Build ggml with dynamic CPU backend variants (GGML_BACKEND_DL=ON + GGML_CPU_ALL_VARIANTS=ON)
+rem so non-AVX2 CPUs fall back cleanly to ggml-cpu-x64/sse42 instead of crashing with 0xC000001D,
+rem while modern CPUs still pick Haswell/AlderLake/SkylakeX at runtime. All DLLs link /MT (no VC++ redist).
+if exist "%R%\src\ggml\build" rmdir /s /q "%R%\src\ggml\build"
+if exist "%R%\ggml-install" rmdir /s /q "%R%\ggml-install"
+cmake -S "%R%\src\ggml" -B "%R%\src\ggml\build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CPU_REPACK=ON -DGGML_LLAMAFILE=ON -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=%R:\=/%/ggml-install" > "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
 cmake --build "%R%\src\ggml\build" -j 8 >> "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
 cmake --install "%R%\src\ggml\build" >> "%R%\ggml.log" 2>&1 || exit /b 1
 endlocal

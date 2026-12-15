@@ -20,6 +20,7 @@ compile_commands.json
 /output/Win32/*.lib
 /output/*.exe
 /output/rime.dll
+/output/ggml*.dll
 /output/weasel*.dll
 /output/*.ime
 /output/WeaselLanguageProfile.ps1

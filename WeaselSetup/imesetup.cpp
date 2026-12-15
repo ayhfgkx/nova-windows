@@ -1,4 +1,5 @@
 ﻿#include "stdafx.h"
+#include <fstream>
 #include <string>
 #include <msctf.h>
 #include <strsafe.h>
@@ -151,6 +152,48 @@ static std::wstring module_directory() {
   return separator == std::wstring::npos ? L"" : result.substr(0, separator);
 }
 
+static void log_setup_line(const std::string& line) {
+  std::error_code ec;
+  const auto log_dir = WeaselLogPath();
+  std::filesystem::create_directories(log_dir, ec);
+  std::ofstream out(log_dir / L"nova_setup.log", std::ios::app);
+  if (!out)
+    return;
+  SYSTEMTIME st = {};
+  GetLocalTime(&st);
+  char ts[32] = {};
+  sprintf_s(ts, "%04u-%02u-%02u %02u:%02u:%02u ", st.wYear, st.wMonth, st.wDay,
+            st.wHour, st.wMinute, st.wSecond);
+  out << ts << line << "\n";
+}
+
+// Native Win32 fallback for stripped Windows where PowerShell or the
+// International module is missing: input.dll!InstallLayoutOrTip accepts the
+// exact same "LANGID:{CLSID}{ProfileGUID}" string as WeaselLanguageProfile.ps1.
+static bool install_tip_via_input_dll(const std::wstring& title,
+                                      bool uninstall) {
+  constexpr DWORD kIlotUninstall = 0x00000001;
+  using InstallLayoutOrTipFn = BOOL(WINAPI*)(LPCWSTR, DWORD);
+  HMODULE mod = LoadLibraryW(L"input.dll");
+  if (!mod) {
+    log_setup_line("input.dll LoadLibraryW failed");
+    return false;
+  }
+  auto fn = reinterpret_cast<InstallLayoutOrTipFn>(
+      GetProcAddress(mod, "InstallLayoutOrTip"));
+  bool ok = false;
+  if (fn) {
+    ok = fn(title.c_str(), uninstall ? kIlotUninstall : 0) != FALSE;
+    log_setup_line(std::string("InstallLayoutOrTip(") +
+                   (uninstall ? "uninstall" : "install") +
+                   ") -> " + (ok ? "ok" : "failed"));
+  } else {
+    log_setup_line("input.dll missing InstallLayoutOrTip export");
+  }
+  FreeLibrary(mod);
+  return ok;
+}
+
 static user_language_profile_result update_user_language_profile(
     const std::wstring& profile,
     bool uninstall) {
@@ -159,46 +202,53 @@ static user_language_profile_result update_user_language_profile(
     return user_language_profile_result::failed;
 
   const std::wstring directory = module_directory();
-  if (directory.empty())
-    return user_language_profile_result::failed;
-
   WCHAR system_directory[MAX_PATH] = {0};
   const UINT system_directory_length =
       GetSystemDirectoryW(system_directory, _countof(system_directory));
-  if (system_directory_length == 0 ||
-      system_directory_length >= _countof(system_directory))
-    return user_language_profile_result::failed;
 
-  const std::wstring powershell = std::wstring(system_directory) +
-                                  L"\\WindowsPowerShell\\v1.0\\powershell.exe";
-  const std::wstring script = directory + L"\\WeaselLanguageProfile.ps1";
+  if (!directory.empty() && system_directory_length > 0 &&
+      system_directory_length < _countof(system_directory)) {
+    const std::wstring powershell =
+        std::wstring(system_directory) +
+        L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+    const std::wstring script = directory + L"\\WeaselLanguageProfile.ps1";
 
-  std::wstring command =
-      L"\"" + powershell +
-      L"\" -NoLogo -NoProfile -NonInteractive "
-      L"-ExecutionPolicy Bypass -WindowStyle Hidden -File \"" +
-      script + L"\" -Tip \"" + title + L"\"";
-  if (uninstall) {
-    command += L" -Uninstall";
+    std::wstring command =
+        L"\"" + powershell +
+        L"\" -NoLogo -NoProfile -NonInteractive "
+        L"-ExecutionPolicy Bypass -WindowStyle Hidden -File \"" +
+        script + L"\" -Tip \"" + title + L"\"";
+    if (uninstall) {
+      command += L" -Uninstall";
+    }
+
+    STARTUPINFOW startup_info = {sizeof(startup_info)};
+    PROCESS_INFORMATION process_info = {0};
+    if (CreateProcessW(powershell.c_str(), command.data(), NULL, NULL, FALSE,
+                       CREATE_NO_WINDOW, NULL, directory.c_str(), &startup_info,
+                       &process_info)) {
+      WaitForSingleObject(process_info.hProcess, INFINITE);
+      DWORD exit_code = 1;
+      GetExitCodeProcess(process_info.hProcess, &exit_code);
+      CloseHandle(process_info.hThread);
+      CloseHandle(process_info.hProcess);
+
+      if (exit_code == 0)
+        return user_language_profile_result::updated;
+      if (!uninstall && exit_code == 2)
+        return user_language_profile_result::language_not_found;
+      log_setup_line("WeaselLanguageProfile.ps1 failed with exit_code=" +
+                     std::to_string(exit_code) +
+                     ", falling back to InstallLayoutOrTip");
+    } else {
+      log_setup_line("powershell.exe unavailable (err=" +
+                     std::to_string(GetLastError()) +
+                     "), falling back to InstallLayoutOrTip");
+    }
   }
 
-  STARTUPINFOW startup_info = {sizeof(startup_info)};
-  PROCESS_INFORMATION process_info = {0};
-  if (!CreateProcessW(powershell.c_str(), command.data(), NULL, NULL, FALSE,
-                      CREATE_NO_WINDOW, NULL, directory.c_str(), &startup_info,
-                      &process_info))
-    return user_language_profile_result::failed;
-
-  WaitForSingleObject(process_info.hProcess, INFINITE);
-  DWORD exit_code = 1;
-  GetExitCodeProcess(process_info.hProcess, &exit_code);
-  CloseHandle(process_info.hThread);
-  CloseHandle(process_info.hProcess);
-
-  if (exit_code == 0)
+  if (install_tip_via_input_dll(title, uninstall))
     return user_language_profile_result::updated;
-  if (!uninstall && exit_code == 2)
-    return user_language_profile_result::language_not_found;
   return user_language_profile_result::failed;
 }
 
@@ -504,13 +554,16 @@ int install(const std::wstring& profile, bool silent) {
     return 1;
   }
 
+  int lang_profile_rc = 0;
   if (retval == 0) {
     const auto language_result = update_user_language_profile(profile, false);
     if (language_result == user_language_profile_result::language_not_found) {
+      lang_profile_rc = 2;
       MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_LANGUAGE_NOT_FOUND,
                             IDS_STR_INSTALL_SUCCESS_CAP,
                             MB_ICONWARNING | MB_OK);
     } else if (language_result == user_language_profile_result::failed) {
+      lang_profile_rc = 2;
       MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_LANGUAGE_PROFILE_FAILED,
                             IDS_STR_INSTALL_SUCCESS_CAP,
                             MB_ICONWARNING | MB_OK);
@@ -534,6 +587,8 @@ int install(const std::wstring& profile, bool silent) {
 
   if (retval)
     return 1;
+  if (lang_profile_rc != 0)
+    return lang_profile_rc;
 
   MSG_NOT_SILENT_BY_IDS(silent, IDS_STR_INSTALL_SUCCESS_INFO,
                         IDS_STR_INSTALL_SUCCESS_CAP,

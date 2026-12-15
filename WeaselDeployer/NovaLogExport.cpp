@@ -2,11 +2,11 @@
 #include "NovaLogExport.h"
 #include "NovaPluginStore.h"
 #include "NovaLogRedact.h"
+#include <NovaDpiCompat.h>
 #include <NovaOptions.h>
 #include <WeaselConstants.h>
 #include <WeaselUtility.h>
 #include <msctf.h>
-#include <shellscalingapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
 #include <algorithm>
@@ -17,7 +17,6 @@
 #include <sstream>
 #include <vector>
 
-#pragma comment(lib, "shcore.lib")
 
 namespace fs = std::filesystem;
 
@@ -223,7 +222,7 @@ BOOL CALLBACK OnMonitor(HMONITOR mon, HDC, LPRECT, LPARAM lp) {
   mi.cbSize = sizeof(mi);
   GetMonitorInfoW(mon, &mi);
   UINT dx = 96, dy = 96;
-  GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dx, &dy);
+  nova_win::GetDpiForMonitorCompat(mon, MDT_EFFECTIVE_DPI, &dx, &dy);
   DEVMODEW dm = {};
   dm.dmSize = sizeof(dm);
   EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm);

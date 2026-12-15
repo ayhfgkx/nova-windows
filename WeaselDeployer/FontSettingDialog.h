@@ -1,7 +1,7 @@
 #pragma once
 #include "resource.h"
 #include <WeaselUtility.h>
-#include <ShellScalingApi.h>
+#include <NovaDpiCompat.h>
 #include <algorithm>
 #include <d2d1_2.h>
 #include <dwrite_2.h>
@@ -151,7 +151,7 @@ struct D2D {
   bool GetDpi() {
     HMONITOR const mon = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
     UINT x = 0, y = 0;
-    HR(GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &x, &y));
+    HR(nova_win::GetDpiForMonitorCompat(mon, MDT_EFFECTIVE_DPI, &x, &y));
     auto m_dpiX = static_cast<float>(x);
     auto m_dpiY = static_cast<float>(y);
     if (m_dpiY == 0)

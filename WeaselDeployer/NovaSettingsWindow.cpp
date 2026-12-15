@@ -16,6 +16,7 @@
 #include "resource.h"
 #include <shellapi.h>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -98,6 +99,11 @@ struct Window {
   HBRUSH br_header = NULL, br_content = NULL, br_divider = NULL;
   std::set<HWND> dividers;  // 1px 分隔线（空文字的 STATIC，用 br_divider 涂底）
   std::set<HWND> muted;  // 说明文字，用 text_muted
+  std::set<HWND> bold_ctrls;
+  struct DipRect {
+    int x, y, w, h;
+  };
+  std::map<HWND, DipRect> ctrl_rects;
   HWND layout_div_aux = NULL,
        layout_div_manage =
            NULL;  // 「输入方式」页的两条分隔线，由 place_layout_page 摆
@@ -207,6 +213,9 @@ HWND create(const wchar_t* cls,
                            g->px(y), g->px(w), g->px(h), g->hwnd,
                            (HMENU)(INT_PTR)id, GetModuleHandle(NULL), NULL);
   SendMessageW(c, WM_SETFONT, (WPARAM)(bold ? g->bold : g->font), TRUE);
+  if (bold)
+    g->bold_ctrls.insert(c);
+  g->ctrl_rects[c] = {x, y, w, h};
   return c;
 }
 
@@ -236,8 +245,63 @@ HWND label(Page page,
 }
 
 void move(HWND c, int x, int y, int w, int h) {
+  if (!c)
+    return;
+  g->ctrl_rects[c] = {x, y, w, h};
   SetWindowPos(c, NULL, g->px(x), g->px(y), g->px(w), g->px(h),
                SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+int measure_label_dip(HWND c, int w_dip, int min_h_dip = 20) {
+  if (!c || !g || !g->hwnd || w_dip <= 0)
+    return min_h_dip;
+  const int len = GetWindowTextLengthW(c);
+  if (len <= 0)
+    return min_h_dip;
+  std::wstring text(static_cast<size_t>(len) + 1, L'\0');
+  GetWindowTextW(c, text.data(), len + 1);
+  text.resize(static_cast<size_t>(len));
+  HDC dc = GetDC(g->hwnd);
+  if (!dc)
+    return min_h_dip;
+  HFONT f = g->bold_ctrls.count(c) ? g->bold : g->font;
+  HGDIOBJ old = SelectObject(dc, f);
+  RECT rc = {0, 0, g->px(w_dip), 0};
+  DrawTextW(dc, text.c_str(), -1, &rc,
+            DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+  SelectObject(dc, old);
+  ReleaseDC(g->hwnd, dc);
+  const int h_dip = MulDiv(rc.bottom - rc.top, 96, g->dpi) + 6;
+  return (std::max)(min_h_dip, h_dip);
+}
+
+void ensure_window_height_dip(int needed_h_dip) {
+  if (!g || !g->hwnd)
+    return;
+  constexpr int kBaseW = 580;
+  constexpr int kBaseH = 760;
+  int target_h_dip = (std::max)(kBaseH, needed_h_dip + 24);
+  RECT work = {0, 0, 1920, 1080};
+  if (HMONITOR mon = MonitorFromWindow(g->hwnd, MONITOR_DEFAULTTONEAREST)) {
+    MONITORINFO mi = {sizeof(mi)};
+    if (GetMonitorInfoW(mon, &mi))
+      work = mi.rcWork;
+  }
+  const int max_h_dip =
+      (std::max)(kBaseH, MulDiv((work.bottom - work.top) - 64, 96, g->dpi));
+  target_h_dip = (std::min)(target_h_dip, max_h_dip);
+
+  RECT cur = {};
+  GetClientRect(g->hwnd, &cur);
+  const int cur_h_dip = MulDiv(cur.bottom - cur.top, 96, g->dpi);
+  if (cur_h_dip >= target_h_dip)
+    return;
+  RECT wr = {0, 0, g->px(kBaseW), g->px(target_h_dip)};
+  const DWORD style =
+      static_cast<DWORD>(GetWindowLongPtrW(g->hwnd, GWL_STYLE));
+  AdjustWindowRectEx(&wr, style, FALSE, 0);
+  SetWindowPos(g->hwnd, NULL, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
+               SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 // 小节之间的 1px 分隔线：空文字的 STATIC，WM_CTLCOLORSTATIC
@@ -260,32 +324,36 @@ HWND mute(HWND c) {
 void place_style() {
   if (!g->style_y)
     return;
-  constexpr int x = 28, wd = 460;  // 同 kX、kW
+  constexpr int x = 28, wd = 524;  // 同 kX、kW
   int y = g->style_y;
   for (size_t i = 0; i < std::size(g->input_style); ++i) {
-    move(g->input_style[i], x, y, 130, 22);
-    move(g->style_info[i], x + 140, y, 64, 22);
+    move(g->input_style[i], x, y, 150, 22);
+    move(g->style_info[i], x + 158, y, 68, 22);
     y += 26;
     const bool show = g->page == kOptionsPage && g->style_open[i];
     for (int r = 0; r < 2; ++r) {
       HWND* row = &g->style_rows[i][r * 3];
-      move(row[0], x + 20, y + 1, 14, 18);
-      move(row[1], x + 38, y + 1, 36, 18);
-      move(row[2], x + 82, y + 1, wd - 82, 18);
+      const int row_h = measure_label_dip(row[2], wd - 82, 20);
+      move(row[0], x + 20, y + 1, 14, row_h);
+      move(row[1], x + 38, y + 1, 36, 20);
+      move(row[2], x + 82, y + 1, wd - 82, row_h);
       if (show)
-        y += 22;
+        y += row_h + 4;
     }
     for (HWND c : g->style_rows[i])
       ShowWindow(c, show ? SW_SHOW : SW_HIDE);
     if (show)
       y += 4;
     if (i == 0) {
-      move(g->auto_fix_label, x + 20, y + 4, 96, 20);
-      move(g->auto_fix, x + 120, y, 150, 200);
-      move(g->auto_fix_note, x + 280, y + 4, wd - 280, 20);
-      y += 34;
+      move(g->auto_fix_label, x + 20, y + 4, 100, 20);
+      move(g->auto_fix, x + 124, y, 168, 200);
+      y += 28;
+      const int note_h = measure_label_dip(g->auto_fix_note, wd - 20, 20);
+      move(g->auto_fix_note, x + 20, y, wd - 20, note_h);
+      y += note_h + 10;
     }
   }
+  ensure_window_height_dip(y);
   InvalidateRect(g->hwnd, NULL, TRUE);
 }
 
@@ -318,7 +386,7 @@ std::wstring w(const std::string& s) {
 
 // MARK: - 输入方式
 
-constexpr int kX = 28, kTop = 58, kW = 460;
+constexpr int kX = 28, kTop = 58, kW = 524;
 
 // 打法：开着的双拼插件和全拼（全拼不是插件，总列出来，排在自然码、小鹤、微软、搜狗后面）。
 struct LayoutItem {
@@ -365,33 +433,42 @@ void place_layout_page() {
     y += 24;
   }
   y += 4;
-  move(g->layout_hint, kX, y, kW, 40);
-  y += 44;
+  const int layout_hint_h = measure_label_dip(g->layout_hint, kW, 38);
+  move(g->layout_hint, kX, y, kW, layout_hint_h);
+  y += layout_hint_h + 6;
   move(g->layout_div_aux, kX, y, kW, 1);
   y += 10;
   move(g->aux_title, kX, y, kW, 20);
   y += 24;
-  move(g->aux_desc, kX, y, kW, 40);
-  y += 44;
-  move(g->aux, kX + 8, y, 240, 300);
+  const int aux_desc_h = measure_label_dip(g->aux_desc, kW, 38);
+  move(g->aux_desc, kX, y, kW, aux_desc_h);
+  y += aux_desc_h + 6;
+  move(g->aux, kX + 8, y, 250, 300);
   y += 34;
   move(g->progress, kX, y, kW, 14);
   y += 22;
   for (int i = 0; i < nova_aux::kStageCount; ++i)
-    move(g->stages[i], kX + 8 + (i % 3) * 150, y + (i / 3) * 22, 145, 20);
+    move(g->stages[i], kX + 8 + (i % 3) * 168, y + (i / 3) * 22, 160, 20);
   y += 48;
-  move(g->status, kX, y, kW, 40);
-  y += 40;
+  const int status_h = measure_label_dip(g->status, kW, 38);
+  move(g->status, kX, y, kW, status_h);
+  y += status_h + 4;
   move(g->layout_div_manage, kX, y, kW, 1);
   y += 10;
-  move(g->manage_hint, kX, y, kW, 40);
-  y += 44;
+  const int manage_hint_h = measure_label_dip(g->manage_hint, kW, 38);
+  move(g->manage_hint, kX, y, kW, manage_hint_h);
+  y += manage_hint_h + 6;
   move(g->manage, kX, y, 136, 28);
+  y += 28;
+  ensure_window_height_dip(y);
 }
 
 void rebuild_layouts() {
-  for (HWND r : g->layout_radios)
+  for (HWND r : g->layout_radios) {
+    g->ctrl_rects.erase(r);
+    g->bold_ctrls.erase(r);
     DestroyWindow(r);
+  }
   g->layout_radios.clear();
   g->layout_ids.clear();
   const std::string current = nova_store::current_layout(g->plugins);
@@ -1678,6 +1755,51 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                    g->muted.count(c) ? g->pal.text_muted : g->pal.text_primary);
       return (LRESULT)g->br_content;
     }
+    case WM_DPICHANGED: {
+      if (g) {
+        const int new_dpi = HIWORD(wp);
+        if (new_dpi > 0 && new_dpi != g->dpi) {
+          g->dpi = new_dpi;
+          HFONT old_font = g->font;
+          HFONT old_bold = g->bold;
+          LOGFONTW lf = {};
+          lf.lfHeight = -MulDiv(9, g->dpi, 72);
+          lf.lfQuality = CLEARTYPE_QUALITY;
+          wcscpy_s(lf.lfFaceName, L"Microsoft YaHei UI");
+          g->font = CreateFontIndirectW(&lf);
+          lf.lfWeight = FW_BOLD;
+          g->bold = CreateFontIndirectW(&lf);
+          for (const auto& [c, r] : g->ctrl_rects) {
+            if (!IsWindow(c))
+              continue;
+            SendMessageW(
+                c, WM_SETFONT,
+                (WPARAM)(g->bold_ctrls.count(c) ? g->bold : g->font), FALSE);
+          }
+          if (old_font)
+            DeleteObject(old_font);
+          if (old_bold)
+            DeleteObject(old_bold);
+          const RECT* suggested = reinterpret_cast<const RECT*>(lp);
+          if (suggested) {
+            SetWindowPos(hwnd, NULL, suggested->left, suggested->top,
+                         suggested->right - suggested->left,
+                         suggested->bottom - suggested->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+          }
+          for (const auto& [c, r] : g->ctrl_rects) {
+            if (!IsWindow(c))
+              continue;
+            SetWindowPos(c, NULL, g->px(r.x), g->px(r.y), g->px(r.w),
+                         g->px(r.h), SWP_NOZORDER | SWP_NOACTIVATE);
+          }
+          place_layout_page();
+          place_style();
+          InvalidateRect(hwnd, NULL, TRUE);
+        }
+      }
+      return 0;
+    }
     case WM_CLOSE:
       if (g->builder.running()) {
         MessageBoxW(hwnd, L"词库还在编译，编好以后再关闭窗口。", L"Nova 星语",
@@ -1745,8 +1867,8 @@ int ShowNovaSettings() {
   lf.lfWeight = FW_BOLD;
   g->bold = CreateFontIndirectW(&lf);
 
-  // 高度比旧版多 22：页签区和「输入方式」页的两条分隔线。
-  RECT r = {0, 0, g->px(540), g->px(728)};
+  // 高度和宽度留足余量，避免高 DPI、系统大字号或展开「说明」时文字遮挡。
+  RECT r = {0, 0, g->px(580), g->px(760)};
   // WS_CLIPCHILDREN：窗口底色在 WM_PAINT 里整块画，不能盖住各页的控件。
   const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX |
                       WS_CLIPCHILDREN;
@@ -1754,6 +1876,30 @@ int ShowNovaSettings() {
   g->hwnd = CreateWindowExW(0, kClass, L"Nova 星语 设置", style, CW_USEDEFAULT,
                             CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
                             NULL, NULL, inst, NULL);
+  if (g->hwnd) {
+    using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+    auto getDpi = reinterpret_cast<GetDpiForWindowFn>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+    const int win_dpi = getDpi ? static_cast<int>(getDpi(g->hwnd)) : g->dpi;
+    if (win_dpi > 0 && win_dpi != g->dpi) {
+      g->dpi = win_dpi;
+      if (g->font)
+        DeleteObject(g->font);
+      if (g->bold)
+        DeleteObject(g->bold);
+      LOGFONTW lf2 = {};
+      lf2.lfHeight = -MulDiv(9, g->dpi, 72);
+      lf2.lfQuality = CLEARTYPE_QUALITY;
+      wcscpy_s(lf2.lfFaceName, L"Microsoft YaHei UI");
+      g->font = CreateFontIndirectW(&lf2);
+      lf2.lfWeight = FW_BOLD;
+      g->bold = CreateFontIndirectW(&lf2);
+      RECT r2 = {0, 0, g->px(580), g->px(760)};
+      AdjustWindowRectEx(&r2, style, FALSE, 0);
+      SetWindowPos(g->hwnd, NULL, 0, 0, r2.right - r2.left, r2.bottom - r2.top,
+                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+  }
   if (!g->hwnd) {
     UnregisterClassW(kClass, inst);
     DeleteObject(g->br_header);

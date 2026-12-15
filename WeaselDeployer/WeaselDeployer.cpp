@@ -9,9 +9,9 @@
 #include "NovaAux.h"
 #include "NovaLogExport.h"
 #include "NovaSettingsWindow.h"
+#include <NovaDpiCompat.h>
 #include <NovaOptions.h>
 #include <NovaPlugins.h>
-#include <ShellScalingApi.h>
 
 CAppModule _Module;
 
@@ -94,7 +94,7 @@ int wmain(int argc, wchar_t* argv[]) {
 
   HINSTANCE hInstance = GetModuleHandle(NULL);
   LoadWeaselLogLevelFromRegistry();
-  SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
+  nova_win::SetProcessDpiAwarenessCompat(PROCESS_PER_MONITOR_DPI_AWARE);
   LANGID langId = get_language_id();
   SetThreadUILanguage(langId);
   SetThreadLocale(langId);

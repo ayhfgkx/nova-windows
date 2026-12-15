@@ -30,7 +30,7 @@ function Get-Digest([string]$Path) {
 }
 try {
     $sharedCommit = Get-Commit "$root/nova-macos"
-    if ($sharedCommit -ne '47a98280196f20baf43b10354f30b3f8cf87a25a') { throw 'Unpinned shared sources' }
+    if ($sharedCommit -ne '1fd649233ccd855f848877092db58dd09ff3b230') { throw 'Unpinned shared sources' }
     $sourceCommit = Get-Commit $repo
     if ($env:GITHUB_SHA -and $sourceCommit -ne $env:GITHUB_SHA) { throw 'Build source does not match selected workflow revision' }
     if (!(Test-Path -LiteralPath "$output/navigation-runtime-source.json" -PathType Leaf)) { throw 'Prepare the verified navigation runtime first' }
@@ -49,7 +49,9 @@ try {
     Copy-Item -LiteralPath "$repo/LICENSE.txt" -Destination "$output/LICENSE.txt" -Force
     Copy-Item -LiteralPath "$repo/WeaselSetup/WeaselLanguageProfile.ps1" -Destination "$output/WeaselLanguageProfile.ps1" -Force
 
-    $binaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe')
+    $cpuBackends = @(Get-ChildItem -LiteralPath $output -Filter 'ggml-cpu-*.dll' -File -Name | Sort-Object)
+    if (!$cpuBackends.Count) { throw 'Missing ggml CPU backends' }
+    $binaries = @('weasel.dll', 'weaselx64.dll', 'NovaServer.exe', 'WeaselDeployer.exe', 'NovaPlugins.exe', 'WeaselSetup.exe', 'rime.dll', 'rime_deployer.exe', 'ggml.dll', 'ggml-base.dll') + $cpuBackends
     foreach ($name in $binaries + @('start_service.bat', 'stop_service.bat', 'WeaselLanguageProfile.ps1', 'LICENSE.txt')) {
         $file = Get-Item -LiteralPath (Join-Path $output $name)
         if ($file.PSIsContainer -or $file.Length -eq 0) { throw "Missing package input: $name" }

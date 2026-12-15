@@ -4,6 +4,7 @@
 #include "VHorizontalLayout.h"
 #include "VerticalLayout.h"
 #include <NovaDiagLog.h>
+#include <NovaDpiCompat.h>
 #include <NovaTheme.h>
 #include <WeaselIPC.h>
 #include <algorithm>
@@ -329,11 +330,15 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
     ::KillTimer(m_hWnd, IDLE_TIMER);
     m_idleTimer = 0;
   }
-  if (m_pD2D && nCmdShow != SW_HIDE) {
+  if (!m_gdi_fallback && m_pD2D && nCmdShow != SW_HIDE) {
     if (!m_pD2D->IsReady()) {
       m_pD2D->AttachWindow(m_hWnd);
-      if (!m_style.font_face.empty())
-        m_pD2D->InitDirectWriteResources();
+      if (m_pD2D->IsReady()) {
+        if (!m_style.font_face.empty())
+          m_pD2D->InitDirectWriteResources();
+      } else {
+        _EnterGdiFallback();
+      }
     }
   }
   ::ShowWindow(m_hWnd, nCmdShow);
@@ -341,9 +346,10 @@ void WeaselPanel::ShowWindow(int nCmdShow) {
     // 诊断：正常情况每个进程只记一行；窗口没显示出来或交换链没建成时会再记。
     nova_diag::LogIfChanged(
         "panel.Show",
-        nova_diag::Format("visible=%d swapChain=%d",
+        nova_diag::Format("visible=%d swapChain=%d gdiFallback=%d",
                           ::IsWindowVisible(m_hWnd) ? 1 : 0,
-                          (m_pD2D && m_pD2D->swapChain) ? 1 : 0),
+                          (m_pD2D && m_pD2D->swapChain) ? 1 : 0,
+                          m_gdi_fallback ? 1 : 0),
         nova_diag::Format("hwnd=0x%p", m_hWnd));
   }
 }
@@ -403,6 +409,12 @@ void WeaselPanel::MoveTo(RECT rc) {
     m_inputPos = rc;
     m_inputPos.bottom += 6;
     m_nova_anchored = false;
+    return;
+  }
+  if (m_gdi_fallback) {
+    m_inputPos = rc;
+    m_inputPos.bottom += 6;
+    _RefreshGdiFallback();
     return;
   }
   if (m_nova_active) {
@@ -578,6 +590,12 @@ void WeaselPanel::Refresh() {
     RefreshScope(bool& f) : flag(f) { flag = true; }
     ~RefreshScope() { flag = false; }
   } refresh_scope(m_in_refresh);
+  if (m_gdi_fallback) {
+    _UpdateHideCandidates();
+    _RefreshGdiFallback();
+    _UpdateIdleTimer();
+    return;
+  }
   if (!m_pD2D)
     m_pD2D = std::make_shared<D2D>(m_style);
   m_pD2D->AttachWindow(m_hWnd);
@@ -594,6 +612,12 @@ void WeaselPanel::Refresh() {
     DeviceResources::Get().Reset();
     if (m_pD2D->swapChain)  // only reinit window resources if attached
       m_pD2D->InitDirect2D();
+  }
+  if (!m_pD2D->IsReady()) {
+    _EnterGdiFallback();
+    _RefreshGdiFallback();
+    _UpdateIdleTimer();
+    return;
   }
   if (_NovaWanted()) {
     _RefreshNova();
@@ -798,10 +822,17 @@ BOOL WeaselPanel::Create(HWND parent, bool preview_mode) {
         nova_diag::Format("failed err=%lu", GetLastError()));
     return FALSE;
   }
+  m_parent_hwnd = parent;
+  m_gdi_fallback = FAILED(DeviceResources::Get().EnsureInitialized());
+  if (m_gdi_fallback) {
+    nova_diag::LogIfChanged(
+        "panel.GdiFallback", "enabled",
+        "D2D/DComp unavailable at Create; using GDI fallback candidate bar");
+  }
   ThreadDpiAwarenessScope dpi_scope;
   const DWORD ex_style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
                          (m_preview_mode ? 0 : WS_EX_TOPMOST) |
-                         WS_EX_NOREDIRECTIONBITMAP;
+                         (m_gdi_fallback ? 0 : WS_EX_NOREDIRECTIONBITMAP);
   m_hWnd = CreateWindowEx(
       ex_style, L"WeaselPanel", L"WeaselPanel", WS_POPUP | WS_CLIPSIBLINGS,
       CW_USEDEFAULT, CW_USEDEFAULT, 10, 10, parent, nullptr, hInstance, this);
@@ -811,16 +842,19 @@ BOOL WeaselPanel::Create(HWND parent, bool preview_mode) {
       m_hWnd
           ? std::string("ok")
           : nova_diag::Format("CreateWindowEx failed err=%lu", GetLastError()),
-      nova_diag::Format("hwnd=0x%p parent=0x%p preview=%d", m_hWnd, parent,
-                        preview_mode ? 1 : 0));
-  if (m_hWnd) {
+      nova_diag::Format("hwnd=0x%p parent=0x%p preview=%d gdi=%d", m_hWnd,
+                        parent, preview_mode ? 1 : 0, m_gdi_fallback ? 1 : 0));
+  if (m_hWnd && !m_gdi_fallback) {
     if (!m_pD2D) {
       DEBUG << "m_style.font_face: " << m_style.font_face;
       m_pD2D = std::make_shared<D2D>(m_style);
     }
     m_pD2D->AttachWindow(m_hWnd);
-    if (!m_style.font_face.empty())
+    if (!m_pD2D->IsReady()) {
+      _EnterGdiFallback();
+    } else if (!m_style.font_face.empty()) {
       m_pD2D->InitDirectWriteResources();
+    }
     m_ostyle = m_style;
   }
   return !!m_hWnd;
@@ -854,6 +888,272 @@ void WeaselPanel::_UpdateOffsetY(CRect& arc, CRect& prc) {
                                    rects[i].bottom;
     }
   }
+}
+
+bool WeaselPanel::_EnterGdiFallback() {
+  m_gdi_fallback = true;
+  m_nova_active = false;
+  m_nova_anchored = false;
+  nova_diag::LogIfChanged(
+      "panel.GdiFallback", "enabled",
+      "D2D/DComp unavailable; using GDI fallback candidate bar");
+  if (!m_hWnd)
+    return false;
+  const LONG_PTR ex = ::GetWindowLongPtr(m_hWnd, GWL_EXSTYLE);
+  if ((ex & WS_EX_NOREDIRECTIONBITMAP) == 0)
+    return true;
+  // Windows does not allow clearing WS_EX_NOREDIRECTIONBITMAP in place;
+  // recreate the popup without it so GDI BeginPaint/BitBlt becomes visible.
+  const bool was_visible = ::IsWindowVisible(m_hWnd) != FALSE;
+  if (m_pD2D)
+    m_pD2D->ReleaseWindowResources();
+  ::DestroyWindow(m_hWnd);
+  m_hWnd = nullptr;
+  ThreadDpiAwarenessScope dpi_scope;
+  const DWORD new_ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
+                       (m_preview_mode ? 0 : WS_EX_TOPMOST);
+  m_hWnd = CreateWindowEx(new_ex, L"WeaselPanel", L"WeaselPanel",
+                          WS_POPUP | WS_CLIPSIBLINGS, CW_USEDEFAULT,
+                          CW_USEDEFAULT, 10, 10, m_parent_hwnd, nullptr,
+                          GetModuleHandle(nullptr), this);
+  if (m_hWnd && was_visible)
+    ::ShowWindow(m_hWnd, SW_SHOWNA);
+  return !!m_hWnd;
+}
+
+namespace {
+UINT GetGdiFallbackDpi(const RECT& input_pos, HWND hwnd) {
+  HMONITOR mon = MonitorFromRect(&input_pos, MONITOR_DEFAULTTONEAREST);
+  if (!mon && hwnd)
+    mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  UINT dx = 96, dy = 96;
+  if (mon &&
+      SUCCEEDED(
+          nova_win::GetDpiForMonitorCompat(mon, MDT_EFFECTIVE_DPI, &dx, &dy)) &&
+      dy > 0) {
+    return dy;
+  }
+  return 96;
+}
+
+HFONT CreateGdiFallbackFont(UINT dpi, int font_point) {
+  const int pt = font_point > 0 ? font_point : 13;
+  LOGFONTW lf = {};
+  lf.lfHeight = -MulDiv(pt, static_cast<int>(dpi), 72);
+  lf.lfWeight = FW_NORMAL;
+  lf.lfQuality = CLEARTYPE_QUALITY;
+  wcscpy_s(lf.lfFaceName, L"Microsoft YaHei UI");
+  return ::CreateFontIndirectW(&lf);
+}
+
+std::wstring BuildGdiPreeditLine(const Context& ctx, const UIStyle& style) {
+  std::wstring line;
+  if (!style.inline_preedit && !ctx.preedit.str.empty())
+    line = ctx.preedit.str;
+  if (!ctx.aux.str.empty()) {
+    if (!line.empty())
+      line += L"  ";
+    line += ctx.aux.str;
+  }
+  return line;
+}
+
+std::wstring FormatGdiCandidate(const CandidateInfo& cinfo, size_t idx) {
+  std::wstring label;
+  if (idx < cinfo.labels.size() && !cinfo.labels[idx].str.empty()) {
+    label = cinfo.labels[idx].str;
+  } else {
+    label = std::to_wstring(idx + 1) + L".";
+  }
+  std::wstring out = label + L" " + cinfo.candies[idx].str;
+  if (idx < cinfo.comments.size() && !cinfo.comments[idx].str.empty()) {
+    out += L" " + cinfo.comments[idx].str;
+  }
+  return out;
+}
+}  // namespace
+
+void WeaselPanel::_RefreshGdiFallback() {
+  if (!m_hWnd || IsLoaderLockHeld())
+    return;
+  const std::wstring preedit = BuildGdiPreeditLine(m_ctx, m_style);
+  const size_t cand_count =
+      hide_candidates
+          ? 0
+          : (std::min<size_t>)(m_ctx.cinfo.candies.size(), MAX_CANDIDATES_COUNT);
+  if (preedit.empty() && cand_count == 0) {
+    m_gdi_cand_rects.clear();
+    ::SetWindowPos(m_hWnd, nullptr, 0, 0, 1, 1,
+                   SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOREDRAW);
+    m_lastWindowWidth = 1;
+    m_lastWindowHeight = 1;
+    return;
+  }
+
+  const UINT dpi = GetGdiFallbackDpi(m_inputPos, m_hWnd);
+  auto px = [dpi](int d) { return MulDiv(d, static_cast<int>(dpi), 96); };
+  HFONT font = CreateGdiFallbackFont(dpi, m_style.font_point);
+  HDC hdc = ::GetDC(m_hWnd);
+  HGDIOBJ old_font = font ? ::SelectObject(hdc, font) : nullptr;
+
+  TEXTMETRICW tm = {};
+  ::GetTextMetricsW(hdc, &tm);
+  const int line_h = (std::max<int>)(tm.tmHeight + px(4), px(22));
+  const int pad_x = px(10);
+  const int pad_y = px(7);
+  const int row_gap = px(4);
+  const int item_pad_x = px(6);
+  const int item_gap = px(6);
+
+  int content_w = 0;
+  int content_h = pad_y * 2;
+  if (!preedit.empty()) {
+    SIZE sz = {};
+    ::GetTextExtentPoint32W(hdc, preedit.c_str(),
+                            static_cast<int>(preedit.size()), &sz);
+    content_w = (std::max<int>)(content_w, sz.cx);
+    content_h += line_h;
+  }
+  if (cand_count > 0) {
+    if (!preedit.empty())
+      content_h += row_gap;
+    int cand_w = 0;
+    for (size_t i = 0; i < cand_count; ++i) {
+      const std::wstring item = FormatGdiCandidate(m_ctx.cinfo, i);
+      SIZE sz = {};
+      ::GetTextExtentPoint32W(hdc, item.c_str(), static_cast<int>(item.size()),
+                              &sz);
+      if (i > 0)
+        cand_w += item_gap;
+      cand_w += sz.cx + item_pad_x * 2;
+    }
+    content_w = (std::max<int>)(content_w, cand_w);
+    content_h += line_h;
+  }
+
+  if (old_font)
+    ::SelectObject(hdc, old_font);
+  ::ReleaseDC(m_hWnd, hdc);
+  if (font)
+    ::DeleteObject(font);
+
+  RECT work = {0, 0, 1920, 1080};
+  if (HMONITOR mon = MonitorFromRect(&m_inputPos, MONITOR_DEFAULTTONEAREST)) {
+    MONITORINFO mi = {sizeof(mi)};
+    if (GetMonitorInfoW(mon, &mi))
+      work = mi.rcWork;
+  }
+  const int max_w = (std::max<int>)(px(240), (work.right - work.left) - px(16));
+  const int win_w = (std::min<int>)(max_w, (std::max<int>)(px(64), content_w + pad_x * 2));
+  const int win_h = (std::max<int>)(px(28), content_h);
+
+  int x = m_inputPos.left;
+  int y = m_inputPos.bottom + px(4);
+  if (y + win_h > work.bottom)
+    y = m_inputPos.top - win_h - px(4);
+  x = (std::max<int>)(work.left + px(4),
+                      (std::min<int>)(x, work.right - win_w - px(4)));
+  y = (std::max<int>)(work.top + px(4),
+                      (std::min<int>)(y, work.bottom - win_h - px(4)));
+
+  ::SetWindowPos(m_hWnd, m_preview_mode ? nullptr : HWND_TOPMOST, x, y, win_w,
+                 win_h, SWP_NOACTIVATE | (m_preview_mode ? SWP_NOZORDER : 0));
+  m_lastWindowWidth = win_w;
+  m_lastWindowHeight = win_h;
+  ::InvalidateRect(m_hWnd, nullptr, FALSE);
+}
+
+void WeaselPanel::_PaintGdiFallback() {
+  PAINTSTRUCT ps = {};
+  HDC hdc = ::BeginPaint(m_hWnd, &ps);
+  if (!hdc)
+    return;
+  RECT rc = {};
+  ::GetClientRect(m_hWnd, &rc);
+  const int w = rc.right - rc.left;
+  const int h = rc.bottom - rc.top;
+  if (w <= 0 || h <= 0) {
+    ::EndPaint(m_hWnd, &ps);
+    return;
+  }
+
+  HDC mem = ::CreateCompatibleDC(hdc);
+  HBITMAP bmp = ::CreateCompatibleBitmap(hdc, w, h);
+  HGDIOBJ old_bmp = ::SelectObject(mem, bmp);
+
+  const UINT dpi = GetGdiFallbackDpi(m_inputPos, m_hWnd);
+  auto px = [dpi](int d) { return MulDiv(d, static_cast<int>(dpi), 96); };
+  HFONT font = CreateGdiFallbackFont(dpi, m_style.font_point);
+  HGDIOBJ old_font = font ? ::SelectObject(mem, font) : nullptr;
+
+  HBRUSH bg_brush = ::CreateSolidBrush(RGB(0xFF, 0xFF, 0xFF));
+  HBRUSH border_brush = ::CreateSolidBrush(RGB(0xCB, 0xD5, 0xE1));
+  HBRUSH hl_brush = ::CreateSolidBrush(RGB(0x25, 0x63, 0xEB));
+  ::FillRect(mem, &rc, bg_brush);
+  ::FrameRect(mem, &rc, border_brush);
+  ::SetBkMode(mem, TRANSPARENT);
+
+  TEXTMETRICW tm = {};
+  ::GetTextMetricsW(mem, &tm);
+  const int line_h = (std::max<int>)(tm.tmHeight + px(4), px(22));
+  const int pad_x = px(10);
+  const int pad_y = px(7);
+  const int row_gap = px(4);
+  const int item_pad_x = px(6);
+  const int item_gap = px(6);
+
+  int y = pad_y;
+  const std::wstring preedit = BuildGdiPreeditLine(m_ctx, m_style);
+  if (!preedit.empty()) {
+    RECT pr = {pad_x, y, w - pad_x, y + line_h};
+    ::SetTextColor(mem, RGB(0x0F, 0x17, 0x2A));
+    ::DrawTextW(mem, preedit.c_str(), static_cast<int>(preedit.size()), &pr,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                    DT_END_ELLIPSIS);
+    y += line_h + row_gap;
+  }
+
+  m_gdi_cand_rects.clear();
+  const size_t cand_count =
+      hide_candidates
+          ? 0
+          : (std::min<size_t>)(m_ctx.cinfo.candies.size(), MAX_CANDIDATES_COUNT);
+  int x = pad_x;
+  for (size_t i = 0; i < cand_count && x < w - pad_x; ++i) {
+    const std::wstring item = FormatGdiCandidate(m_ctx.cinfo, i);
+    SIZE sz = {};
+    ::GetTextExtentPoint32W(mem, item.c_str(), static_cast<int>(item.size()),
+                            &sz);
+    const int item_w = sz.cx + item_pad_x * 2;
+    RECT ir = {x, y, (std::min<int>)(x + item_w, w - pad_x), y + line_h};
+    m_gdi_cand_rects.push_back(ir);
+    const bool is_hl = static_cast<int>(i) == m_ctx.cinfo.highlighted;
+    if (is_hl) {
+      ::FillRect(mem, &ir, hl_brush);
+      ::SetTextColor(mem, RGB(0xFF, 0xFF, 0xFF));
+    } else {
+      ::SetTextColor(mem, RGB(0x0F, 0x17, 0x2A));
+    }
+    RECT tr = {ir.left + item_pad_x, ir.top, ir.right - item_pad_x, ir.bottom};
+    ::DrawTextW(mem, item.c_str(), static_cast<int>(item.size()), &tr,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX |
+                    DT_END_ELLIPSIS);
+    x = ir.right + item_gap;
+  }
+
+  ::BitBlt(hdc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+
+  ::DeleteObject(bg_brush);
+  ::DeleteObject(border_brush);
+  ::DeleteObject(hl_brush);
+  if (old_font)
+    ::SelectObject(mem, old_font);
+  if (font)
+    ::DeleteObject(font);
+  ::SelectObject(mem, old_bmp);
+  ::DeleteObject(bmp);
+  ::DeleteDC(mem);
+  ::EndPaint(m_hWnd, &ps);
 }
 
 void WeaselPanel::DoPaint() {
@@ -1442,6 +1742,8 @@ LRESULT WeaselPanel::OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam) {
     }
     return 0;
   }
+  if (m_gdi_fallback)
+    return 0;
   if (m_nova_active) {
     if (!m_nova_tracking) {
       TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, m_hWnd, 0};
@@ -1519,6 +1821,19 @@ LRESULT WeaselPanel::OnLeftClickUp(UINT uMsg, WPARAM wParam, LPARAM lParam) {
     }
     return 0;
   }
+  if (m_gdi_fallback) {
+    if (m_uiCallback) {
+      POINT pt = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+      for (size_t i = 0; i < m_gdi_cand_rects.size(); ++i) {
+        if (::PtInRect(&m_gdi_cand_rects[i], pt)) {
+          size_t idx = i;
+          m_uiCallback(&idx, nullptr, nullptr, nullptr);
+          break;
+        }
+      }
+    }
+    return 0;
+  }
   if (m_nova_active) {
     const double scale = m_pD2D->m_dpiScaleLayout;
     int idx = m_nova.HitTest(GET_X_LPARAM(lParam) / scale,
@@ -1566,6 +1881,8 @@ LRESULT WeaselPanel::OnLeftClickDown(UINT uMsg, WPARAM wParam, LPARAM lParam) {
     SetCapture(m_hWnd);
     return 0;
   }
+  if (m_gdi_fallback)
+    return 0;
   if (m_nova_active) {
     const double scale = m_pD2D->m_dpiScaleLayout;
     m_nova_pressed = m_nova.HitTest(GET_X_LPARAM(lParam) / scale,
@@ -1700,6 +2017,10 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
       _DrainMarshal();
       return 0;
     case WM_PAINT:
+      if (m_gdi_fallback) {
+        _PaintGdiFallback();
+        return 0;
+      }
       DoPaint();
       break;
     case WM_DESTROY:

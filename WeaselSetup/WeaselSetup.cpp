@@ -9,8 +9,7 @@
 
 #include "InstallOptionsDlg.h"
 
-#include <ShellScalingApi.h>
-#pragma comment(lib, "Shcore.lib")
+#include <NovaDpiCompat.h>
 CAppModule _Module;
 
 static int Run(LPTSTR lpCmdLine);
@@ -23,7 +22,7 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
                      int /*nCmdShow*/) {
   HRESULT hRes = ::CoInitialize(NULL);
   ATLASSERT(SUCCEEDED(hRes));
-  SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
+  nova_win::SetProcessDpiAwarenessCompat(PROCESS_PER_MONITOR_DPI_AWARE);
 
   AtlInitCommonControls(
       ICC_BAR_CLASSES);  // add flags to support other controls

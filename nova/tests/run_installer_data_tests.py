@@ -34,7 +34,7 @@ class InstallerDataTests(unittest.TestCase):
                 (None, "1.0.6.2", "1.0.6.2-letter-cursor", "1.0.6.2"),
                 ("1.0.6", "1.0.6.2", "1.0.6.2-letter-cursor", "1.0.6"),
                 (None, None, "1.0.6", "1.0.6"),
-                (None, None, None, "1.0.6.1"),
+                (None, None, None, "1.0.6.2"),
             ):
                 env = {k: v for k, v in os.environ.items() if k.upper() not in
                        ("NOVA_APP_VERSION", "NOVA_VI_VERSION", "NOVA_VERSION")}

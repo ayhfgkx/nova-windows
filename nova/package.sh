@@ -24,7 +24,7 @@
 #      output/archives/，核对与 Windows 侧 SHA-256 一致并写 SHA256SUMS。
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="${NOVA_VERSION:-1.0.6.1}"
+VERSION="${NOVA_VERSION:-1.0.6.2}"
 HOST="${NOVA_WIN_HOST:-192.168.1.4}"
 WUSER="${NOVA_WIN_USER:-oliver}"
 MACOS="${NOVA_MACOS_DIR:-../nova-macos}"
@@ -86,7 +86,7 @@ if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
     [ -f "$f" ] && wput "$f" "$W:C:/nova/nova-macos/nova-ui/src/"
   done
   wput "$MACOS"/nova-ui/include/*.h "$W:C:/nova/nova-macos/nova-ui/include/"
-  wput "$MACOS"/nova-lm/nova_lm.cc "$MACOS"/nova-lm/tree_lm.h "$MACOS"/nova-lm/build-win.cmake "$MACOS"/nova-lm/librime-nova.patch "$MACOS"/nova-lm/librime-lua-gc.patch "$MACOS"/nova-lm/mixed_tokenizer.h "$MACOS"/nova-lm/nova_context_helpers.h "$W:C:/nova/nova-macos/nova-lm/"
+  wput "$MACOS"/nova-lm/nova_lm.cc "$MACOS"/nova-lm/tree_lm.h "$MACOS"/nova-lm/tree_lm_iface.h "$MACOS"/nova-lm/beam_policy.h "$MACOS"/nova-lm/build-win.cmake "$MACOS"/nova-lm/librime-nova.patch "$MACOS"/nova-lm/librime-lua-gc.patch "$MACOS"/nova-lm/mixed_tokenizer.h "$MACOS"/nova-lm/nova_context_helpers.h "$W:C:/nova/nova-macos/nova-lm/"
 
   echo "== 编译（rime.dll、x64、Win32）"
   out=$(wssh "set \"NOVA_APP_VERSION=${VERSION}\"&& C:\\nova\\nova-windows\\nova\\win-setup\\build.bat")
@@ -102,6 +102,10 @@ if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
   done
   wget_ "C:/nova/src/librime/dist/lib/rime.dll" output/
   wget_ "C:/nova/src/librime/dist/bin/rime_deployer.exe" output/
+  rm -f output/ggml*.dll
+  wget_ "C:/nova/nova-windows/output/ggml.dll" output/
+  wget_ "C:/nova/nova-windows/output/ggml-base.dll" output/
+  scp -O -q -F "$SSHCFG" "$W:C:/nova/nova-windows/output/ggml-cpu-*.dll" output/ || { echo "没取到 ggml-cpu-*.dll"; exit 1; }
 fi
 cp LICENSE.txt output/LICENSE.txt
 
@@ -116,7 +120,7 @@ rm -rf "$D"
   shared="$stage/nova-macos"
   git clone -q --shared --no-checkout . "$windows"
   git clone -q --shared --no-checkout -c core.autocrlf=false "$MACOS" "$shared"
-  git -C "$shared" checkout -q --detach 47a98280196f20baf43b10354f30b3f8cf87a25a
+  git -C "$shared" checkout -q --detach 1fd649233ccd855f848877092db58dd09ff3b230
   D="$windows/output/nova-data"
   mkdir -p "$windows/nova/win-setup" "$windows/nova/patches" "$D"
   cp nova/win-setup/stage_navigation_runtime.py "$windows/nova/win-setup/"
