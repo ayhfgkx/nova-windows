@@ -186,7 +186,7 @@ new file mode 100644
 index 0000000..814910d
 --- /dev/null
 +++ b/nova-schema/lua/nova_navigation.lua
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,121 @@
 +-- Trusted navigation only: target matching, key bindings and cycling belong to plugins.
 +local layouts = require("nova_layout")
 +local quanpin = require("nova_quanpin")
@@ -280,7 +280,6 @@ index 0000000..814910d
 +end
 +
 +function M.move(ctx, position, before)
-+        .. " before=" .. tostring(before == true))
 +    if type(position) ~= "number" or position ~= math.floor(position)
 +        or (before ~= nil and type(before) ~= "boolean") then
 +        return false
@@ -304,7 +303,6 @@ index 0000000..814910d
 +    ctx:set_property("nova_cycle", "")
 +    ctx:set_property("nova_focus_next", "")
 +    ctx:set_property("nova_list", "")
-+        .. " raw_cursor=" .. position .. " code_cursor=" .. cursor .. " before=" .. tostring(before == true))
 +    ctx:refresh_non_confirmed_composition()
 +    return true
 +end
