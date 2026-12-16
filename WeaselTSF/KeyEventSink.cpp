@@ -2,6 +2,7 @@
 #include "WeaselIPC.h"
 #include "WeaselTSF.h"
 #include <KeyEvent.h>
+#include <NovaDiagLog.h>
 #include "CandidateList.h"
 #include "ResponseParser.h"
 #include <NovaOptions.h>
@@ -239,19 +240,37 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
       }
     }
 
+    if (wParam == VK_CAPITAL || wParam == VK_ESCAPE) {
+      nova_diag::Write(nova_diag::Format(
+          "tsf.key vk=0x%02X lp=0x%llX key=%u mask=0x%X eaten=%d prev=%u/%d sim=%d caps=%d committed=%d composing=%d",
+          static_cast<unsigned>(wParam),
+          static_cast<unsigned long long>(lParam),
+          static_cast<unsigned>(ke.keycode), static_cast<unsigned>(ke.mask),
+          static_cast<int>(*pfEaten),
+          static_cast<unsigned>(prevKeyEvent.keycode), prevfEaten == TRUE,
+          keyCountToSimulate, (GetKeyState(VK_CAPITAL) & 0x01) != 0,
+          _committed != FALSE, _status.composing));
+    }
     if (ke.keycode == ibus::Caps_Lock) {
       if (prevKeyEvent.keycode == ibus::Caps_Lock && prevfEaten == TRUE &&
           (ke.mask & ibus::RELEASE_MASK) && (!keyCountToSimulate)) {
-        if ((GetKeyState(VK_CAPITAL) & 0x01)) {
-          if (_committed || (!*pfEaten && _status.composing)) {
-            keyCountToSimulate = 2;
-            INPUT inputs[2];
-            inputs[0].type = INPUT_KEYBOARD;
-            inputs[0].ki = {VK_CAPITAL, 0, 0, 0, 0};
-            inputs[1].type = INPUT_KEYBOARD;
-            inputs[1].ki = {VK_CAPITAL, 0, KEYEVENTF_KEYUP, 0, 0};
-            ::SendInput(sizeof(inputs) / sizeof(INPUT), inputs, sizeof(INPUT));
-          }
+        const bool capsOn = (GetKeyState(VK_CAPITAL) & 0x01) != 0;
+        const bool replayCaps = _committed || (!*pfEaten && _status.composing);
+        nova_diag::Write(nova_diag::Format(
+            "tsf.caps-release sim=%d caps=%d committed=%d composing=%d eaten=%d replay=%d",
+            keyCountToSimulate, capsOn, _committed != FALSE, _status.composing,
+            static_cast<int>(*pfEaten), replayCaps));
+        if (capsOn && replayCaps) {
+          keyCountToSimulate = 2;
+          INPUT inputs[2];
+          inputs[0].type = INPUT_KEYBOARD;
+          inputs[0].ki = {VK_CAPITAL, 0, 0, 0, 0};
+          inputs[1].type = INPUT_KEYBOARD;
+          inputs[1].ki = {VK_CAPITAL, 0, KEYEVENTF_KEYUP, 0, 0};
+          const UINT sent =
+              ::SendInput(sizeof(inputs) / sizeof(INPUT), inputs, sizeof(INPUT));
+          nova_diag::Write(nova_diag::Format(
+              "tsf.caps-replay sent=%u requested=2", sent));
         }
         *pfEaten = TRUE;
       }

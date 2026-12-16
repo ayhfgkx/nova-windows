@@ -457,8 +457,15 @@ bool UpdateArmed(HWND window,
   armed = armed && enabled && window != nullptr;
   // An active owner cannot be replaced by another TSF instance. A release from
   // a non-owner is ignored for the same reason.
-  if (owner != nullptr && owner != window && (ownerArmed || !armed))
+  if (owner != nullptr && owner != window && (ownerArmed || !armed)) {
+    nova_diag::LogIfChanged(
+        "keyboard hook.owner",
+        nova_diag::Format(
+            "conflict owner=0x%p owner_armed=%d request=0x%p request_armed=%d enabled=%d",
+            reinterpret_cast<void*>(owner), ownerArmed,
+            reinterpret_cast<void*>(window), armed, enabled));
     return false;
+  }
   const bool previousEnabled = g_enabled.load(std::memory_order_relaxed);
   const HWND previousWindow = owner;
   const unsigned previousConfigured =
@@ -481,19 +488,44 @@ bool UpdateArmed(HWND window,
     g_state.armed.store(nextArmed, std::memory_order_relaxed);
     g_state.version.fetch_add(1, std::memory_order_release);
   };
-  if (armed && !Start())
+  if (armed && !Start()) {
+    nova_diag::LogIfChanged(
+        "keyboard hook.update",
+        nova_diag::Format(
+            "thread_start_failed owner=0x%p modifier=%u scope=%u",
+            reinterpret_cast<void*>(window), configuredModifier, scope));
     return false;
+  }
   publish(enabled, armed, nextWindow, configuredModifier, scope, candidateMask);
   if (armed) {
     if (!PostToHookThread(kMsgInstall)) {
       publish(previousEnabled, ownerArmed, previousWindow, previousConfigured,
               previousScope, previousCandidateMask);
+      nova_diag::LogIfChanged(
+          "keyboard hook.update",
+          nova_diag::Format(
+              "install_post_failed owner=0x%p modifier=%u scope=%u",
+              reinterpret_cast<void*>(window), configuredModifier, scope));
       return false;
     }
+    nova_diag::LogIfChanged(
+        "keyboard hook.state",
+        nova_diag::Format(
+            "published armed=1 enabled=%d modifier=%u scope=%u owner=0x%p",
+            enabled, configuredModifier, scope,
+            reinterpret_cast<void*>(window)));
     return true;
   }
-  return g_thread.load(std::memory_order_acquire) == nullptr ||
-         PostToHookThread(kMsgUninstall);
+  const bool uninstallPosted =
+      g_thread.load(std::memory_order_acquire) == nullptr ||
+      PostToHookThread(kMsgUninstall);
+  nova_diag::LogIfChanged(
+      "keyboard hook.state",
+      nova_diag::Format(
+          "published armed=0 enabled=%d modifier=%u scope=%u owner=0x%p uninstall_posted=%d",
+          enabled, configuredModifier, scope,
+          reinterpret_cast<void*>(window), uninstallPosted));
+  return uninstallPosted;
 }
 
 void OnModifierPressed(unsigned modifierGroup) {
