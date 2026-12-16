@@ -19,6 +19,11 @@ Snapshot g_state;
 std::atomic<std::uint64_t> g_diagnosticWindow{0};
 constexpr unsigned kDiagnosticPostLimit = 64;
 constexpr DWORD kDiagnosticWindowMs = 5000;
+// Count before filtering or posting: missing log messages must not look like
+// missing callbacks. Counters live for this DLL instance and survive rearming.
+std::atomic<unsigned> g_hookInstallations{0}, g_hookCallbacks{0};
+std::atomic<unsigned> g_hookAltEdges{0}, g_hookWEdges{0}, g_hookJEdges{0};
+std::atomic<unsigned> g_hookCapsEdges{0}, g_hookEscEdges{0}, g_diagnosticLost{0};
 
 // 钩子线程私有状态。
 HHOOK g_hook = nullptr;
@@ -166,7 +171,18 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(nullptr, code, wParam, lParam);
 
   const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
-  if (key->vkCode == VK_CAPITAL || key->vkCode == VK_ESCAPE) {
+  g_hookCallbacks.fetch_add(1, std::memory_order_relaxed);
+  switch (key->vkCode) {
+    case VK_MENU:
+    case VK_LMENU:
+    case VK_RMENU: g_hookAltEdges.fetch_add(1, std::memory_order_relaxed); break;
+    case 'W': g_hookWEdges.fetch_add(1, std::memory_order_relaxed); break;
+    case 'J': g_hookJEdges.fetch_add(1, std::memory_order_relaxed); break;
+    case VK_CAPITAL: g_hookCapsEdges.fetch_add(1, std::memory_order_relaxed); break;
+    case VK_ESCAPE: g_hookEscEdges.fetch_add(1, std::memory_order_relaxed); break;
+  }
+  if (key->vkCode == VK_CAPITAL || key->vkCode == VK_ESCAPE ||
+      key->vkCode == 'W' || key->vkCode == 'J') {
     const HWND window = g_state.window.load(std::memory_order_acquire);
     if (window != nullptr) {
       const unsigned extraKind = key->dwExtraInfo == 0 ? 0 :
@@ -311,6 +327,7 @@ void InstallOnHookThread() {
   }
   g_hook_module = module;
   g_hook = hook;
+  g_hookInstallations.fetch_add(1, std::memory_order_relaxed);
   const HWND owner = g_state.window.load(std::memory_order_acquire);
   if (owner != nullptr)
     PostDiagnostic(owner, kHookDiagnosticMessage, 0,
@@ -394,8 +411,12 @@ bool PostToHookThread(DWORD message) {
 }  // namespace
 
 bool PostDiagnostic(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
-  if (window == nullptr)
+  const auto dropped = [] {
+    g_diagnosticLost.fetch_add(1, std::memory_order_relaxed);
     return false;
+  };
+  if (window == nullptr)
+    return dropped();
   std::uint64_t previous = g_diagnosticWindow.load(std::memory_order_relaxed);
   for (unsigned attempt = 0; attempt < 4; ++attempt) {
     const DWORD now = GetTickCount();
@@ -406,7 +427,7 @@ bool PostDiagnostic(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
       count = 0;
     }
     if (count > kDiagnosticPostLimit)
-      return false;
+      return dropped();
     const std::uint64_t next = (static_cast<std::uint64_t>(start) << 32) |
                                static_cast<std::uint64_t>(count + 1);
     if (!g_diagnosticWindow.compare_exchange_weak(previous, next,
@@ -414,11 +435,30 @@ bool PostDiagnostic(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
       continue;
     if (count == kDiagnosticPostLimit) {
       PostMessageW(window, kHookDiagnosticMessage, 0, kHookDiagRateLimited);
-      return false;
+      return dropped();
     }
-    return PostMessageW(window, message, wParam, lParam) != FALSE;
+    if (!PostMessageW(window, message, wParam, lParam))
+      return dropped();
+    return true;
   }
-  return false;
+  return dropped();
+}
+
+void LogDiagnosticCounters(const char* stage, HWND window) {
+  // No calls from HookProc: file I/O stays on the publishing/owner thread.
+  nova_diag::Write(nova_diag::Format(
+      "keyboard hook.counters stage=%s owner=0x%p thread=%lu installs=%u callbacks=%u alt_edges=%u w_edges=%u j_edges=%u caps_edges=%u esc_edges=%u diag_lost=%u sample_tick=%lu",
+      stage, reinterpret_cast<void*>(window),
+      static_cast<unsigned long>(g_thread_id.load(std::memory_order_acquire)),
+      g_hookInstallations.load(std::memory_order_relaxed),
+      g_hookCallbacks.load(std::memory_order_relaxed),
+      g_hookAltEdges.load(std::memory_order_relaxed),
+      g_hookWEdges.load(std::memory_order_relaxed),
+      g_hookJEdges.load(std::memory_order_relaxed),
+      g_hookCapsEdges.load(std::memory_order_relaxed),
+      g_hookEscEdges.load(std::memory_order_relaxed),
+      g_diagnosticLost.load(std::memory_order_relaxed),
+      static_cast<unsigned long>(GetTickCount())));
 }
 
 // ---------------------------------------------------------------------------
@@ -614,6 +654,8 @@ bool UpdateArmed(HWND window,
     return false;
   }
   publish(enabled, armed, nextWindow, configuredModifier, scope, candidateMask);
+  if (armed != ownerArmed)
+    LogDiagnosticCounters(armed ? "arm" : "disarm", window);
   if (armed) {
     if (!PostToHookThread(kMsgInstall)) {
       publish(previousEnabled, ownerArmed, previousWindow, previousConfigured,

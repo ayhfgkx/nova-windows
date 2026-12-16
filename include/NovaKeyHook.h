@@ -31,6 +31,8 @@ constexpr UINT kTsfPreservedDiagnosticMessage = WM_APP + 0x56;
 constexpr UINT kTsfReplayDiagnosticMessage = WM_APP + 0x57;
 constexpr UINT kTsfJumpDiagnosticMessage = WM_APP + 0x58;
 bool PostDiagnostic(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+// UI-thread snapshots of cumulative, independently sampled callback counters.
+void LogDiagnosticCounters(const char* stage, HWND window);
 enum HookDiagnosticReason : unsigned {
   kHookDiagInstalled = 1,
   kHookDiagBypassed = 2,

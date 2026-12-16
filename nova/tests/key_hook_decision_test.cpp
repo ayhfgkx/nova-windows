@@ -271,6 +271,50 @@ static void CheckFailOpen() {
   g_thread_id.store(0, std::memory_order_relaxed);
 }
 
+static void CheckCallbackCounters() {
+  using namespace nova::keyhook;
+  MakeState(g_state, true, kAlt, 1, 0);
+  g_state.version.store(0, std::memory_order_relaxed);
+  g_state.window.store(HWND_MESSAGE, std::memory_order_relaxed);
+  g_physical.store(0, std::memory_order_relaxed);
+  const unsigned beforeCallbacks = g_hookCallbacks.load();
+  const unsigned beforeW = g_hookWEdges.load();
+  const unsigned beforeJ = g_hookJEdges.load();
+  const unsigned beforeLost = g_diagnosticLost.load();
+  const unsigned beforeRaw = hookKeyDiagnostics;
+  g_diagnosticWindow.store(0, std::memory_order_relaxed);
+  const auto send = [](DWORD vk, DWORD flags, ULONG_PTR extra = 0) {
+    KBDLLHOOKSTRUCT key{vk, 0x11, flags, 0, extra};
+    return HookProc(HC_ACTION, (flags & LLKHF_UP) ? WM_KEYUP : WM_KEYDOWN,
+                    reinterpret_cast<LPARAM>(&key));
+  };
+  Check("raw diagnostics: W without Alt still passes", send('W', 0) == 0);
+  Check("raw diagnostics: W without Alt is recorded",
+        hookKeyDiagnostics == beforeRaw + 1 && (lastHookKey & 0xffu) == 'W');
+  Check("raw diagnostics: W up still passes", send('W', LLKHF_UP) == 0);
+  Check("raw diagnostics: W up is recorded",
+        hookKeyDiagnostics == beforeRaw + 2 && ((lastHookKey >> 8) & LLKHF_UP));
+  failDiagnosticPost = true;
+  Check("raw diagnostics: marked J bypass remains unchanged",
+        send('J', LLKHF_INJECTED, kChordReplayTag) == 0);
+  failDiagnosticPost = false;
+  g_state.window.store(nullptr, std::memory_order_relaxed);
+  Check("raw diagnostics: missing owner still passes", send('J', 0) == 0);
+  Check("callback counts survive flags, bypass, failed post and missing owner",
+        g_hookCallbacks == beforeCallbacks + 4 && g_hookWEdges == beforeW + 2 &&
+        g_hookJEdges == beforeJ + 2 && g_diagnosticLost > beforeLost);
+  g_diagnosticWindow.store((static_cast<std::uint64_t>(GetTickCount()) << 32) |
+                               (kDiagnosticPostLimit + 1),
+                           std::memory_order_relaxed);
+  g_state.window.store(HWND_MESSAGE, std::memory_order_relaxed);
+  const unsigned beforeLimited = g_diagnosticLost.load();
+  Check("rate-limited raw W still passes", send('W', 0) == 0);
+  Check("entry counts survive diagnostic limit",
+        g_hookWEdges == beforeW + 3 && g_diagnosticLost > beforeLimited);
+  g_state.armed.store(false, std::memory_order_relaxed);
+  g_state.window.store(nullptr, std::memory_order_relaxed);
+}
+
 static void CheckDiagnosticConcurrency() {
   using namespace nova::keyhook;
   g_diagnosticWindow.store(static_cast<std::uint64_t>(GetTickCount()) << 32,
@@ -408,6 +452,7 @@ int main() {
   CheckRemoteInput();
   CheckModifierRearm();
   CheckFailOpen();
+  CheckCallbackCounters();
   CheckDiagnosticConcurrency();
   if (g_failures == 0) {
     std::printf("PASS: key hook decision covers armed/unarmed, exact modifier match, "

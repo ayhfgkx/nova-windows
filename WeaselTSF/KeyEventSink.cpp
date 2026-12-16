@@ -426,6 +426,7 @@ LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
       nova_diag::Write(nova_diag::Format(
           "keyboard hook installed owner=0x%p tick=%lu",
           reinterpret_cast<void*>(hwnd), static_cast<unsigned long>(GetMessageTime())));
+      nova::keyhook::LogDiagnosticCounters("installed-message", hwnd);
       return 0;
     }
     const char* reasonText = "unknown";
@@ -508,6 +509,7 @@ LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
         (data >> 7) & 1u, (data >> 8) & 1u, (data >> 9) & 1u,
         (data >> 10) & 1u, (data >> 11) & 1u, (data >> 12) & 1u,
         (data >> 13) & 1u, static_cast<unsigned long>(GetMessageTime())));
+    nova::keyhook::LogDiagnosticCounters("preserved-message", hwnd);
     return 0;
   }
   if (message == nova::keyhook::kTsfReplayDiagnosticMessage) {
