@@ -318,7 +318,8 @@ void InstallOnHookThread() {
         "keyboard hook: GetModuleHandleExW failed, error=%lu", GetLastError()));
     return;
   }
-  HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, HookProc, module, 0);
+  // Low-level callbacks run in this process; keep the DLL reference for their lifetime.
+  HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, HookProc, nullptr, 0);
   if (hook == nullptr) {
     nova_diag::Write(nova_diag::Format(
         "keyboard hook: SetWindowsHookExW failed, error=%lu", GetLastError()));
