@@ -240,26 +240,29 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
       }
     }
 
-    if (wParam == VK_CAPITAL || wParam == VK_ESCAPE) {
-      nova_diag::Write(nova_diag::Format(
-          "tsf.key vk=0x%02X lp=0x%llX key=%u mask=0x%X eaten=%d prev=%u/%d sim=%d caps=%d committed=%d composing=%d",
-          static_cast<unsigned>(wParam),
-          static_cast<unsigned long long>(lParam),
-          static_cast<unsigned>(ke.keycode), static_cast<unsigned>(ke.mask),
-          static_cast<int>(*pfEaten),
-          static_cast<unsigned>(prevKeyEvent.keycode), prevfEaten == TRUE,
-          keyCountToSimulate, (GetKeyState(VK_CAPITAL) & 0x01) != 0,
-          _committed != FALSE, _status.composing));
+    if (_novaLetterJumpWindow && (wParam == VK_CAPITAL || wParam == VK_ESCAPE)) {
+      // The previous key may be typed text; only retain whether it was Caps.
+      const WPARAM data = static_cast<unsigned>(wParam) |
+          ((static_cast<unsigned>(ke.mask) & 0xffffu) << 8) |
+          ((*pfEaten ? 1u : 0u) << 24) |
+          ((prevKeyEvent.keycode == ibus::Caps_Lock ? 1u : 0u) << 25) |
+          ((prevfEaten ? 1u : 0u) << 26) |
+          (((GetKeyState(VK_CAPITAL) & 0x01) ? 1u : 0u) << 27) |
+          ((_committed ? 1u : 0u) << 28) |
+          ((_status.composing ? 1u : 0u) << 29) |
+          ((static_cast<unsigned>(keyCountToSimulate) & 3u) << 30);
+      nova::keyhook::PostDiagnostic(_novaLetterJumpWindow, nova::keyhook::kTsfCapsDiagnosticMessage,
+                   data, lParam);
     }
     if (ke.keycode == ibus::Caps_Lock) {
       if (prevKeyEvent.keycode == ibus::Caps_Lock && prevfEaten == TRUE &&
           (ke.mask & ibus::RELEASE_MASK) && (!keyCountToSimulate)) {
         const bool capsOn = (GetKeyState(VK_CAPITAL) & 0x01) != 0;
         const bool replayCaps = _committed || (!*pfEaten && _status.composing);
-        nova_diag::Write(nova_diag::Format(
-            "tsf.caps-release sim=%d caps=%d committed=%d composing=%d eaten=%d replay=%d",
-            keyCountToSimulate, capsOn, _committed != FALSE, _status.composing,
-            static_cast<int>(*pfEaten), replayCaps));
+        if (_novaLetterJumpWindow)
+          nova::keyhook::PostDiagnostic(_novaLetterJumpWindow, nova::keyhook::kTsfCapsDiagnosticMessage,
+                       1, static_cast<LPARAM>((capsOn ? 1u : 0u) |
+                                             (replayCaps ? 2u : 0u)));
         if (capsOn && replayCaps) {
           keyCountToSimulate = 2;
           INPUT inputs[2];
@@ -269,8 +272,9 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
           inputs[1].ki = {VK_CAPITAL, 0, KEYEVENTF_KEYUP, 0, 0};
           const UINT sent =
               ::SendInput(sizeof(inputs) / sizeof(INPUT), inputs, sizeof(INPUT));
-          nova_diag::Write(nova_diag::Format(
-              "tsf.caps-replay sent=%u requested=2", sent));
+          if (_novaLetterJumpWindow)
+            nova::keyhook::PostDiagnostic(_novaLetterJumpWindow, nova::keyhook::kTsfCapsDiagnosticMessage,
+                         2, static_cast<LPARAM>(sent));
         }
         *pfEaten = TRUE;
       }
@@ -410,11 +414,18 @@ LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
   WeaselTSF* self =
       reinterpret_cast<WeaselTSF*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (message == nova::keyhook::kHookDiagnosticMessage) {
-    const unsigned reason = static_cast<unsigned>(lParam);
+    const unsigned data = static_cast<unsigned>(wParam);
+    const unsigned reason = data == 0 ? static_cast<unsigned>(lParam) : data >> 26;
+    if (wParam == 0 && reason == nova::keyhook::kHookDiagRateLimited) {
+      nova_diag::Write(nova_diag::Format(
+          "keyboard diagnostic rate-limited (64 posts / 5 sec) tick=%lu",
+          static_cast<unsigned long>(GetMessageTime())));
+      return 0;
+    }
     if (wParam == 0 && reason == nova::keyhook::kHookDiagInstalled) {
       nova_diag::Write(nova_diag::Format(
-          "keyboard hook installed owner=0x%p",
-          reinterpret_cast<void*>(hwnd)));
+          "keyboard hook installed owner=0x%p tick=%lu",
+          reinterpret_cast<void*>(hwnd), static_cast<unsigned long>(GetMessageTime())));
       return 0;
     }
     const char* reasonText = "unknown";
@@ -433,10 +444,88 @@ LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
       case nova::keyhook::kHookDiagAltEdgeSwallowed: reasonText = "alt_edge_swallowed"; break;
       case nova::keyhook::kHookDiagAltRearmPosted: reasonText = "alt_rearm_posted"; break;
     }
-    const unsigned vk = static_cast<unsigned>(wParam);
+    const unsigned vk = data & 0xffu;
     const char* keyName = vk == 'W' ? "W" : vk == 'J' ? "J" : "Alt";
-    nova_diag::Write(nova_diag::Format("keyboard hook %s: %s", keyName,
-                                       reasonText));
+    nova_diag::Write(nova_diag::Format(
+        "keyboard hook %s: %s flags=0x%02X physical=0x%X owned=0x%X event_tick=%lu tick=%lu",
+        keyName, reasonText, (data >> 8) & 0xffu, (data >> 16) & 31u,
+        (data >> 21) & 31u, static_cast<unsigned long>(static_cast<DWORD>(lParam)),
+        static_cast<unsigned long>(GetMessageTime())));
+    return 0;
+  }
+  if (message == nova::keyhook::kHookKeyDiagnosticMessage) {
+    const unsigned data = static_cast<unsigned>(wParam);
+    nova_diag::Write(nova_diag::Format(
+        "keyboard hook key vk=0x%02X flags=0x%02X scan=0x%02X extra_kind=%u event_tick=%lu tick=%lu",
+        data & 0xffu, (data >> 8) & 0xffu, (data >> 16) & 0xffu,
+        (data >> 24) & 3u, static_cast<unsigned long>(static_cast<DWORD>(lParam)),
+        static_cast<unsigned long>(GetMessageTime())));
+    return 0;
+  }
+  if (message == nova::keyhook::kTsfCapsDiagnosticMessage) {
+    if (wParam == 1 || wParam == 2) {
+      nova_diag::Write(nova_diag::Format(
+          "tsf.caps-%s value=0x%X tick=%lu",
+          wParam == 1 ? "release" : "replay-sent",
+          static_cast<unsigned>(lParam), static_cast<unsigned long>(GetMessageTime())));
+    } else {
+      const unsigned data = static_cast<unsigned>(wParam);
+      nova_diag::Write(nova_diag::Format(
+          "tsf.key vk=0x%02X lp=0x%X mask=0x%X eaten=%u prev_caps=%u prev_eaten=%u caps=%u committed=%u composing=%u sim=%u tick=%lu",
+          data & 0xffu, static_cast<unsigned>(lParam), (data >> 8) & 0xffffu,
+          (data >> 24) & 1u, (data >> 25) & 1u, (data >> 26) & 1u,
+          (data >> 27) & 1u, (data >> 28) & 1u, (data >> 29) & 1u,
+          (data >> 30) & 3u, static_cast<unsigned long>(GetMessageTime())));
+    }
+    return 0;
+  }
+  if (message == nova::keyhook::kTsfRouteDiagnosticMessage) {
+    const unsigned data = static_cast<unsigned>(wParam);
+    const char* const stages[] = {
+        "unknown", "entry", "synthetic_pass", "synthetic_eaten",
+        "held_key_up", "unowned_key_up", "held_edge_fallthrough",
+        "held_dispatch_replay", "held_continuation", "modifier_mismatch_replay",
+        "modifier_mismatch_fallthrough", "modifier_not_down", "authorized",
+        "outside_scope", "unauthorized", "unaccepted_replay",
+        "unaccepted_fallthrough", "dispatch_failed_replay",
+        "dispatch_accepted", "already_claimed"};
+    const unsigned stage = (data >> 8) & 31u;
+    nova_diag::Write(nova_diag::Format(
+        "tsf.route key=%c phase=%s edge=%s stage=%s eaten=%d configured=%u physical=0x%X scope=%u armed=%u hook=%u tick=%lu",
+        static_cast<char>(data & 0xffu), (data & (1u << 13)) ? "real" : "test",
+        (data & (1u << 14)) ? "up" : "down",
+        stage < sizeof(stages) / sizeof(stages[0]) ? stages[stage] : "unknown",
+        static_cast<int>((data >> 15) & 3u) - 1, (data >> 17) & 7u,
+        (data >> 20) & 31u, (data >> 25) & 3u, (data >> 28) & 1u,
+        (data >> 27) & 1u, static_cast<unsigned long>(GetMessageTime())));
+    return 0;
+  }
+  if (message == nova::keyhook::kTsfPreservedDiagnosticMessage) {
+    const unsigned data = static_cast<unsigned>(lParam);
+    nova_diag::Write(nova_diag::Format(
+        "tsf.preserved key=%c modifier=%u physical=0x%X continuation=%u authorized=%u claimed=%u attempted=%u accepted=%u replay_attempted=%u eaten=%u tick=%lu",
+        static_cast<char>(wParam), data & 3u, (data >> 2) & 31u,
+        (data >> 7) & 1u, (data >> 8) & 1u, (data >> 9) & 1u,
+        (data >> 10) & 1u, (data >> 11) & 1u, (data >> 12) & 1u,
+        (data >> 13) & 1u, static_cast<unsigned long>(GetMessageTime())));
+    return 0;
+  }
+  if (message == nova::keyhook::kTsfReplayDiagnosticMessage) {
+    const unsigned data = static_cast<unsigned>(lParam);
+    nova_diag::Write(nova_diag::Format(
+        "tsf.replay key=%c requested=%u sent=%u tick=%lu",
+        static_cast<char>(wParam), data & 0xffffu, (data >> 16) & 0xffffu,
+        static_cast<unsigned long>(GetMessageTime())));
+    return 0;
+  }
+  if (message == nova::keyhook::kTsfJumpDiagnosticMessage) {
+    const unsigned data = static_cast<unsigned>(wParam);
+    nova_diag::Write(nova_diag::Format(
+        "tsf.jump key=%c modifier=%u context=%u authorized=%u in_set=%u scope=%u dispatch_attempted=%u dispatched=%u replay_attempted=%u result_tick=%lu",
+        static_cast<char>(data & 0xffu), (data >> 8) & 3u,
+        (data >> 10) & 1u, (data >> 11) & 1u, (data >> 12) & 1u,
+        (data >> 13) & 3u, (data >> 15) & 1u, (data >> 16) & 1u,
+        (data >> 17) & 1u, static_cast<unsigned long>(static_cast<DWORD>(lParam))));
     return 0;
   }
   if (message == nova::keyhook::kJumpMessage) {
@@ -468,22 +557,25 @@ void WeaselTSF::_NovaLetterJumpChord(int letterIndex) {
   const bool hasContext = context != nullptr;
   const bool authorized = hasContext && _LetterJumpAuthorized(context);
   const bool inSet = _novaKeyCapture.captures(letterIndex);
+  const auto logJump = [&](bool attempted, bool dispatched, bool replayed) {
+    if (_novaLetterJumpWindow && (key == 'W' || key == 'J')) {
+      const WPARAM data = key | ((_novaKeyCapture.tsfModifier() & 3u) << 8) |
+          ((hasContext ? 1u : 0u) << 10) | ((authorized ? 1u : 0u) << 11) |
+          ((inSet ? 1u : 0u) << 12) | ((_novaKeyCapture.scope & 3u) << 13) |
+          ((attempted ? 1u : 0u) << 15) | ((dispatched ? 1u : 0u) << 16) |
+          ((replayed ? 1u : 0u) << 17);
+      nova::keyhook::PostDiagnostic(_novaLetterJumpWindow,
+          nova::keyhook::kTsfJumpDiagnosticMessage, data, GetTickCount());
+    }
+  };
   if (!hasContext || !authorized || !inSet) {
     const bool replayed = _NovaReplayLetter(key);
-    if (key == 'W' || key == 'J')
-      nova_diag::Write(nova_diag::Format(
-          "tsf Alt+%c: context=%d authorized=%d in_set=%d scope=%u replayed=%d",
-          static_cast<char>(key), hasContext, authorized, inSet,
-          _novaKeyCapture.scope, replayed));
+    logJump(false, false, replayed);
     return;
   }
   const bool dispatched = _DispatchLetterJump(context, key);
   const bool replayed = dispatched ? false : _NovaReplayLetter(key);
-  if (key == 'W' || key == 'J')
-    nova_diag::Write(nova_diag::Format(
-        "tsf Alt+%c: context=1 authorized=1 in_set=%d scope=%u dispatched=%d replayed=%d",
-        static_cast<char>(key), inSet, _novaKeyCapture.scope, dispatched,
-        replayed));
+  logJump(true, dispatched, replayed);
 }
 
 // 修饰键可能投递到另一个上下文。只检查组字状态，派发字母时再核对焦点。
@@ -527,6 +619,30 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
   // Registrations follow the latest plugin snapshot.
   _RefreshLetterJumpPreservedKeys();
   const bool keyUp = (static_cast<ULONG_PTR>(lParam) & 0x80000000u) != 0;
+  const bool diagnosticAltLetter =
+      (wParam == 'W' || wParam == 'J') &&
+      (((static_cast<ULONG_PTR>(lParam) & 0x20000000u) != 0) ||
+       (physical & nova::tsf::kAlt) != 0);
+  enum : unsigned {
+    kEntry = 1, kSyntheticPass, kSyntheticEaten, kHeldKeyUp, kUnownedKeyUp,
+    kHeldFallthrough, kHeldReplay, kHeldContinuation, kMismatchReplay,
+    kMismatchFallthrough, kModifierNotDown, kAuthorized, kOutsideScope,
+    kUnauthorized, kUnacceptedReplay, kUnacceptedFallthrough,
+    kDispatchReplay, kDispatchAccepted, kAlreadyClaimed
+  };
+  const auto logRoute = [&](unsigned stage, int eaten) {
+    if (diagnosticAltLetter && _novaLetterJumpWindow) {
+      const WPARAM data = static_cast<unsigned>(wParam) | (stage << 8) |
+          ((realEvent ? 1u : 0u) << 13) | ((keyUp ? 1u : 0u) << 14) |
+          (static_cast<unsigned>(eaten + 1) << 15) | ((configured & 7u) << 17) |
+          ((physical & 31u) << 20) | ((_novaKeyCapture.scope & 3u) << 25) |
+          ((_novaLetterJumpHookState.enabled ? 1u : 0u) << 27) |
+          ((_novaLetterJumpHookState.armed ? 1u : 0u) << 28);
+      nova::keyhook::PostDiagnostic(_novaLetterJumpWindow, nova::keyhook::kTsfRouteDiagnosticMessage,
+                   data, 0);
+    }
+  };
+  logRoute(kEntry, -1);
   // Nova 定位修饰键边沿归属：六个 vk 全部覆盖（Ctrl/Alt 各左右两侧）。
   // 槽位按 (vk, extended) 组合编号，每组独立配对：左 Ctrl 的 down 不会被
   // 右 Ctrl 的 up 吃掉，反之亦然。
@@ -544,10 +660,12 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
   if (synthetic == 1) {
     // 应用必须收到注入的那一份；Rime 收不到（return true 短路普通路径）。
     *pfEaten = FALSE;
+    logRoute(kSyntheticPass, 0);
     return true;
   }
   if (synthetic == 2) {
     *pfEaten = TRUE;
+    logRoute(kSyntheticEaten, 1);
     return true;
   }
   const int modifierSlot = LetterJumpModifierSlot(wParam);
@@ -645,9 +763,11 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
       *pfEaten = TRUE;
       if (realEvent)
         _novaLetterJumpDispatch.release(letter, keyInfo);
+      logRoute(kHeldKeyUp, 1);
       return true;
     }
     // 定位不持有这次抬起：不吞、不派发，键继续走普通路径。
+    logRoute(kUnownedKeyUp, 0);
     return false;
   }
   const auto phase = realEvent ? nova::tsf::LetterJumpDispatch::Phase::Real
@@ -671,6 +791,7 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
               _novaLetterJumpDispatch.modifier(letter), physical) &&
           !_novaLetterJumpDispatch.paired(letter, phase, keyInfo)) {
         *pfEaten = FALSE;
+        logRoute(kHeldFallthrough, 0);
         return true;
       }
       const bool fresh = _novaLetterJumpDispatch.claim(
@@ -684,8 +805,10 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
       if (fresh && stillAuthorized &&
           !_DispatchLetterJump(pContext, wParam)) {
         rejectJump();
+        logRoute(kHeldReplay, *pfEaten);
         return true;
       }
+      logRoute(kHeldContinuation, *pfEaten);
       return true;  // Previously eaten down cannot leak its Real/repeat edge.
     }
   }
@@ -695,11 +818,14 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
       // 也不能把裸键放给应用 —— 补一条完整的快捷键。
       if (reinjectChord(wParam)) {
         *pfEaten = TRUE;
+        logRoute(kMismatchReplay, 1);
         return true;
       }
       *pfEaten = FALSE;  // Preserve extra Shift/Win/AltGr in the official path.
+      logRoute(kMismatchFallthrough, 0);
       return true;
     }
+    logRoute(kModifierNotDown, -1);
     return false;
   }
   // ITfKeyEventSink Test/Real is authoritative for consumption; PreserveKey is
@@ -707,20 +833,28 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
   const bool authorized = _LetterJumpAuthorized(pContext);
   const bool allowed = _novaKeyCapture.captures(letter);
   *pfEaten = authorized && allowed;
+  logRoute(authorized ? (allowed ? kAuthorized : kOutsideScope)
+                      : kUnauthorized,
+           *pfEaten);
   if (!*pfEaten) {
     // 这个键本来要进应用，而输入法吞掉了修饰键 —— 绝不能让裸字母进应用：
     // 补一条完整的快捷键回去（scope 1 授权时字母已被吞掉，不会走到这里）。
     if (reinjectChord(wParam)) {
       *pfEaten = TRUE;
+      logRoute(kUnacceptedReplay, 1);
       return true;
     }
+    logRoute(kUnacceptedFallthrough, 0);
     return true;
   }
-  if (_novaLetterJumpDispatch.claim(letter, phase, keyInfo, configured) &&
-      !_DispatchLetterJump(pContext, wParam)) {
+  const bool claimed =
+      _novaLetterJumpDispatch.claim(letter, phase, keyInfo, configured);
+  if (claimed && !_DispatchLetterJump(pContext, wParam)) {
     rejectJump();
+    logRoute(kDispatchReplay, *pfEaten);
     return true;
   }
+  logRoute(claimed ? kDispatchAccepted : kAlreadyClaimed, *pfEaten);
   return true;
 }
 
@@ -748,6 +882,17 @@ void WeaselTSF::_NovaSendChord(
   }
   const UINT sent = ::SendInput(static_cast<UINT>(inputs.size()), inputs.data(),
                                 sizeof(INPUT));
+  if (_novaLetterJumpWindow) {
+    for (const auto& event : events) {
+      if ((event.vk == 'W' || event.vk == 'J') && !event.up) {
+        const LPARAM counts = static_cast<LPARAM>((inputs.size() & 0xffffu) |
+                                                   ((sent & 0xffffu) << 16));
+        nova::keyhook::PostDiagnostic(_novaLetterJumpWindow, nova::keyhook::kTsfReplayDiagnosticMessage,
+                     event.vk, counts);
+        break;
+      }
+    }
+  }
   if (sent == inputs.size())
     return;
   // 部分投递（例如 UIPI 拦截）：把抬起补发出去，绝不让应用卡住修饰键。
@@ -1019,20 +1164,42 @@ STDMETHODIMP WeaselTSF::OnPreservedKey(ITfContext* pContext,
               modifier == _novaKeyCapture.tsfModifier() &&
               _novaKeyCapture.captures(letter),
           modifier, physical);
+      const bool diagnosticKey = (modifier & nova::tsf::kAlt) != 0 &&
+          (letter == ('W' - 'A') || letter == ('J' - 'A'));
+      const auto logPreserved = [&](bool claimed, bool attempted,
+                                    bool accepted, bool replayed) {
+        if (diagnosticKey && _novaLetterJumpWindow) {
+          const LPARAM data = (modifier & 3u) | ((physical & 31u) << 2) |
+              ((continuation ? 1u : 0u) << 7) | ((authorized ? 1u : 0u) << 8) |
+              ((claimed ? 1u : 0u) << 9) | ((attempted ? 1u : 0u) << 10) |
+              ((accepted ? 1u : 0u) << 11) | ((replayed ? 1u : 0u) << 12) |
+              ((*pfEaten ? 1u : 0u) << 13);
+          nova::keyhook::PostDiagnostic(_novaLetterJumpWindow,
+                       nova::keyhook::kTsfPreservedDiagnosticMessage,
+                       'A' + letter, data);
+        }
+      };
       if (!continuation && !authorized) {
+        logPreserved(false, false, false, false);
         return S_OK;
       }
       *pfEaten = TRUE;
       const bool claimed = _novaLetterJumpDispatch.claim(
           letter, nova::tsf::LetterJumpDispatch::Phase::Preserved, 0, modifier);
       const bool dispatched = claimed && authorized;
-      if (dispatched &&
-          !_DispatchLetterJump(pContext, 'A' + letter)) {
-        *pfEaten = _NovaReplayLetter('A' + letter);
-        // 补发后保留这次按下，后续 Test/Real 不能再次派发。
-        if (!*pfEaten)
-          _novaLetterJumpDispatch.release(letter);
+      bool dispatchAccepted = false;
+      bool replayed = false;
+      if (dispatched) {
+        dispatchAccepted = _DispatchLetterJump(pContext, 'A' + letter);
+        if (!dispatchAccepted) {
+          replayed = _NovaReplayLetter('A' + letter);
+          *pfEaten = replayed;
+          // 补发后保留这次按下，后续 Test/Real 不能再次派发。
+          if (!*pfEaten)
+            _novaLetterJumpDispatch.release(letter);
+        }
       }
+      logPreserved(claimed, dispatched, dispatchAccepted, replayed);
       return S_OK;
     }
   }

@@ -22,6 +22,13 @@ HARNESS = r'''#include <windows.h>
 #include <initializer_list>
 #include <NovaLetterJumpReinject.h>
 #include <NovaKeyCapture.h>
+static unsigned routeDiagnosticCount = 0;
+static WPARAM lastRouteDiagnostic = 0;
+static bool failDiagnosticPost = false;
+static BOOL FakePostMessageW(HWND, UINT message, WPARAM data, LPARAM) {
+  if (message == WM_APP + 0x53) { ++routeDiagnosticCount; lastRouteDiagnostic = data; }
+  return failDiagnosticPost ? FALSE : TRUE;
+}
 static ULONGLONG testTick = 100;
 static ULONGLONG FakeGetTickCount64(){return testTick;}
 static SHORT FakeGetKeyState(int){return 0;}
@@ -40,7 +47,10 @@ namespace nova { namespace keyhook {
   inline bool UpdateArmed(HWND, bool, unsigned, unsigned, unsigned, bool) { return true; }
   inline bool Start() { return true; }
   inline void Stop() {}
+  inline bool PostDiagnostic(HWND w, UINT m, WPARAM p, LPARAM l) { return FakePostMessageW(w,m,p,l)!=FALSE; }
   constexpr unsigned kJumpMessage = 0x8000 + 0x51;
+  constexpr unsigned kTsfRouteDiagnosticMessage = WM_APP + 0x53;
+  constexpr unsigned kTsfPreservedDiagnosticMessage = WM_APP + 0x56;
 }  // namespace keyhook
 }
 
@@ -54,6 +64,7 @@ class WeaselTSF {
  public:
   BOOL _fTestKeyDownPending=FALSE,_fTestKeyUpPending=FALSE,_async_edit=FALSE;
   bool _novaLetterJumpOwned[3][26]{};
+  HWND _novaLetterJumpWindow = nullptr;
   nova::KeyCapture _novaKeyCapture;
   WeaselTSF(){publish();}
   void publish(){
@@ -215,6 +226,17 @@ int main(){
   configuredScope=0;configuredModifier=2;WeaselTSF alt;alt.physicalModifiers=2;alt._novaKeyCapture.letters[22]=true;
   BOOL eaten=FALSE;check(alt._RouteLetterJumpKey(&ctx,VK_MENU,0,&eaten,false)&&eaten,"armed Alt down is eaten by the IME and never shown to the application");
   hostDown(alt,ctx,'W',down(0x11),true);check(alt.appKeys==0&&alt.m_client.calls==1&&alt.m_client.mask==8,"Alt-only lowercase w locates without editor shortcut");
+  WeaselTSF trace; trace.physicalModifiers=2; trace._novaKeyCapture.letters[22]=true;
+  trace._novaLetterJumpWindow=HWND_MESSAGE; routeDiagnosticCount=0;
+  BOOL traceEaten=FALSE; trace.OnTestKeyDown(&ctx,'W',down(0x11),&traceEaten);
+  check(traceEaten && trace.m_client.calls==1 && routeDiagnosticCount>0 &&
+        (lastRouteDiagnostic & 0xffu)=='W',
+        "tracked Alt records W even without a context flag");
+  failDiagnosticPost=true; WeaselTSF traceFailure; traceFailure.physicalModifiers=2;
+  traceFailure._novaKeyCapture.letters[22]=true; traceFailure._novaLetterJumpWindow=HWND_MESSAGE;
+  traceEaten=FALSE; traceFailure.OnTestKeyDown(&ctx,'W',down(0x11),&traceEaten);
+  check(traceEaten && traceFailure.m_client.calls==1,"failed diagnostic post does not change dispatch");
+  failDiagnosticPost=false;
   check(alt._RouteLetterJumpKey(&ctx,VK_MENU,static_cast<LPARAM>(0x80000000u),&eaten,false)&&eaten,"armed Alt release is eaten in the Test phase too");
   alt.authorizedState=false;alt.physicalModifiers=0;check(alt._RouteLetterJumpKey(&ctx,VK_MENU,static_cast<LPARAM>(0x80000000u),&eaten,true)&&eaten&&alt.m_client.calls==1,"eaten Alt release stays eaten after authorization changes");
   // Test -> Real without Preserved is the authoritative route.
@@ -598,10 +620,12 @@ def main():
         # 只有钩子自己导入的边沿才能被钩子清掉，TSF 自己的边沿必须留着。
         "mutant_hook_edge_clear":lambda c:c.replace("if ((_novaHookOwnedSlots & bit) != 0 && (owned & group) == 0) {","if ((owned & group) == 0) {"),
         # J: 不命中时必须补注入，否则裸字母直接进应用。
-        "mutant_reinject_missing":lambda c:c.replace("    if (reinjectChord(wParam)) {\n      *pfEaten = TRUE;\n      return true;\n    }\n    return true;","    if (false) {\n      *pfEaten = TRUE;\n      return true;\n    }\n    return true;",1),
+        "mutant_reinject_missing":lambda c:c.replace("    if (reinjectChord(wParam)) {\n      *pfEaten = TRUE;\n      logRoute(kUnacceptedReplay, 1);\n      return true;\n    }\n    logRoute(kUnacceptedFallthrough, 0);\n    return true;","    if (false) {\n      *pfEaten = TRUE;\n      logRoute(kUnacceptedReplay, 1);\n      return true;\n    }\n    logRoute(kUnacceptedFallthrough, 0);\n    return true;",1),
     }
     if args.self_test:
         assert all(mutate(code)!=code for mutate in mutants.values()), "a logical mutation anchor no longer applies"
+        assert 'static_cast<unsigned>(prevKeyEvent.keycode)' not in source, \
+            "diagnostics must not log the previous typed key"
         for token in ("fresh bare Alt down clears the stale ownership", "Alt repeat bit30 keeps the eaten ownership",
                       "extra or missing Ctrl/Alt/Shift/Win/AltGr", "unauthorized chord is not claimed",
                       "wrong-scan key-up cannot release", "mode change after Test preserves Preserved debt",

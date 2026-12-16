@@ -2,6 +2,7 @@
 
 #include <NovaKeyHook.h>
 #include <NovaDiagLog.h>
+#include <cstdint>
 #include <mutex>
 
 namespace nova {
@@ -14,6 +15,10 @@ constexpr DWORD kMsgUninstall = WM_APP + 0x63;
 constexpr DWORD kMsgQuit = WM_APP + 0x64;
 
 Snapshot g_state;
+// Bound temporary diagnostic messages independently of functional jump posts.
+std::atomic<std::uint64_t> g_diagnosticWindow{0};
+constexpr unsigned kDiagnosticPostLimit = 64;
+constexpr DWORD kDiagnosticWindowMs = 5000;
 
 // 钩子线程私有状态。
 HHOOK g_hook = nullptr;
@@ -131,21 +136,25 @@ unsigned SeedPhysicalFromSystem() {
 bool PostToHookThread(DWORD message);
 
 void PostHookDiagnostic(const KBDLLHOOKSTRUCT& key, unsigned reason,
+                        unsigned physical, unsigned owned,
                         const Snapshot* state = nullptr) {
   const bool altEdge = GroupOfVk(key.vkCode) == kAlt &&
                        (key.flags & LLKHF_UP) == 0;
   const bool altLetter = (key.vkCode == 'W' || key.vkCode == 'J') &&
-                         (key.flags & LLKHF_ALTDOWN) != 0 &&
+                         ((key.flags & LLKHF_ALTDOWN) != 0 ||
+                          ((physical | owned) & kAlt) != 0) &&
                          (key.flags & LLKHF_UP) == 0;
   if (!altEdge && !altLetter)
     return;
   const HWND window = state != nullptr
                           ? state->window.load(std::memory_order_relaxed)
                           : g_state.window.load(std::memory_order_acquire);
-  if (window != nullptr)
-    PostMessageW(window, kHookDiagnosticMessage,
-                 static_cast<WPARAM>(key.vkCode),
-                 static_cast<LPARAM>(reason));
+  if (window != nullptr) {
+    const WPARAM data = (key.vkCode & 0xffu) | ((key.flags & 0xffu) << 8) |
+                        ((physical & 31u) << 16) | ((owned & 31u) << 21) |
+                        ((reason & 31u) << 26);
+    PostDiagnostic(window, kHookDiagnosticMessage, data, static_cast<LPARAM>(key.time));
+  }
 }
 
 LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
@@ -157,8 +166,21 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(nullptr, code, wParam, lParam);
 
   const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+  if (key->vkCode == VK_CAPITAL || key->vkCode == VK_ESCAPE) {
+    const HWND window = g_state.window.load(std::memory_order_acquire);
+    if (window != nullptr) {
+      const unsigned extraKind = key->dwExtraInfo == 0 ? 0 :
+          key->dwExtraInfo == kChordReplayTag ? 1 : 2;
+      const WPARAM data = (key->vkCode & 0xffu) | ((key->flags & 0xffu) << 8) |
+                          ((key->scanCode & 0xffu) << 16) | (extraKind << 24);
+      PostDiagnostic(window, kHookKeyDiagnosticMessage, data,
+                     static_cast<LPARAM>(key->time));
+    }
+  }
   if (ShouldBypass(*key)) {
-    PostHookDiagnostic(*key, kHookDiagBypassed);
+    PostHookDiagnostic(*key, kHookDiagBypassed,
+                       g_physical.load(std::memory_order_relaxed),
+                       g_owned_edges.load(std::memory_order_relaxed));
     return CallNextHookEx(nullptr, code, wParam, lParam);
   }
   Event event;
@@ -170,7 +192,8 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
 
   Snapshot state;
   if (!LoadSnapshot(state)) {
-    PostHookDiagnostic(*key, kHookDiagSnapshotUnavailable);
+    PostHookDiagnostic(*key, kHookDiagSnapshotUnavailable, event.physical,
+                       g_owned_edges.load(std::memory_order_relaxed));
     const unsigned group = GroupOfVk(event.vk);
     if (event.keyUp && group != kNone &&
         (g_owned_edges.fetch_and(~group, std::memory_order_relaxed) & group))
@@ -187,7 +210,8 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   const Decision decision = Decide(event, state, held, owned);
   const bool diagnosticLetter = event.vk == 'W' || event.vk == 'J';
   const bool diagnosticKey = !event.keyUp && diagnosticLetter &&
-                             (key->flags & LLKHF_ALTDOWN) != 0;
+                             ((key->flags & LLKHF_ALTDOWN) != 0 ||
+                              ((event.physical | owned) & kAlt) != 0);
   const unsigned diagnosticIndex = diagnosticLetter ? event.vk - 'A' : 0;
   const bool inCandidateSet = diagnosticLetter &&
       (state.candidateMask.load(std::memory_order_relaxed) &
@@ -211,7 +235,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
         reason = kHookDiagModifierMismatch;
       else if (scope == 0 && !inCandidateSet)
         reason = kHookDiagScopeMiss;
-      PostHookDiagnostic(*key, reason, &state);
+      PostHookDiagnostic(*key, reason, event.physical, owned, &state);
     }
     return CallNextHookEx(nullptr, code, wParam, lParam);
   }
@@ -223,7 +247,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
         !PostMessageW(window, kJumpMessage, static_cast<WPARAM>(decision.index),
                       0)) {
       if (diagnosticKey)
-        PostHookDiagnostic(*key, kHookDiagJumpPostFailed, &state);
+        PostHookDiagnostic(*key, kHookDiagJumpPostFailed, event.physical, owned, &state);
       return CallNextHookEx(nullptr, code, wParam, lParam);
     }
   }
@@ -232,7 +256,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
     // 前面的低层钩子可能已看见修饰键按下;重挂后续字母才能先到 Nova。
     if (!decision.release) {
       if (decision.rearm && !PostToHookThread(kMsgRearm)) {
-        PostHookDiagnostic(*key, kHookDiagAltRearmPostFailed, &state);
+        PostHookDiagnostic(*key, kHookDiagAltRearmPostFailed, event.physical, owned, &state);
         return CallNextHookEx(nullptr, code, wParam, lParam);
       }
       g_owned_edges.fetch_or(decision.modifier, std::memory_order_relaxed);
@@ -242,7 +266,8 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
       if (GroupOfVk(event.vk) == kAlt)
         PostHookDiagnostic(*key, decision.rearm ? kHookDiagAltRearmPosted
                                                 : kHookDiagAltEdgeSwallowed,
-                           &state);
+                           event.physical,
+                           g_owned_edges.load(std::memory_order_relaxed), &state);
     } else {
       g_owned_edges.fetch_and(~decision.modifier, std::memory_order_relaxed);
     }
@@ -257,7 +282,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
       g_held_letters.fetch_or(bit, std::memory_order_relaxed);
   }
   if (diagnosticKey)
-    PostHookDiagnostic(*key, kHookDiagSwallowed, &state);
+    PostHookDiagnostic(*key, kHookDiagSwallowed, event.physical, owned, &state);
   return 1;  // 吞掉:应用与其它全局钩子都收不到
 }
 
@@ -288,8 +313,8 @@ void InstallOnHookThread() {
   g_hook = hook;
   const HWND owner = g_state.window.load(std::memory_order_acquire);
   if (owner != nullptr)
-    PostMessageW(owner, kHookDiagnosticMessage, 0,
-                 static_cast<LPARAM>(kHookDiagInstalled));
+    PostDiagnostic(owner, kHookDiagnosticMessage, 0,
+                   static_cast<LPARAM>(kHookDiagInstalled));
 }
 
 bool RemoveHookOnHookThread() {
@@ -367,6 +392,34 @@ bool PostToHookThread(DWORD message) {
 }
 
 }  // namespace
+
+bool PostDiagnostic(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+  if (window == nullptr)
+    return false;
+  std::uint64_t previous = g_diagnosticWindow.load(std::memory_order_relaxed);
+  for (unsigned attempt = 0; attempt < 4; ++attempt) {
+    const DWORD now = GetTickCount();
+    DWORD start = static_cast<DWORD>(previous >> 32);
+    unsigned count = static_cast<unsigned>(previous);
+    if (static_cast<DWORD>(now - start) >= kDiagnosticWindowMs) {
+      start = now;
+      count = 0;
+    }
+    if (count > kDiagnosticPostLimit)
+      return false;
+    const std::uint64_t next = (static_cast<std::uint64_t>(start) << 32) |
+                               static_cast<std::uint64_t>(count + 1);
+    if (!g_diagnosticWindow.compare_exchange_weak(previous, next,
+                                                   std::memory_order_relaxed))
+      continue;
+    if (count == kDiagnosticPostLimit) {
+      PostMessageW(window, kHookDiagnosticMessage, 0, kHookDiagRateLimited);
+      return false;
+    }
+    return PostMessageW(window, message, wParam, lParam) != FALSE;
+  }
+  return false;
+}
 
 // ---------------------------------------------------------------------------
 // 纯判定

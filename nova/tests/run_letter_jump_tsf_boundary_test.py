@@ -93,7 +93,10 @@ namespace nova { namespace keyhook {
   inline bool UpdateArmed(HWND, bool, unsigned, unsigned, unsigned, bool) { return true; }
   inline bool Start() { return true; }
   inline void Stop() {}
+  inline bool PostDiagnostic(HWND, UINT, WPARAM, LPARAM) { return false; }
   constexpr unsigned kJumpMessage = 0x8000 + 0x51;
+  constexpr unsigned kTsfRouteDiagnosticMessage = WM_APP + 0x53;
+  constexpr unsigned kTsfPreservedDiagnosticMessage = WM_APP + 0x56;
 }  // namespace keyhook
 }  // namespace nova
 namespace weasel {

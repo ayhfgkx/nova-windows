@@ -24,6 +24,13 @@ enum : unsigned {
 constexpr UINT kJumpMessage = WM_APP + 0x51;
 // 有限 Alt+J/W 决策诊断；由 TSF 窗口记录，不在低层回调写文件。
 constexpr UINT kHookDiagnosticMessage = WM_APP + 0x52;
+constexpr UINT kTsfRouteDiagnosticMessage = WM_APP + 0x53;
+constexpr UINT kHookKeyDiagnosticMessage = WM_APP + 0x54;
+constexpr UINT kTsfCapsDiagnosticMessage = WM_APP + 0x55;
+constexpr UINT kTsfPreservedDiagnosticMessage = WM_APP + 0x56;
+constexpr UINT kTsfReplayDiagnosticMessage = WM_APP + 0x57;
+constexpr UINT kTsfJumpDiagnosticMessage = WM_APP + 0x58;
+bool PostDiagnostic(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
 enum HookDiagnosticReason : unsigned {
   kHookDiagInstalled = 1,
   kHookDiagBypassed = 2,
@@ -39,6 +46,7 @@ enum HookDiagnosticReason : unsigned {
   kHookDiagAltRearmPostFailed = 12,
   kHookDiagAltEdgeSwallowed = 13,
   kHookDiagAltRearmPosted = 14,
+  kHookDiagRateLimited = 15,
 };
 
 // 32/64 位共用的非零标记，防止定位快捷键的补注入再次进入钩子。

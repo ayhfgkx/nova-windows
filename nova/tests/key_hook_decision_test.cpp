@@ -1,5 +1,7 @@
 #include <cstdio>
 #include <cstring>
+#include <thread>
+#include <vector>
 
 #include "NovaKeyHook.h"
 
@@ -7,14 +9,42 @@
 static unsigned jumps = 0;
 static WPARAM lastJump = 0;
 static bool failJumpPost = false;
+static unsigned diagnostics = 0, hookKeyDiagnostics = 0;
+static WPARAM lastDiagnostic = 0, lastHookKey = 0;
+static LPARAM lastDiagnosticReason = 0, lastDiagnosticTick = 0, lastHookExtra = 0;
+static bool failDiagnosticPost = false;
+static bool concurrentDiagnosticTest = false;
+static std::atomic<unsigned> concurrentPosts{0}, concurrentLimitPosts{0};
 static unsigned threadMessages = 0;
 static bool failThreadPost = false;
-static BOOL RecordJump(HWND, UINT message, WPARAM index, LPARAM) {
+static BOOL RecordJump(HWND, UINT message, WPARAM index, LPARAM detail) {
+  if (concurrentDiagnosticTest && message == nova::keyhook::kTsfRouteDiagnosticMessage) {
+    concurrentPosts.fetch_add(1, std::memory_order_relaxed);
+    return TRUE;
+  }
+  if (concurrentDiagnosticTest && message == nova::keyhook::kHookDiagnosticMessage &&
+      detail == nova::keyhook::kHookDiagRateLimited) {
+    concurrentLimitPosts.fetch_add(1, std::memory_order_relaxed);
+    return TRUE;
+  }
   if (message == nova::keyhook::kJumpMessage) {
     if (failJumpPost)
       return FALSE;
     ++jumps;
     lastJump = index;
+  } else if (message == nova::keyhook::kHookDiagnosticMessage) {
+    ++diagnostics;
+    lastDiagnostic = index;
+    lastDiagnosticReason = index == 0 ? detail : static_cast<LPARAM>(index >> 26);
+    lastDiagnosticTick = detail;
+    if (failDiagnosticPost)
+      return FALSE;
+  } else if (message == nova::keyhook::kHookKeyDiagnosticMessage) {
+    ++hookKeyDiagnostics;
+    lastHookKey = index;
+    lastHookExtra = detail;
+    if (failDiagnosticPost)
+      return FALSE;
   }
   return TRUE;
 }
@@ -149,6 +179,7 @@ static void CheckFailOpen() {
     g_owned_edges.store(0, std::memory_order_relaxed);
     g_held_letters.store(0, std::memory_order_relaxed);
     g_physical.store(0, std::memory_order_relaxed);
+    g_diagnosticWindow.store(0, std::memory_order_relaxed);
   };
 
   reset(true);
@@ -161,7 +192,18 @@ static void CheckFailOpen() {
   g_state.version.store(0, std::memory_order_relaxed);
 
   Check("snapshot test: fresh Alt down owned", send(VK_LMENU, 0x38, 0));
+  const unsigned beforeWDiagnostic = diagnostics;
   Check("snapshot test: W down posts jump", send('W', 0x11, 0));
+  Check("diagnostic: tracked Alt records W even with no Alt flag",
+        diagnostics > beforeWDiagnostic && (lastDiagnostic & 0xffu) == 'W' &&
+        ((lastDiagnostic >> 8) & 0xffu) == 0 &&
+        ((lastDiagnostic >> 16) & kAlt) != 0 &&
+        lastDiagnosticReason == kHookDiagSwallowed);
+  KBDLLHOOKSTRUCT observedW{'W', 0x11, 0, 0x11223344u, 0};
+  PostHookDiagnostic(observedW, kHookDiagSwallowed, kAlt, kAlt, &g_state);
+  Check("diagnostic: W retains the original event time and owned modifier",
+        static_cast<DWORD>(lastDiagnosticTick) == 0x11223344u &&
+        ((lastDiagnostic >> 21) & kAlt) != 0);
   Check("snapshot test: W held",
         (g_held_letters.load(std::memory_order_relaxed) &
          (1u << ('W' - 'A'))) != 0);
@@ -179,8 +221,80 @@ static void CheckFailOpen() {
   Check("post failure: W passes through", !send('W', 0x11, 0));
   Check("post failure: W not held", !g_held_letters);
   failJumpPost = false;
+  reset(true);
+  failDiagnosticPost = true;
+  Check("diagnostic failure: Alt is still owned", send(VK_LMENU, 0x38, 0));
+  Check("diagnostic failure: W is still dispatched", send('W', 0x11, 0));
+  failDiagnosticPost = false;
+  reset(true);
+  g_diagnosticWindow.store((static_cast<std::uint64_t>(GetTickCount()) << 32) |
+                               kDiagnosticPostLimit,
+                           std::memory_order_relaxed);
+  const unsigned beforeExhaustedDiagnostic = diagnostics;
+  Check("diagnostic limit: Alt is still owned", send(VK_LMENU, 0x38, 0));
+  Check("diagnostic limit: W is still dispatched", send('W', 0x11, 0));
+  Check("diagnostic limit: exactly one limit marker",
+        diagnostics == beforeExhaustedDiagnostic + 1 &&
+        lastDiagnosticReason == kHookDiagRateLimited);
+  const DWORD expiredTick = GetTickCount() - kDiagnosticWindowMs;
+  g_diagnosticWindow.store((static_cast<std::uint64_t>(expiredTick) << 32) |
+                               (kDiagnosticPostLimit + 1),
+                           std::memory_order_relaxed);
+  const unsigned beforeResetDiagnostic = diagnostics;
+  KBDLLHOOKSTRUCT loggedAlt{VK_LMENU, 0x38, 0, 0, 0};
+  PostHookDiagnostic(loggedAlt, kHookDiagAltEdgePass, kAlt, 0);
+  Check("diagnostic limit: recording resumes after the window",
+        diagnostics == beforeResetDiagnostic + 1 &&
+        lastDiagnosticReason == kHookDiagAltEdgePass);
+  reset(true);
+  KBDLLHOOKSTRUCT caps{VK_CAPITAL, 0x3a, LLKHF_INJECTED, 0x12345678u, 0x87654321u};
+  const unsigned beforeCapsDiagnostic = hookKeyDiagnostics;
+  Check("diagnostic: injected Caps remains passed",
+        HookProc(HC_ACTION, WM_KEYDOWN, reinterpret_cast<LPARAM>(&caps)) == 0);
+  Check("diagnostic: Caps retains injected flag, scan and event time without raw extra info",
+        hookKeyDiagnostics == beforeCapsDiagnostic + 1 &&
+        (lastHookKey & 0xffu) == VK_CAPITAL &&
+        ((lastHookKey >> 8) & 0xffu) == LLKHF_INJECTED &&
+        ((lastHookKey >> 16) & 0xffu) == 0x3a &&
+        ((lastHookKey >> 24) & 3u) == 2 &&
+        static_cast<ULONG_PTR>(lastHookExtra) == 0x12345678u);
+  caps.dwExtraInfo = kChordReplayTag;
+  HookProc(HC_ACTION, WM_KEYDOWN, reinterpret_cast<LPARAM>(&caps));
+  Check("diagnostic: Nova replay tag is classified", ((lastHookKey >> 24) & 3u) == 1);
+  caps.dwExtraInfo = 0;
+  HookProc(HC_ACTION, WM_KEYDOWN, reinterpret_cast<LPARAM>(&caps));
+  Check("diagnostic: zero extra info is classified", ((lastHookKey >> 24) & 3u) == 0);
+  const unsigned afterCapsDiagnostic = hookKeyDiagnostics;
+  Check("diagnostic: ordinary A is not recorded as a Caps/Esc event",
+        !send('A', 0x1e, 0) && hookKeyDiagnostics == afterCapsDiagnostic);
   reset(false);
   g_thread_id.store(0, std::memory_order_relaxed);
+}
+
+static void CheckDiagnosticConcurrency() {
+  using namespace nova::keyhook;
+  g_diagnosticWindow.store(static_cast<std::uint64_t>(GetTickCount()) << 32,
+                           std::memory_order_relaxed);
+  concurrentPosts.store(0, std::memory_order_relaxed);
+  concurrentLimitPosts.store(0, std::memory_order_relaxed);
+  concurrentDiagnosticTest = true;
+  std::vector<std::thread> threads;
+  for (unsigned i = 0; i < 8; ++i) {
+    threads.emplace_back([] {
+      for (unsigned n = 0; n < 100; ++n)
+        PostDiagnostic(HWND_MESSAGE, kTsfRouteDiagnosticMessage, 'W', 0);
+    });
+  }
+  for (auto& thread : threads)
+    thread.join();
+  concurrentDiagnosticTest = false;
+  Check("diagnostic concurrency: posts are bounded",
+        concurrentPosts > 0 && concurrentPosts <= kDiagnosticPostLimit);
+  Check("diagnostic concurrency: at most one limit marker",
+        concurrentLimitPosts <= 1);
+  Check("diagnostic concurrency: counter saturates",
+        static_cast<unsigned>(g_diagnosticWindow.load(std::memory_order_relaxed)) <=
+            kDiagnosticPostLimit + 1);
 }
 
 int main() {
@@ -294,6 +408,7 @@ int main() {
   CheckRemoteInput();
   CheckModifierRearm();
   CheckFailOpen();
+  CheckDiagnosticConcurrency();
   if (g_failures == 0) {
     std::printf("PASS: key hook decision covers armed/unarmed, exact modifier match, "
                 "AltGr, scope 0/1, modifier edges and priority rearm, release "
