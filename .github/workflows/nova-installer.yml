@@ -32,7 +32,6 @@ jobs:
           python3 -B -I nova/tests/run_official_tsf_input_test.py --self-test
           python3 -B -I nova/tests/run_letter_jump_tsf_test.py --self-test
           python3 -B -I nova/tests/run_letter_jump_tsf_boundary_test.py --self-test
-          python3 -B -I nova/tests/run_letter_jump_trace_test.py --self-test
           python3 -B -I nova/tests/run_d2d_lifetime_test.py --self-test
           python3 -B -I nova/tests/run_key_hook_decision_test.py --self-test
 
@@ -166,8 +165,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Mixed TSF dispatch regression failed' }
           python -B -I nova/tests/run_letter_jump_tsf_boundary_test.py
           if ($LASTEXITCODE -ne 0) { throw 'Preserved registration/authorization regression failed' }
-          python -B -I nova/tests/run_letter_jump_trace_test.py
-          if ($LASTEXITCODE -ne 0) { throw 'Anonymous locator trace regression failed' }
           & ./nova/tests/run_letter_jump.bat
           if ($LASTEXITCODE -ne 0) { throw 'Locator core and dynamic initial-set regression failed' }
           python -B -I nova/tests/run_letter_focus_tests.py

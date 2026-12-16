@@ -15,39 +15,13 @@ index 6d04523..3879690 100644
  local active_lookup_count = 0
  local rng_seeded = false
  
-@@ -831,6 +837,60 @@ local function do_lookup(code, limit)
+@@ -831,6 +843,33 @@ local function do_lookup(code, limit)
      return out
  end
  
 +local function navigation_module()
 +    local ok, nav = pcall(require, "nova_navigation")
 +    return ok and nav or nil
-+end
-+
-+local TRACE_FIELDS = {
-+    keycode = true, modifier = true, mode = true, scope = true, cursor = true, target = true,
-+    segment_count = true, mask = true, accepted = true, focused = true, reason = true,
-+    input_length = true, raw_length = true, before = true, hook = true,
-+}
-+local function navigation_trace(ctx, event, fields)
-+    if not ctx or not ctx.get_property or ctx:get_property("nova_navigation_trace") ~= "1" then return false end
-+    if type(event) ~= "string" or #event > 48 or not event:match("^[a-z_]+$") then return false end
-+    local parts = { "nova_navigation event=" .. event }
-+    if type(fields) == "table" then
-+        local keys = {}
-+        for name in pairs(fields) do if TRACE_FIELDS[name] then keys[#keys + 1] = name end end
-+        table.sort(keys)
-+        for _, name in ipairs(keys) do
-+            local value = fields[name]
-+            if type(value) == "boolean" or (type(value) == "number" and value == math.floor(value) and math.abs(value) <= 67108863) then
-+                parts[#parts + 1] = name .. "=" .. tostring(value)
-+            elseif (name == "mode" or name == "reason") and type(value) == "string" and #value <= 48 and value:match("^[a-z_]+$") then
-+                parts[#parts + 1] = name .. "=" .. value
-+            end
-+        end
-+    end
-+    if log and log.info then log.info(table.concat(parts, " ")) end
-+    return true
 +end
 +
 +local function publish_capture(ctx)
@@ -69,20 +43,16 @@ index 6d04523..3879690 100644
 +        selected.scope, selected.mask, selected.hook and 1 or 0) or ""
 +    if (ctx:get_property("nova_key_capture") or "") ~= value then
 +        ctx:set_property("nova_key_capture", value)
-+        navigation_trace(ctx, value == "" and "capture_cleared" or "capture_published", selected)
 +    end
 +end
 +
  local function make_nova_api(plugin)
      local id, dir = plugin.id, plugin.dir
  
-@@ -969,6 +1029,60 @@ local function make_nova_api(plugin)
+@@ -969,6 +1062,56 @@ local function make_nova_api(plugin)
                  }
              end)
          end,
-+        trace = function(event, fields)
-+            return run_trusted(navigation_trace, active_ctx, event, fields)
-+        end,
 +        navigation = function(ctx)
 +            return run_trusted(function()
 +                local c = ctx and proxy_to_real[ctx]
@@ -107,7 +77,6 @@ index 6d04523..3879690 100644
 +                end
 +                pending_navigation = { ctx = c, input = state.input, raw = state.raw,
 +                    position = position, before = before == true }
-+                navigation_trace(c, "navigation_requested", { target = position, cursor = state.cursor, before = before == true })
 +                return true
 +            end)
 +        end,
@@ -137,7 +106,7 @@ index 6d04523..3879690 100644
          sp_to_zrm = function(pair_or_str, layout_id)
              return run_trusted(function()
                  if not quanpin or not quanpin.sp_pair_to_zrm then return nil end
-@@ -1219,9 +1333,26 @@ end
+@@ -1219,9 +1416,24 @@ end
  -- 调回调前指一遍，不在组件入口处指。
  local function call_hook(env, ctx, plugin, hook_name, fn, ...)
      local prev_engine, prev_ctx, prev_env = active_engine, active_ctx, active_env
@@ -154,17 +123,15 @@ index 6d04523..3879690 100644
 +        if state and state.input == request.input and state.raw == request.raw and
 +            nav.move(ctx, request.position, request.before) then
 +            r1 = kAccepted
-+            navigation_trace(ctx, "navigation_applied", { target = request.position, before = request.before })
 +        else
 +            r1 = kRejected
-+            navigation_trace(ctx, "navigation_rejected", { target = request.position, reason = "stale_request" })
 +        end
 +    end
 +    publish_capture(ctx)
      return ok, r1, r2
  end
  
-@@ -1288,6 +1419,7 @@ local function plugin_allows_point(plugin, point_name)
+@@ -1288,6 +1517,7 @@ local function plugin_allows_point(plugin, point_name)
  end
  
  function M.sync(ctx)
@@ -172,7 +139,7 @@ index 6d04523..3879690 100644
      local dirs = ctx:get_property("nova_hooks") or ""
      local gen = ctx:get_property("nova_plugins_gen") or ""
      local stamp = gen .. "\n" .. dirs
-@@ -1298,6 +1430,9 @@ function M.sync(ctx)
+@@ -1298,6 +1529,9 @@ function M.sync(ctx)
          return false
      end
      loaded_stamp = stamp
@@ -182,7 +149,7 @@ index 6d04523..3879690 100644
      plugins = {}
      alt_gates = {}
      services = {}
-@@ -1371,8 +1506,14 @@ local processor = {}
+@@ -1371,8 +1608,14 @@ local processor = {}
  
  function processor.init(env)
      local ctx = env.engine and env.engine.context
@@ -197,7 +164,7 @@ index 6d04523..3879690 100644
              M.sync(c)
              if c.set_property then
                  c:set_property("nova_idle_ms", "")
-@@ -1392,6 +1533,16 @@ function processor.init(env)
+@@ -1392,6 +1641,16 @@ function processor.init(env)
  end
  
  function processor.fini(env)
@@ -219,23 +186,12 @@ new file mode 100644
 index 0000000..814910d
 --- /dev/null
 +++ b/nova-schema/lua/nova_navigation.lua
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,123 @@
 +-- Trusted navigation only: target matching, key bindings and cycling belong to plugins.
 +local layouts = require("nova_layout")
 +local quanpin = require("nova_quanpin")
 +local tree_keys = require("nova_tree_keys")
 +local M = {}
-+
-+local function trace(ctx, event, detail)
-+    if ctx and ctx.get_property and ctx:get_property("nova_navigation_trace") == "1" and log and log.info then
-+        log.info("nova_navigation " .. event .. " " .. detail)
-+    end
-+end
-+
-+local function reject(ctx, reason)
-+    trace(ctx, "snapshot.reject", reason)
-+    return nil
-+end
 +
 +local function lower(c) return c:match("^[a-z;]$") ~= nil end
 +local function upper(c) return c:match("^[A-Z]$") ~= nil end
@@ -299,21 +255,21 @@ index 0000000..814910d
 +function M.snapshot(ctx)
 +    if not ctx or not ctx.get_option or not ctx.get_property or not ctx.is_composing
 +        or not ctx:is_composing() or ctx:get_option("ascii_mode")
-+        or not tree_keys.navigation_enabled(ctx) then return reject(ctx, "inactive") end
++        or not tree_keys.navigation_enabled(ctx) then return nil end
 +    local input = ctx.input or ""
-+    if input == "" or not input:match("^[a-zA-Z;' `]+$") then return reject(ctx, "input") end
++    if input == "" or not input:match("^[a-zA-Z;' `]+$") then return nil end
 +    local layout = layouts.resolve(ctx)
-+    if layout.kind == "table" then return reject(ctx, "table") end
++    if layout.kind == "table" then return nil end
 +    local composition = ctx.composition
 +    local seg = composition and composition:back()
-+    if not seg or seg._start ~= 0 then return reject(ctx, "composition") end
++    if not seg or seg._start ~= 0 then return nil end
 +    local qp = quanpin.navigation_snapshot(ctx)
-+    if not qp and (layout.transcoded or (ctx:get_property("nova_qp_raw") or "") ~= "") then return reject(ctx, "converter") end
++    if not qp and (layout.transcoded or (ctx:get_property("nova_qp_raw") or "") ~= "") then return nil end
 +    local raw = qp and qp.raw or input
 +    local saved_cursor = ctx:get_property("nova_cursor") or ""
 +    local cursor = tonumber(saved_cursor)
-+    if saved_cursor ~= "" and (not cursor or cursor ~= math.floor(cursor) or cursor < 0 or cursor > #input) then return reject(ctx, "cursor") end
-+    if raw == "" or not raw:match("^[a-zA-Z;' `]+$") then return reject(ctx, "raw") end
++    if saved_cursor ~= "" and (not cursor or cursor ~= math.floor(cursor) or cursor < 0 or cursor > #input) then return nil end
++    if raw == "" or not raw:match("^[a-zA-Z;' `]+$") then return nil end
 +    local focused = cursor ~= nil
 +    cursor = qp and qp.cursor or math.min(math.max(cursor or #input, 0), #input)
 +    if qp then focused = qp.focused end
@@ -324,16 +280,13 @@ index 0000000..814910d
 +end
 +
 +function M.move(ctx, position, before)
-+    trace(ctx, "move.request", "position=" .. (type(position) == "number" and tostring(position) or "invalid")
 +        .. " before=" .. tostring(before == true))
 +    if type(position) ~= "number" or position ~= math.floor(position)
 +        or (before ~= nil and type(before) ~= "boolean") then
-+        trace(ctx, "move.reject", "arguments")
 +        return false
 +    end
 +    local state = M.snapshot(ctx)
 +    if not state or position < 0 or position > #state.raw or not ctx.refresh_non_confirmed_composition then
-+        trace(ctx, "move.reject", "state-or-range")
 +        return false
 +    end
 +    if before then
@@ -342,7 +295,6 @@ index 0000000..814910d
 +            if segment.from == position then found = true break end
 +        end
 +        if not found or not state.raw:sub(position + 1, position + 1):match("^[a-zA-Z]$") then
-+            trace(ctx, "move.reject", "before-boundary")
 +            return false
 +        end
 +    end
@@ -352,7 +304,6 @@ index 0000000..814910d
 +    ctx:set_property("nova_cycle", "")
 +    ctx:set_property("nova_focus_next", "")
 +    ctx:set_property("nova_list", "")
-+    trace(ctx, "move.apply", "input_length=" .. #state.input .. " raw_length=" .. #state.raw
 +        .. " raw_cursor=" .. position .. " code_cursor=" .. cursor .. " before=" .. tostring(before == true))
 +    ctx:refresh_non_confirmed_composition()
 +    return true
@@ -427,7 +378,7 @@ index 38287b0..16de931 100644
  local TABLE_FILE = "nova_quanpin.txt"
  local GARBAGE = -40.0
  -- 简拼音节的罚分，要介于正常音节（二元分数一般在 -3 到 -12）和 GARBAGE 之间。
-@@ -780,6 +784,7 @@ end
+@@ -780,6 +788,7 @@ end
  
  -- 拼音光标移到 r。focused=false 时回到末尾、没有焦点。移动光标时备选回到第一页。
  local function set_raw_cursor(ctx, units, r, focused)
@@ -435,7 +386,7 @@ index 38287b0..16de931 100644
      if focused then
          local c = code_cursor(units, r)
          ctx:set_property("nova_cursor", tostring(c))
-@@ -1094,6 +1099,7 @@ local function init(env)
+@@ -1094,6 +1104,7 @@ local function init(env)
      local ctx = env.engine.context
      sync_algebra(ctx)
      env.units, env.code, env.passthrough = {}, "", false
@@ -443,7 +394,7 @@ index 38287b0..16de931 100644
      env.update = ctx.update_notifier:connect(function(c)
          env.layout = layout_of(c)
          if not env.layout or c.input == "" then
-@@ -1113,6 +1119,7 @@ local function init(env)
+@@ -1113,6 +1125,7 @@ local function init(env)
  end
  
  local function fini(env)
@@ -451,7 +402,7 @@ index 38287b0..16de931 100644
      env.update:disconnect()
  end
  
-@@ -1403,9 +1410,33 @@ local function alt_splits_for_span(raw_pieces, codes)
+@@ -1403,9 +1417,33 @@ local function alt_splits_for_span(raw_pieces, codes)
      return out
  end
  
@@ -509,7 +460,7 @@ index dd736a4..5d96da1 100644
              end
          end
      end
-@@ -1836,6 +1838,7 @@ local function build_tree(env, tokens, seg, cand, stop, partial)
+@@ -1836,6 +1840,7 @@ local function build_tree(env, tokens, seg, cand, stop, partial)
              local rel = tonumber(at) - seg._start
              for _, block in ipairs(blocks) do
                  if offsets[block.first] == rel then
@@ -530,7 +481,7 @@ index f595971..36ec666 100644
  
  -- 全拼简拼的音节是「声母键 + 通配符」两个字符（nVhV），见 nova.schema.yaml 的 abbrev 规则和 nova_quanpin。
  local WILDCARD = "V"
-@@ -42,6 +44,7 @@ local SEMICOLON = 0x3b
+@@ -42,6 +46,7 @@ local SEMICOLON = 0x3b
  local REFRESH = 0xffd1
  
  local function clear(ctx)
@@ -538,7 +489,7 @@ index f595971..36ec666 100644
      ctx:set_property("nova_pins", "")
      ctx:set_property("nova_pins_end", "")
      ctx:set_property("nova_open_from", "")
-@@ -83,6 +86,7 @@ end
+@@ -83,6 +89,7 @@ end
  -- focused=false 时回到末尾、没有焦点。移动光标时备选回到第一页。
  -- 全拼停在音节中间的拼音光标（nova_qp_caret，见 nova_quanpin）不再作数，由 nova_quanpin 按新光标重算。
  local function set_cursor(ctx, cursor, focused)
@@ -546,7 +497,7 @@ index f595971..36ec666 100644
      ctx:set_property("nova_qp_caret", "")
      if focused == false or (focused == nil and cursor >= #ctx.input) then
          ctx:set_property("nova_cursor", "")
-@@ -125,6 +129,7 @@ local function shift_range(from, to, at, removed, inserted, aux)
+@@ -125,6 +133,7 @@ local function shift_range(from, to, at, removed, inserted, aux)
  end
  
  local function shift_properties(ctx, at, removed, inserted, aux, tail_only)
@@ -554,7 +505,7 @@ index f595971..36ec666 100644
      local delta = inserted - removed
      local pins = {}
      for from, to, rest in (ctx:get_property("nova_pins") or ""):gmatch("(%d+):(%d+):([^\n]*)\n") do
-@@ -214,6 +219,7 @@ local learn_commit  -- 定义在 parse_tree 后面
+@@ -214,6 +224,7 @@ local learn_commit  -- 定义在 parse_tree 后面
  local function init(env)
      local ctx = env.engine.context
      env.enabled = env.engine.schema.config:get_bool("nova_tree/enabled") or false
@@ -562,7 +513,7 @@ index f595971..36ec666 100644
      -- 老用户第一次用上 nova_learned 时把 nova_picked.txt 里的词迁过来（只跑一次，见 nova_learn 的 migrate）。
      -- 出错不能影响打字。
      local migrated, err = pcall(function()
-@@ -234,10 +240,15 @@ local function init(env)
+@@ -234,10 +246,15 @@ local function init(env)
      end)
      env.update = ctx.update_notifier:connect(function(c)
          if c.input == "" then clear(c) end
@@ -578,7 +529,7 @@ index f595971..36ec666 100644
      env.commit:disconnect()
      env.update:disconnect()
  end
-@@ -1279,6 +1290,12 @@ local function func(key, env)
+@@ -1279,6 +1301,12 @@ local function func(key, env)
      return 1
  end
  

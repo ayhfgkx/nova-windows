@@ -1,5 +1,6 @@
 # Nova 定位故障：本轮真实宿主核实报告
 
+【历史说明】本文记录过的字母定位 trace 与专用 trace 测试是当时的排障工具，已于 2026-12-15 在用户实测通过后移除；这些记载只描述历史状态，不代表当前代码仍提供该功能。
 日期：2026-12-09。分支 feat/letter-jump-upstream，HEAD 2fb519472f9481600659aa7ad70668fa2413adeb。
 上一轮交接：[HANDOFF-LOCATOR-HOST-FAILURE.md](<F:/DSH/WorkSpace/nova-upstream-locator/HANDOFF-LOCATOR-HOST-FAILURE.md>)。
 

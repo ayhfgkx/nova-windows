@@ -20,7 +20,6 @@ HARNESS = r'''#include <windows.h>
 #include <string>
 #include <atomic>
 #include <initializer_list>
-#include <NovaLetterJumpTrace.h>
 #include <NovaLetterJumpReinject.h>
 #include <NovaKeyCapture.h>
 static ULONGLONG testTick = 100;
@@ -30,12 +29,6 @@ static SHORT FakeGetKeyState(int){return 0;}
 #define GetKeyState FakeGetKeyState
 static bool IsShiftKey(WPARAM k){return k==VK_SHIFT||k==VK_LSHIFT||k==VK_RSHIFT;}
 static bool IsOtherModifier(WPARAM k){return k==VK_CONTROL||k==VK_MENU||k==VK_LWIN||k==VK_RWIN||k==VK_CAPITAL;}
-// The Nova trace switch is injected as always off: this harness must not
-// write any trace file and must not read the registry.
-static bool NovaTraceAlwaysOff(void*) { return false; }
-struct NovaTraceAlwaysOffInstall {
-  NovaTraceAlwaysOffInstall() { nova::trace::SetSwitchReader(&NovaTraceAlwaysOff, nullptr); }
-} nova_trace_always_off_install;
 // @POLICY@
 static unsigned configuredModifier=1, configuredScope=0, configuredMode=1;
 namespace nova { namespace keyhook {
@@ -93,7 +86,7 @@ class WeaselTSF {
   void _UpdateComposition(ITfContext*,bool){if(updateRevokes){_novaKeyCapture.letters={};authorizedState=false;}}
   void _ProcessKeyEvent(WPARAM key,LPARAM,BOOL* eaten){++calls;*eaten=m_client.ProcessKeyEvent(weasel::KeyEvent(static_cast<unsigned>(key-'A'+'a'),configuredModifier==1?4:configuredModifier==2?8:12));}
   bool _NovaReplayLetter(unsigned key);
-  bool _DispatchLetterJump(ITfContext*,WPARAM,const char*);
+  bool _DispatchLetterJump(ITfContext*,WPARAM);
   bool _RouteLetterJumpKey(ITfContext*,WPARAM,LPARAM,BOOL*,bool);
   STDMETHODIMP OnTestKeyDown(ITfContext*,WPARAM,LPARAM,BOOL*);
   STDMETHODIMP OnKeyDown(ITfContext*,WPARAM,LPARAM,BOOL*);
@@ -589,7 +582,7 @@ def main():
         "mutant_authorize":lambda c:c.replace("const bool authorized = _LetterJumpAuthorized(pContext);","const bool authorized = true;",1).replace("if (!_LetterJumpAuthorized(pContext))\n    return false;","if (false)\n    return false;",1),
         "mutant_repeat":lambda c:c.replace("if (fresh && stillAuthorized &&\n          !_DispatchLetterJump", "if (fresh && stillAuthorized &&\n          !(lParam & 0x40000000) &&\n          !_DispatchLetterJump",1),
         # S1: the armed modifier edge must be eaten, not passed to the application.
-        "mutant_alt_eaten":lambda c:c.replace("*pfEaten = TRUE;\n      // Nova trace: the modifier edge was eaten by the IME (pfEaten=1).\n      nova::trace::Decision(bypassDecision, true, false, true);","*pfEaten = FALSE;\n      // Nova trace: the modifier edge was eaten by the IME (pfEaten=1).\n      nova::trace::Decision(bypassDecision, true, false, false);",1),
+        "mutant_alt_eaten":lambda c:c.replace("_novaReinject.NoteOwnedEdge(static_cast<std::size_t>(slot),\n                                  static_cast<unsigned>(wParam),\n                                  modifierExtended);\n      *pfEaten = TRUE;","_novaReinject.NoteOwnedEdge(static_cast<std::size_t>(slot),\n                                  static_cast<unsigned>(wParam),\n                                  modifierExtended);\n      *pfEaten = FALSE;",1),
         # S5: the release of an eaten modifier down must stay eaten as well.
         "mutant_alt_release":lambda c:c.replace("if (bypass) {\n        *pfEaten = TRUE;","if (false) {\n        *pfEaten = TRUE;",1),
         # H2: the Ctrl edge must be taken exactly like the Alt edge.
@@ -605,7 +598,7 @@ def main():
         # 只有钩子自己导入的边沿才能被钩子清掉，TSF 自己的边沿必须留着。
         "mutant_hook_edge_clear":lambda c:c.replace("if ((_novaHookOwnedSlots & bit) != 0 && (owned & group) == 0) {","if ((owned & group) == 0) {"),
         # J: 不命中时必须补注入，否则裸字母直接进应用。
-        "mutant_reinject_missing":lambda c:c.replace("if (reinjectChord(wParam)) {\n      *pfEaten = TRUE;\n      nova::trace::Decision(\"miss_reinject\", authorized, allowed, true);","if (false) {\n      *pfEaten = TRUE;\n      nova::trace::Decision(\"miss_reinject\", authorized, allowed, true);",1),
+        "mutant_reinject_missing":lambda c:c.replace("    if (reinjectChord(wParam)) {\n      *pfEaten = TRUE;\n      return true;\n    }\n    return true;","    if (false) {\n      *pfEaten = TRUE;\n      return true;\n    }\n    return true;",1),
     }
     if args.self_test:
         assert all(mutate(code)!=code for mutate in mutants.values()), "a logical mutation anchor no longer applies"

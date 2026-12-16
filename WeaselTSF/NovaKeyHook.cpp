@@ -1,7 +1,7 @@
 #include "stdafx.h"
 
 #include <NovaKeyHook.h>
-#include <NovaLetterJumpTrace.h>
+#include <NovaDiagLog.h>
 #include <mutex>
 
 namespace nova {
@@ -17,8 +17,6 @@ Snapshot g_state;
 
 // 钩子线程私有状态。
 HHOOK g_hook = nullptr;
-std::atomic<unsigned> g_seen{0};
-std::atomic<unsigned> g_swallowed{0};
 std::atomic<DWORD> g_thread_id{0};
 std::atomic<HANDLE> g_thread{nullptr};
 HANDLE g_ready = nullptr;
@@ -130,6 +128,8 @@ unsigned SeedPhysicalFromSystem() {
   return physical;
 }
 
+bool PostToHookThread(DWORD message);
+
 LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   if (code < 0)
     return CallNextHookEx(nullptr, code, wParam, lParam);
@@ -162,10 +162,8 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(nullptr, code, wParam, lParam);
   }
   const unsigned held = g_held_letters.load(std::memory_order_relaxed);
-  const Decision decision = Decide(event, state, held);
-  // 回调里绝对不能做文件 I/O：低层钩子超过 LowLevelHooksTimeout（默认 300ms）
-  // 会被系统静默摘掉，之后再也收不到按键。这里只累加计数，由线程循环择机落盘。
-  g_seen.fetch_add(1, std::memory_order_relaxed);
+  const unsigned owned = g_owned_edges.load(std::memory_order_relaxed);
+  const Decision decision = Decide(event, state, held, owned);
   if (!decision.swallow)
     return CallNextHookEx(nullptr, code, wParam, lParam);
   if (decision.chord) {
@@ -177,12 +175,12 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
                       0))
       return CallNextHookEx(nullptr, code, wParam, lParam);
   }
-  g_swallowed.fetch_add(1, std::memory_order_relaxed);
 
   if (decision.edge) {
-    // 修饰键边沿:吞掉它。对方看不到这个修饰键,就不会因为条件变化重装钩子,
-    // 我们就保持链首。抬起也要吞,否则应用会收到一个孤立的抬起。
+    // 前面的低层钩子可能已看见修饰键按下;重挂后续字母才能先到 Nova。
     if (!decision.release) {
+      if (decision.rearm && !PostToHookThread(kMsgRearm))
+        return CallNextHookEx(nullptr, code, wParam, lParam);
       g_owned_edges.fetch_or(decision.modifier, std::memory_order_relaxed);
       g_owned_edge_vk.store(event.vk, std::memory_order_relaxed);
       g_owned_edge_extended.store(event.extended ? 1u : 0u,
@@ -215,28 +213,26 @@ void InstallOnHookThread() {
   HMODULE module = nullptr;
   if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                           reinterpret_cast<LPCWSTR>(&HookProc), &module)) {
-    nova::trace::Composition("hook_module_fail",
-                             static_cast<unsigned>(GetLastError()), 0);
+    nova_diag::Write(nova_diag::Format(
+        "keyboard hook: GetModuleHandleExW failed, error=%lu", GetLastError()));
     return;
   }
   HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, HookProc, module, 0);
   if (hook == nullptr) {
-    // 装不上时必须能在 trace 里看见:否则只能靠"按键没被吞"反推。
-    nova::trace::Composition("hook_install_fail",
-                             static_cast<unsigned>(GetLastError()), 0);
+    nova_diag::Write(nova_diag::Format(
+        "keyboard hook: SetWindowsHookExW failed, error=%lu", GetLastError()));
     FreeLibrary(module);
     return;
   }
   g_hook_module = module;
   g_hook = hook;
-  nova::trace::Composition("hook_install_ok", 0, 0);
 }
 
 bool RemoveHookOnHookThread() {
   if (g_hook != nullptr) {
     if (!UnhookWindowsHookEx(g_hook)) {
-      nova::trace::Composition("hook_uninstall_fail",
-                               static_cast<unsigned>(GetLastError()), 0);
+      nova_diag::Write(nova_diag::Format(
+          "keyboard hook: UnhookWindowsHookEx failed, error=%lu", GetLastError()));
       return false;
     }
     g_hook = nullptr;
@@ -255,7 +251,7 @@ void RearmOnHookThread() {
     return;
   if (!RemoveHookOnHookThread())
     return;
-  g_held_letters.store(0, std::memory_order_relaxed);
+  // 已吞字母的抬起仍需配对，重挂时不能清空。
   InstallOnHookThread();
 }
 
@@ -274,43 +270,29 @@ DWORD WINAPI HookThreadProc(LPVOID) {
   g_thread_id.store(GetCurrentThreadId(), std::memory_order_release);
   if (g_ready != nullptr)
     SetEvent(g_ready);
-  nova::trace::Composition("hook_thread_start", 0, 0);
   for (;;) {
-    // 带超时地等消息：超时这一拍用来把回调里累加的计数落盘（文件 I/O 不能出现在
-    // 回调内，否则会超过 LowLevelHooksTimeout 被系统摘钩）。
-    const DWORD wait =
-        MsgWaitForMultipleObjectsEx(0, nullptr, 500, QS_ALLINPUT, 0);
-    if (wait != WAIT_OBJECT_0) {
-      const unsigned seen = g_seen.exchange(0, std::memory_order_relaxed);
-      const unsigned swallowed =
-          g_swallowed.exchange(0, std::memory_order_relaxed);
-      if (seen != 0)
-        nova::trace::Composition("hook_stats", seen, swallowed);
-      continue;
+    const BOOL result = GetMessageW(&msg, nullptr, 0, 0);
+    if (result <= 0) {
+      UninstallOnHookThread();
+      return result == 0 ? 0 : GetLastError();
     }
-    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-      if (msg.message == WM_QUIT) {
+    switch (msg.message) {
+      case kMsgInstall:
+        InstallOnHookThread();
+        break;
+      case kMsgRearm:
+        RearmOnHookThread();
+        break;
+      case kMsgUninstall:
+        UninstallOnHookThread();
+        break;
+      case kMsgQuit:
         UninstallOnHookThread();
         return 0;
-      }
-      switch (msg.message) {
-        case kMsgInstall:
-          InstallOnHookThread();
-          break;
-        case kMsgRearm:
-          RearmOnHookThread();
-          break;
-        case kMsgUninstall:
-          UninstallOnHookThread();
-          break;
-        case kMsgQuit:
-          UninstallOnHookThread();
-          return 0;
-        default:
-          TranslateMessage(&msg);
-          DispatchMessageW(&msg);
-          break;
-      }
+      default:
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+        break;
     }
   }
 }
@@ -326,7 +308,8 @@ bool PostToHookThread(DWORD message) {
 // 纯判定
 // ---------------------------------------------------------------------------
 
-Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask) {
+Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask,
+                unsigned ownedEdges) {
   Decision decision;
   if (!state.armed.load(std::memory_order_relaxed))
     return decision;
@@ -337,16 +320,12 @@ Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask) {
 
   const unsigned group = GroupOfVk(event.vk);
   if (group != 0) {
-    // 修饰键边沿:吞掉「配置里的那个修饰键」的按下与抬起。
-    //   * 吞掉按下 → 对方(AHK)看不到这个修饰键,条件热键的条件不会变,也就不会
-    //     重装自己的钩子 → 我们保持链首;
-    //   * 吞掉抬起 → 应用不会收到孤立的抬起。
+    // 吞掉配置修饰键的按下与抬起;首次按下后重挂,让后续字母先到 Nova。
     // 别的修饰键(Shift/Win/AltGr 等)一律放行。
     if ((configured & group) == 0)
       return decision;
-    const unsigned owned = OwnedEdgeMask().load(std::memory_order_relaxed);
     if (event.keyUp) {
-      if ((owned & group) == 0)
+      if ((ownedEdges & group) == 0)
         return decision;  // 不是我们吞的那一次抬起 → 放行
       decision.swallow = true;
       decision.edge = true;
@@ -359,6 +338,7 @@ Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask) {
     decision.swallow = true;
     decision.edge = true;
     decision.release = false;
+    decision.rearm = (ownedEdges & group) == 0;
     decision.modifier = group;
     return decision;
   }
@@ -458,12 +438,8 @@ void Stop() {
   const HANDLE current = g_thread.load(std::memory_order_acquire);
   if (current == nullptr)
     return;
-  nova::trace::Composition("hook_thread_stop", 0, 0);
-  const bool posted = PostToHookThread(kMsgQuit);
+  PostToHookThread(kMsgQuit);
   if (WaitForSingleObject(current, 5000) != WAIT_OBJECT_0) {
-    nova::trace::Composition(posted ? "hook_thread_stop_timeout"
-                                    : "hook_thread_stop_post_fail",
-                             0, 0);
     return;
   }
   CloseStoppedThread();
@@ -483,21 +459,38 @@ bool UpdateArmed(HWND window,
   // a non-owner is ignored for the same reason.
   if (owner != nullptr && owner != window && (ownerArmed || !armed))
     return false;
+  const bool previousEnabled = g_enabled.load(std::memory_order_relaxed);
+  const HWND previousWindow = owner;
+  const unsigned previousConfigured =
+      g_state.configured.load(std::memory_order_relaxed);
+  const unsigned previousScope = g_state.scope.load(std::memory_order_relaxed);
+  const unsigned previousCandidateMask =
+      g_state.candidateMask.load(std::memory_order_relaxed);
   // The owner window is released together with the armed state: a destroyed
   // window must never stay the jump target.
   const HWND nextWindow = armed ? window : nullptr;
-  g_state.version.fetch_add(1, std::memory_order_acq_rel);
-  g_enabled.store(enabled, std::memory_order_relaxed);
-  g_state.window.store(nextWindow, std::memory_order_relaxed);
-  g_state.configured.store(configuredModifier, std::memory_order_relaxed);
-  g_state.scope.store(scope, std::memory_order_relaxed);
-  g_state.candidateMask.store(candidateMask, std::memory_order_relaxed);
-  g_state.armed.store(armed, std::memory_order_relaxed);
-  g_state.version.fetch_add(1, std::memory_order_release);
+  const auto publish = [&](bool nextEnabled, bool nextArmed, HWND publishedWindow,
+                           unsigned nextConfigured, unsigned nextScope,
+                           unsigned nextCandidateMask) {
+    g_state.version.fetch_add(1, std::memory_order_acq_rel);
+    g_enabled.store(nextEnabled, std::memory_order_relaxed);
+    g_state.window.store(publishedWindow, std::memory_order_relaxed);
+    g_state.configured.store(nextConfigured, std::memory_order_relaxed);
+    g_state.scope.store(nextScope, std::memory_order_relaxed);
+    g_state.candidateMask.store(nextCandidateMask, std::memory_order_relaxed);
+    g_state.armed.store(nextArmed, std::memory_order_relaxed);
+    g_state.version.fetch_add(1, std::memory_order_release);
+  };
+  if (armed && !Start())
+    return false;
+  publish(enabled, armed, nextWindow, configuredModifier, scope, candidateMask);
   if (armed) {
-    if (!Start())
+    if (!PostToHookThread(kMsgInstall)) {
+      publish(previousEnabled, ownerArmed, previousWindow, previousConfigured,
+              previousScope, previousCandidateMask);
       return false;
-    return PostToHookThread(kMsgInstall);
+    }
+    return true;
   }
   return g_thread.load(std::memory_order_acquire) == nullptr ||
          PostToHookThread(kMsgUninstall);

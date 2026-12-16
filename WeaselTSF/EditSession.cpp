@@ -2,7 +2,6 @@
 #include "WeaselTSF.h"
 #include "CandidateList.h"
 #include "ResponseParser.h"
-#include <NovaLetterJumpTrace.h>
 
 STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
   struct EditScope {
@@ -24,12 +23,6 @@ STDMETHODIMP WeaselTSF::DoEditSession(TfEditCookie ec) {
     _novaKeyCapture = ok && _status.composing
                           ? nova::ParseKeyCapture(context->nova.key_capture)
                           : nova::KeyCapture{};
-    nova::trace::Composition(
-        _novaKeyCapture.valid               ? "capture_received"
-        : context->nova.key_capture.empty() ? "capture_cleared"
-                                            : "capture_invalid",
-        _novaKeyCapture.tsfModifier(),
-        _novaKeyCapture.letterCount());
     _RefreshLetterJumpKeyHook();
     _RefreshLetterJumpPreservedKeys();
     _UpdateLanguageBar(_status);

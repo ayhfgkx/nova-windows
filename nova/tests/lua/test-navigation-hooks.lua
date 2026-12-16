@@ -8,8 +8,8 @@ local function write(path, text)
 end
 rime_api = { get_shared_data_dir = function() return "nova-schema" end,
     get_user_data_dir = function() return root .. "/user" end }
-local messages, moves, checks = {}, {}, 0
-log = { info = function(text) messages[#messages + 1] = text end, error = function() end }
+local moves, checks = {}, 0
+log = { error = function() end }
 package.loaded.nova_navigation = {
     snapshot = function(ctx)
         if ctx.input == "" or ctx:get_option("ascii_mode") then return nil end
@@ -38,7 +38,7 @@ local function session(body)
     assert(os.execute('mkdir -p "' .. dir .. '"'))
     write(dir .. "/manifest.yaml", "id: plugin" .. serial .. "\ntype: hook\n")
     write(dir .. "/hook.lua", body)
-    local ctx = { input = "nihcabc", props = {nova_hooks = dir, nova_plugins_gen = tostring(serial), nova_navigation_trace = "1"},
+    local ctx = { input = "nihcabc", props = {nova_hooks = dir, nova_plugins_gen = tostring(serial)},
         update_notifier=notifier(), commit_notifier=notifier() }
     function ctx:get_commit_text() return "" end
     function ctx:get_property(k) return self.props[k] or "" end
@@ -58,13 +58,10 @@ local ctx, env = session([[return {on_key = function(key, ctx)
     assert(not nova.move_cursor(ctx, 1, true))
     assert(nova.move_cursor(ctx, 0, true))
     assert(not nova.move_cursor(ctx, 0, true))
-    nova.trace("target_selected", {target=0, mode="before", raw="MUST_NOT_LOG", reason="fixture"})
     return nil
 end}]])
 check(hooks.processor.func(key, env) == 1, "queued navigation forces accepted even when plugin returns nil")
 check(#moves == 1 and moves[1][1] == ctx and moves[1][2] == 0, "exact context and target")
-check(table.concat(messages):find("navigation_applied", 1, true) ~= nil, "navigation anchor")
-check(not table.concat(messages):find("MUST_NOT_LOG", 1, true), "trace strips text fields")
 local failed, failed_env = session([[return {on_key = function(key, ctx)
     assert(nova.move_cursor(ctx, 0, true)); error("reject request")
 end}]])

@@ -230,9 +230,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _RefreshLetterJumpPreservedKeys();
   void _ResetLetterJumpContext();
   bool _NovaReplayLetter(unsigned key);
-  bool _DispatchLetterJump(ITfContext* pContext,
-                           WPARAM key,
-                           const char* tracePhase);
+  bool _DispatchLetterJump(ITfContext* pContext, WPARAM key);
   bool _LetterJumpAuthorized(ITfContext* pContext);
   bool _LetterJumpArmed();
   unsigned _LetterJumpPhysicalModifiers();

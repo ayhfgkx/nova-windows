@@ -4,7 +4,6 @@
 #include "ResponseParser.h"
 #include "CandidateList.h"
 #include <NovaOptions.h>
-#include <NovaLetterJumpTrace.h>
 #include <NovaDiagLog.h>
 #include <cstdlib>
 
@@ -219,10 +218,6 @@ void WeaselTSF::_StartComposition(com_ptr<ITfContext> pContext,
                                   BOOL fCUASWorkaroundEnabled) {
   // Nova 最高优先级模式:组字状态变化时刷新钩子状态。
   _RefreshLetterJumpKeyHook();
-  // Nova trace: 组字开始（只有计数和修饰键掩码，没有输入内容）。
-  if (nova::trace::Enabled())
-    nova::trace::Composition("composition_start", _novaKeyCapture.tsfModifier(),
-                             _novaKeyCapture.letterCount());
   com_ptr<CStartCompositionEditSession> pStartCompositionEditSession;
   pStartCompositionEditSession.Attach(
       new CStartCompositionEditSession(this, pContext, fCUASWorkaroundEnabled));
@@ -882,10 +877,6 @@ STDMETHODIMP WeaselTSF::OnCompositionTerminated(TfEditCookie ecWrite,
 }
 
 void WeaselTSF::_AbortComposition(bool clear) {
-  // Nova trace: 组字中止（只有计数和修饰键掩码，没有输入内容）。
-  if (nova::trace::Enabled())
-    nova::trace::Composition("composition_abort", _novaKeyCapture.tsfModifier(),
-                             _novaKeyCapture.letterCount());
   _ResetLetterJumpContext();
   _hasPendingUI = false;
   _pendingUIContext.reset();
@@ -974,6 +965,7 @@ bool WeaselTSF::_TakePendingCommit(std::wstring& commit) {
 
 // 暂存文字已经交给文档以后收尾：只关面板、记状态，不再动文档和服务端。
 void WeaselTSF::_FinishLeave() {
+  _ResetLetterJumpContext();
   _hasPendingUI = false;
   _pendingUIContext.reset();
   _status.composing = false;

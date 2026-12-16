@@ -228,7 +228,6 @@ static void run_layout(RimeApi* api, const std::string& id) {
   try {
     require(!!api->select_schema(session, "nova"), "select_schema failed");
     api->set_property(session, "nova_user_lua_dir", user_dir.generic_u8string().c_str());
-    api->set_property(session, "nova_navigation_trace", "1");
     layout(api, session, id);
     for (const char* mode : {"before", "after", "any"}) {
       reload(api, session, mode, "ctrl");

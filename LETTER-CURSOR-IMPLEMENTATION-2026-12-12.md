@@ -100,11 +100,9 @@ git -c core.whitespace=cr-at-eol diff --check
 
 打包使用约定的 nova-build/nova-windows 与同级 nova-macos；prepare 校验官方静态数据载体安装器 SHA256 6b20a709560855a384a13e47126c9c9556d51b39d0ac5a00ecd8b788cd718573，只抽取静态数据，再应用基于4af06f5的共享补丁（SHA256 1a00b608c867a465037f4ff86e9154b047ba0913a5e1af7e31b953cbb063e99b）。宿主构建不接受plugin输入，不带字母插件源/包；插件job单独checkout已固定SHA的plugins仓库，按官方registry生成的独立包上传，Windows验收只解包给隔离引擎并通过真实插件中心导入用户目录。新分发版为 1.0.6.3-letter-cursor / APP/ViVersion 1.0.6.3，区别旧捆绑1.0.6.2；仍是未发布验收版。
 
-## 日志与下一轮实机验收
+## 字母定位诊断
 
-HKCU `Software/Nova` 的 DWORD `NovaLetterJumpTrace=1` 开日志，默认关闭；Windows 开关缓存最多 3 秒，Lua 会话需切换/刷新设置下发 `nova_navigation_trace=1`。TSF 写 `%TEMP%/rime.nova/nova_letter_trace.log`，目录不存在则不创建不写；Lua 通过 Rime INFO 日志搜索 `nova_navigation`。
-
-关键链：`capture_requested/published` → Windows `capture_received` → `key_route_dispatch` → `target_selected/navigation_requested` → `navigation_applied` 或 `move.apply`；未命中看 `target_miss/key_route_miss/key_route_replay`，关闭/失焦看 `capture_cleared/hook_disarm`。管理员助手就绪迁移看 `elevated_ready/elevated_unavailable/elevated_disarm`，只在相应迁移时记录；普通钩子与助手共用 `dispatch_phase=Hook`，单凭 Hook 不足以证明走了管理员助手。`miss_reinject` 表示拦原键以补送完整快捷键，不等于无条件吞键；回放日志也不能证明应用实际收到。Windows 字段受白名单约束，不记录具体字母、原始输入或候选正文；测试专用日志可包含固定 fixture 文本，不应混作生产隐私策略。
+字母定位 trace 是临时排障工具，已在用户实测确认功能后移除；当前不写独立 trace 文件，也不提供注册表或会话属性开关。Nova 原有通用日志导出保持原样。
 
 启用步骤：先安装宿主，再通过插件中心“导入”或拖入独立 .novaplugin 包（不是只安装宿主就默认有插件）。托盘“插件…” → 插件中心“已安装” → “字母光标键位” → “插件设置”。先启用插件并勾选“启用普通窗口按键钩子”，再勾选“捕获高权限热键”，确认 UAC。成功提示“已授权助手；仅在有效组字期间请求捕获，不代表当前已捕获。”取消高权限、取消普通钩子或停用插件会停止助手；“修饰键：关闭”只撤销捕获请求，不能当作助手进程退出的证明。重启后若复选框仍开着，应先关再开以重新授权。遇“无法确认助手已停止”或“关闭设置未能保存”须保留提示并人工复核。
 

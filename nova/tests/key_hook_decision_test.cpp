@@ -7,6 +7,8 @@
 static unsigned jumps = 0;
 static WPARAM lastJump = 0;
 static bool failJumpPost = false;
+static unsigned threadMessages = 0;
+static bool failThreadPost = false;
 static BOOL RecordJump(HWND, UINT message, WPARAM index, LPARAM) {
   if (message == nova::keyhook::kJumpMessage) {
     if (failJumpPost)
@@ -16,9 +18,18 @@ static BOOL RecordJump(HWND, UINT message, WPARAM index, LPARAM) {
   }
   return TRUE;
 }
+static BOOL RecordThreadMessage(DWORD, UINT, WPARAM, LPARAM) {
+  if (failThreadPost)
+    return FALSE;
+  ++threadMessages;
+  return TRUE;
+}
 #define CallNextHookEx(...) 0
 #define PostMessageW RecordJump
+#undef PostThreadMessage
+#define PostThreadMessage RecordThreadMessage
 #include "NovaKeyHook.cpp"
+#undef PostThreadMessage
 #undef PostMessageW
 #undef CallNextHookEx
 
@@ -64,6 +75,7 @@ static void CheckRemoteInput() {
   };
   MakeState(g_state, true, kAlt, 1, 1u << ('W' - 'A'));
   g_state.window.store(HWND_MESSAGE, std::memory_order_relaxed);
+  g_thread_id.store(1, std::memory_order_relaxed);
   Check("remote plain W passes", !send('W', 0x11, 0x10));
   Check("remote plain W up passes", !send('W', 0x11, 0x90));
   Check("remote Alt down", send(VK_LMENU, 0x38, 0x30));
@@ -80,12 +92,48 @@ static void CheckRemoteInput() {
   Check("remote release clears ownership", !OwnedEdgeMask() && !g_held_letters && !g_physical);
   Check("plain W after remote release passes", !send('W', 0x11, 0));
   g_state.window.store(nullptr, std::memory_order_relaxed);
+  g_thread_id.store(0, std::memory_order_relaxed);
+}
+
+static void CheckModifierRearm() {
+  using namespace nova::keyhook;
+  MakeState(g_state, true, kAlt, 1, 1u << ('W' - 'A'));
+  g_state.version.store(0, std::memory_order_relaxed);
+  g_state.window.store(HWND_MESSAGE, std::memory_order_relaxed);
+  g_enabled.store(true, std::memory_order_relaxed);
+  g_thread_id.store(1, std::memory_order_relaxed);
+  g_owned_edges.store(0, std::memory_order_relaxed);
+  g_held_letters.store(0, std::memory_order_relaxed);
+  g_physical.store(0, std::memory_order_relaxed);
+  threadMessages = 0;
+  const auto send = [](DWORD flags) {
+    KBDLLHOOKSTRUCT key{VK_LMENU, 0x38, flags, 0, 0};
+    const WPARAM message = (flags & LLKHF_UP) ? WM_SYSKEYUP : WM_SYSKEYDOWN;
+    return HookProc(HC_ACTION, message, reinterpret_cast<LPARAM>(&key)) == 1;
+  };
+  Check("Alt down remains swallowed", send(0));
+  Check("Alt down posts one chain rearm", threadMessages == 1);
+  Check("Alt repeat remains swallowed", send(0));
+  Check("Alt repeat does not post another rearm", threadMessages == 1);
+  Check("Alt up remains swallowed", send(LLKHF_UP));
+  Check("Alt up does not rearm", threadMessages == 1);
+  g_physical.store(0, std::memory_order_relaxed);
+  failThreadPost = true;
+  Check("Alt down passes when rearm cannot be queued", !send(0));
+  Check("failed rearm leaves edge unowned", !OwnedEdgeMask());
+  failThreadPost = false;
+  g_state.armed.store(false, std::memory_order_relaxed);
+  g_enabled.store(false, std::memory_order_relaxed);
+  g_thread_id.store(0, std::memory_order_relaxed);
+  g_owned_edges.store(0, std::memory_order_relaxed);
+  g_physical.store(0, std::memory_order_relaxed);
 }
 
 // A snapshot being published or a failed jump post must fail open. The hook
 // still has to pair the releases of keys it already swallowed.
 static void CheckFailOpen() {
   using namespace nova::keyhook;
+  g_thread_id.store(1, std::memory_order_relaxed);
   const auto send = [](DWORD vk, DWORD scan, DWORD flags) {
     KBDLLHOOKSTRUCT key{vk, scan, flags, 0, 0};
     const bool up = (flags & LLKHF_UP) != 0;
@@ -132,6 +180,7 @@ static void CheckFailOpen() {
   Check("post failure: W not held", !g_held_letters);
   failJumpPost = false;
   reset(false);
+  g_thread_id.store(0, std::memory_order_relaxed);
 }
 
 int main() {
@@ -195,9 +244,14 @@ int main() {
     Check("configured modifier down is swallowed", d.swallow);
     Check("configured modifier down is an edge", d.edge);
     Check("configured modifier down is not a letter", !d.letter);
+    Check("first configured modifier down requests rearm", d.rearm);
+    Check("repeated down does not request another rearm",
+          !Decide(Key(VK_CONTROL, false, ctrl), s, 0, ctrl).rearm);
     // 抬起:只有我们吞过的那一次才吞
     Decision up = Decide(Key(VK_CONTROL, true, 0), s, 0);
     Check("modifier up without owned edge passes", !up.swallow);
+    Decision ownedUp = Decide(Key(VK_CONTROL, true, 0), s, 0, ctrl);
+    Check("modifier up releases an owned edge", ownedUp.swallow && ownedUp.release);
     Check("alt edge passes (not configured)", !Decide(Key(VK_MENU, false, alt), s, 0).swallow);
     Check("shift edge passes", !Decide(Key(VK_SHIFT, false, kShift), s, 0).swallow);
     Check("right ctrl edge passes when extra modifier",
@@ -209,7 +263,8 @@ int main() {
     Snapshot s; MakeState(s, true, ctrl, 0, maskW);
     Check("letter up without held down: passes", !Decide(Key('W', true, ctrl), s, 0).swallow);
     Decision d = Decide(Key('W', true, ctrl), s, maskW);
-    Check("letter up with held down: swallowed", d.swallow);
+    // RearmOnHookThread must preserve this mask until the matching key-up.
+    Check("letter up after modifier rearm remains swallowed", d.swallow);
     Check("letter up is a release", d.release);
     Check("letter up is not a chord", !d.chord);
   }
@@ -237,10 +292,11 @@ int main() {
   }
 
   CheckRemoteInput();
+  CheckModifierRearm();
   CheckFailOpen();
   if (g_failures == 0) {
     std::printf("PASS: key hook decision covers armed/unarmed, exact modifier match, "
-                "AltGr, scope 0/1, modifier edges owned by the hook, release "
+                "AltGr, scope 0/1, modifier edges and priority rearm, release "
                 "pairing, extra Ctrl+Alt rejection, left/right symmetry and fail-open\n");
     return 0;
   }

@@ -13,7 +13,6 @@
 #include <regex>
 #include <rime_api.h>
 #include <NovaOptions.h>
-#include <NovaLetterJumpTrace.h>
 #include <NovaPlugins.h>
 #include <NovaWireCodec.h>
 
@@ -882,8 +881,6 @@ void RimeWithWeaselHandler::EndMaintenance() {
 void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
   if (!session_id)
     return;
-  rime_api->set_property(session_id, "nova_navigation_trace",
-                         nova::trace::Enabled() ? "1" : "");
   _NovaResolveLayout();
   const std::string& cur = m_nova_layout;
   rime_api->set_option(session_id, "zrm", Bool(cur == "zrm"));

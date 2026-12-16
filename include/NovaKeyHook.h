@@ -80,11 +80,13 @@ struct Decision {
   bool letter = false;
   bool release = false;
   bool chord = false;
-  bool edge = false;  // 修饰键边沿(吞掉它,对方就看不到这个修饰键)
+  bool edge = false;  // 本钩子接管的修饰键按下/抬起边沿
+  bool rearm = false;  // 新修饰键按下后,让后续字母先到本钩子
   int index = -1;
   unsigned modifier = 0;
 };
-Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask);
+Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask,
+                unsigned ownedEdges = 0);
 
 }  // namespace keyhook
 }  // namespace nova

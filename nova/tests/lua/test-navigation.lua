@@ -1,7 +1,6 @@
 -- Run from repository root: lua scripts/test-navigation.lua (Lua 5.3+).
 package.path = "nova-schema/lua/?.lua;" .. package.path
-local logs = {}
-log = { info = function(s) logs[#logs + 1] = s end, error = function() end, warning = function() end }
+log = { error = function() end, warning = function() end }
 rime_api = { get_user_data_dir = function() return "nova-schema" end, get_shared_data_dir = function() return "." end }
 local tree = require("nova_tree_keys")
 local qp = require("nova_quanpin")
@@ -264,17 +263,5 @@ eq(navigation.snapshot(disabled), nil, "foreign schema")
 tree.fini(env)
 eq(navigation.snapshot(c), nil, "destroyed tree refused")
 
-local trace = session("nihc")
-assert(navigation.move(trace, 0, false))
-eq(#logs, 0, "trace disabled by default")
-trace:set_property("nova_navigation_trace", "1")
-assert(navigation.move(trace, 0, false))
-eq(navigation.move(trace, 1, true), false, "trace rejection")
-trace.options.ascii_mode = true
-eq(navigation.snapshot(trace), nil, "trace snapshot rejection")
-local text = table.concat(logs, "\n")
-assert(text:find("move.request", 1, true) and text:find("move.apply", 1, true)
-    and text:find("move.reject", 1, true) and text:find("snapshot.reject", 1, true))
-assert(not text:find("nihc", 1, true), "trace must not contain input")
 learn.migrate = migrate
 print("navigation tests passed: " .. checks .. " assertions")

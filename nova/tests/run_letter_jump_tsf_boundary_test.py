@@ -29,15 +29,8 @@ HARNESS = r'''#include <windows.h>
 #include <vector>
 #include <cstring>
 #include <cstdlib>
-#include <NovaLetterJumpTrace.h>
 #include <NovaLetterJumpReinject.h>
 #include <NovaKeyCapture.h>
-// The Nova trace switch is injected as always off: this harness must not
-// write any trace file and must not read the registry.
-static bool NovaTraceAlwaysOff(void*) { return false; }
-struct NovaTraceAlwaysOffInstall {
-  NovaTraceAlwaysOffInstall() { nova::trace::SetSwitchReader(&NovaTraceAlwaysOff, nullptr); }
-} nova_trace_always_off_install;
 #define GetKeyboardState FakeGetKeyboardState
 #define ITfContext FakeITfContext
 #define ITfDocumentMgr FakeITfDocumentMgr
@@ -147,7 +140,7 @@ class WeaselTSF {
   void _ResetLetterJumpContext();
   bool _RouteLetterJumpKey(ITfContext*, WPARAM, LPARAM, BOOL*, bool);
   bool _NovaReplayLetter(unsigned key);
-  bool _DispatchLetterJump(ITfContext*, WPARAM, const char*);
+  bool _DispatchLetterJump(ITfContext*, WPARAM);
   void _UpdateComposition(com_ptr<ITfContext> pContext, bool keyboardInput=false);
   STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL*);
   BOOL _InitPreservedKey();
@@ -413,7 +406,7 @@ def main():
         assert body,"LetterJumpHookState not found"
         return sorted(m[1] for m in re.findall(r"\b(bool|unsigned)\s+(\w+)\s*=",body.group(1)))
     production=hook_state_fields((ROOT/"WeaselTSF/WeaselTSF.h").read_text(encoding="utf-8-sig"))
-    for stub in ("run_letter_jump_tsf_test.py","letter_jump_trace_test.cpp"):
+    for stub in ("run_letter_jump_tsf_test.py",):
         assert hook_state_fields((ROOT/"nova/tests" / stub).read_text(encoding="utf-8-sig"))==production,stub
     assert hook_state_fields(HARNESS)==production,"boundary stub"
     names=("_LetterJumpPhysicalModifiers","_LetterJumpAuthorized","_LetterJumpArmed","_RefreshLetterJumpPreservedKeys","_InitPreservedKey","_UninitPreservedKey","_NovaReplayLetter","_DispatchLetterJump","_RouteLetterJumpKey","OnPreservedKey")
@@ -432,6 +425,8 @@ def main():
         assert "_novaLetterJumpAltConsumed" not in code
         assert "_novaLetterJumpLetters" not in code and "_novaLetterJumpRaw" not in code
         assert "_RouteLetterJumpKey" in methods and "_RefreshLetterJumpPreservedKeys" in methods
+        finish_leave=extract(COMPOSITION.read_text(encoding="utf-8-sig"),"_FinishLeave")
+        assert finish_leave.index("_ResetLetterJumpContext();") < finish_leave.index("_cand->EndUI();")
         assert "class LetterJumpDispatch" in code
         assert code.index("class LetterJumpDispatch") < code.index("class WeaselTSF")
         assert "failed unpreserve ledger cannot authorize actual Preserved callback" in code

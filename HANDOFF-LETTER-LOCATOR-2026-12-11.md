@@ -55,7 +55,7 @@
 | `include/NovaLetterJumpTSF.h` | 候选集合推导(按**输入结构**:两键音节 / 一键未完成音节)、块(未被候选覆盖的连续段)的边界、`LetterJumpDispatch` 状态机 |
 | `include/NovaLetterJump.h` | 引擎侧 `HandleLetterJump()`:算落点并移动组字光标(`nova_qp_click` / `nova_cursor` + `0xFFD1`) |
 | `include/NovaLetterJumpReinject.h` | scope 0 未命中时**补注入整条快捷键**,应用不会收到裸字母 |
-| `include/NovaLetterJumpTrace.h` | 匿名诊断 trace(默认关,`HKCU\Software\Nova\NovaLetterJumpTrace=1`),只记类别/掩码/计数,不记字母 |
+| 字母定位 trace | 临时诊断代码已于 2026-12-15 移除；没有注册表开关、会话属性或独立 trace 文件 |
 | `include/NovaKeyHook.h` + `WeaselTSF/NovaKeyHook.cpp` | **进程内低层键盘钩子**(专用线程、吞修饰键边沿、同步换手) |
 | `include/NovaKeyHookHost.h` + `WeaselTSF/NovaKeyHookHost.cpp` | 与提权助手通信的客户端(命名管道) |
 | `nova/hookhost/hook_host.cpp` | **提权助手** `NovaHookHost.exe`(管理员,只装钩子) |

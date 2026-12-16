@@ -37,8 +37,6 @@ def contract_check():
         problems.append("the hook must default off and require the plugin snapshot opt-in")
     if "NovaLetterJumpPriority" in source or "RegOpenKey" in source:
         problems.append("runtime hook policy must use the plugin snapshot, not legacy registry settings")
-    if "CreateFile" in source or "WriteFile" in source:
-        problems.append("hook diagnostics must use the opt-in trace writer")
     # the hook must be a low level hook (the only tier that can outrank other
     # global hooks) and must chain to the next hook
     if "WH_KEYBOARD_LL" not in source:
@@ -49,6 +47,18 @@ def contract_check():
     rearm = source[source.index("void RearmOnHookThread()"):source.index("void UninstallOnHookThread()")]
     if rearm.index("RemoveHookOnHookThread()") > rearm.index("InstallOnHookThread();"):
         problems.append("rearm must remove the previous hook before reinstalling it")
+    if "g_held_letters.store(0" in rearm:
+        problems.append("rearm must preserve swallowed-letter key-up pairing")
+    if "decision.rearm && !PostToHookThread(kMsgRearm)" not in source:
+        problems.append("a swallowed modifier down must request one priority rearm")
+    update = source[source.index("bool UpdateArmed("):source.index("void OnModifierPressed(")]
+    start = update.find("if (armed && !Start())")
+    publish = update.find("publish(enabled, armed")
+    if start < 0 or publish < 0 or start > publish:
+        problems.append("hook startup must succeed before the owner snapshot is published")
+    if ("if (!PostToHookThread(kMsgInstall))" not in update or
+            "publish(previousEnabled, ownerArmed, previousWindow" not in update):
+        problems.append("a failed install request must restore the previous owner snapshot")
     if "if (!UnhookWindowsHookEx" not in source:
         problems.append("hook removal must succeed before releasing the module reference")
     # fail open: every non-swallowed path has to chain to the next hook
