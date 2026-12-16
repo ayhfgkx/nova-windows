@@ -409,6 +409,36 @@ LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
                                                       LPARAM lParam) {
   WeaselTSF* self =
       reinterpret_cast<WeaselTSF*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (message == nova::keyhook::kHookDiagnosticMessage) {
+    const unsigned reason = static_cast<unsigned>(lParam);
+    if (wParam == 0 && reason == nova::keyhook::kHookDiagInstalled) {
+      nova_diag::Write(nova_diag::Format(
+          "keyboard hook installed owner=0x%p",
+          reinterpret_cast<void*>(hwnd)));
+      return 0;
+    }
+    const char* reasonText = "unknown";
+    switch (reason) {
+      case nova::keyhook::kHookDiagBypassed: reasonText = "injected_bypass"; break;
+      case nova::keyhook::kHookDiagSnapshotUnavailable: reasonText = "snapshot_unavailable"; break;
+      case nova::keyhook::kHookDiagUnarmed: reasonText = "unarmed"; break;
+      case nova::keyhook::kHookDiagNoModifier: reasonText = "no_modifier"; break;
+      case nova::keyhook::kHookDiagModifierMismatch: reasonText = "modifier_mismatch"; break;
+      case nova::keyhook::kHookDiagScopeMiss: reasonText = "scope_miss"; break;
+      case nova::keyhook::kHookDiagDecisionPass: reasonText = "decision_pass"; break;
+      case nova::keyhook::kHookDiagJumpPostFailed: reasonText = "jump_post_failed"; break;
+      case nova::keyhook::kHookDiagSwallowed: reasonText = "swallowed"; break;
+      case nova::keyhook::kHookDiagAltEdgePass: reasonText = "alt_edge_pass"; break;
+      case nova::keyhook::kHookDiagAltRearmPostFailed: reasonText = "alt_rearm_post_failed"; break;
+      case nova::keyhook::kHookDiagAltEdgeSwallowed: reasonText = "alt_edge_swallowed"; break;
+      case nova::keyhook::kHookDiagAltRearmPosted: reasonText = "alt_rearm_posted"; break;
+    }
+    const unsigned vk = static_cast<unsigned>(wParam);
+    const char* keyName = vk == 'W' ? "W" : vk == 'J' ? "J" : "Alt";
+    nova_diag::Write(nova_diag::Format("keyboard hook %s: %s", keyName,
+                                       reasonText));
+    return 0;
+  }
   if (message == nova::keyhook::kJumpMessage) {
     if (self != NULL)
       self->_NovaLetterJumpChord(static_cast<int>(wParam));
@@ -439,11 +469,21 @@ void WeaselTSF::_NovaLetterJumpChord(int letterIndex) {
   const bool authorized = hasContext && _LetterJumpAuthorized(context);
   const bool inSet = _novaKeyCapture.captures(letterIndex);
   if (!hasContext || !authorized || !inSet) {
-    _NovaReplayLetter(key);
+    const bool replayed = _NovaReplayLetter(key);
+    if (key == 'W' || key == 'J')
+      nova_diag::Write(nova_diag::Format(
+          "tsf Alt+%c: context=%d authorized=%d in_set=%d scope=%u replayed=%d",
+          static_cast<char>(key), hasContext, authorized, inSet,
+          _novaKeyCapture.scope, replayed));
     return;
   }
-  if (!_DispatchLetterJump(context, key))
-    _NovaReplayLetter(key);
+  const bool dispatched = _DispatchLetterJump(context, key);
+  const bool replayed = dispatched ? false : _NovaReplayLetter(key);
+  if (key == 'W' || key == 'J')
+    nova_diag::Write(nova_diag::Format(
+        "tsf Alt+%c: context=1 authorized=1 in_set=%d scope=%u dispatched=%d replayed=%d",
+        static_cast<char>(key), inSet, _novaKeyCapture.scope, dispatched,
+        replayed));
 }
 
 // 修饰键可能投递到另一个上下文。只检查组字状态，派发字母时再核对焦点。

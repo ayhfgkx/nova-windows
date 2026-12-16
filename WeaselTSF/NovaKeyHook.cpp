@@ -130,6 +130,24 @@ unsigned SeedPhysicalFromSystem() {
 
 bool PostToHookThread(DWORD message);
 
+void PostHookDiagnostic(const KBDLLHOOKSTRUCT& key, unsigned reason,
+                        const Snapshot* state = nullptr) {
+  const bool altEdge = GroupOfVk(key.vkCode) == kAlt &&
+                       (key.flags & LLKHF_UP) == 0;
+  const bool altLetter = (key.vkCode == 'W' || key.vkCode == 'J') &&
+                         (key.flags & LLKHF_ALTDOWN) != 0 &&
+                         (key.flags & LLKHF_UP) == 0;
+  if (!altEdge && !altLetter)
+    return;
+  const HWND window = state != nullptr
+                          ? state->window.load(std::memory_order_relaxed)
+                          : g_state.window.load(std::memory_order_acquire);
+  if (window != nullptr)
+    PostMessageW(window, kHookDiagnosticMessage,
+                 static_cast<WPARAM>(key.vkCode),
+                 static_cast<LPARAM>(reason));
+}
+
 LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   if (code < 0)
     return CallNextHookEx(nullptr, code, wParam, lParam);
@@ -139,8 +157,10 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
     return CallNextHookEx(nullptr, code, wParam, lParam);
 
   const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
-  if (ShouldBypass(*key))
+  if (ShouldBypass(*key)) {
+    PostHookDiagnostic(*key, kHookDiagBypassed);
     return CallNextHookEx(nullptr, code, wParam, lParam);
+  }
   Event event;
   event.vk = key->vkCode;
   event.extended = (key->flags & LLKHF_EXTENDED) != 0;
@@ -150,6 +170,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
 
   Snapshot state;
   if (!LoadSnapshot(state)) {
+    PostHookDiagnostic(*key, kHookDiagSnapshotUnavailable);
     const unsigned group = GroupOfVk(event.vk);
     if (event.keyUp && group != kNone &&
         (g_owned_edges.fetch_and(~group, std::memory_order_relaxed) & group))
@@ -164,27 +185,64 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   const unsigned held = g_held_letters.load(std::memory_order_relaxed);
   const unsigned owned = g_owned_edges.load(std::memory_order_relaxed);
   const Decision decision = Decide(event, state, held, owned);
-  if (!decision.swallow)
+  const bool diagnosticLetter = event.vk == 'W' || event.vk == 'J';
+  const bool diagnosticKey = !event.keyUp && diagnosticLetter &&
+                             (key->flags & LLKHF_ALTDOWN) != 0;
+  const unsigned diagnosticIndex = diagnosticLetter ? event.vk - 'A' : 0;
+  const bool inCandidateSet = diagnosticLetter &&
+      (state.candidateMask.load(std::memory_order_relaxed) &
+       (1u << diagnosticIndex)) != 0;
+  if (!decision.swallow) {
+    if (diagnosticKey ||
+        (GroupOfVk(event.vk) == kAlt && !event.keyUp)) {
+      unsigned reason = kHookDiagDecisionPass;
+      const unsigned configured =
+          state.configured.load(std::memory_order_relaxed);
+      const unsigned scope = state.scope.load(std::memory_order_relaxed);
+      if (!state.armed.load(std::memory_order_relaxed))
+        reason = kHookDiagUnarmed;
+      else if (configured == 0)
+        reason = kHookDiagNoModifier;
+      else if (GroupOfVk(event.vk) == kAlt)
+        reason = (configured & kAlt) == 0 || event.physical != configured
+                     ? kHookDiagModifierMismatch
+                     : kHookDiagAltEdgePass;
+      else if (event.physical != configured)
+        reason = kHookDiagModifierMismatch;
+      else if (scope == 0 && !inCandidateSet)
+        reason = kHookDiagScopeMiss;
+      PostHookDiagnostic(*key, reason, &state);
+    }
     return CallNextHookEx(nullptr, code, wParam, lParam);
+  }
   if (decision.chord) {
     // The TSF context is owned by the UI thread. Do not swallow a letter if
     // its owner window disappeared or could not accept the request.
     const HWND window = state.window.load(std::memory_order_relaxed);
     if (window == nullptr ||
         !PostMessageW(window, kJumpMessage, static_cast<WPARAM>(decision.index),
-                      0))
+                      0)) {
+      if (diagnosticKey)
+        PostHookDiagnostic(*key, kHookDiagJumpPostFailed, &state);
       return CallNextHookEx(nullptr, code, wParam, lParam);
+    }
   }
 
   if (decision.edge) {
     // 前面的低层钩子可能已看见修饰键按下;重挂后续字母才能先到 Nova。
     if (!decision.release) {
-      if (decision.rearm && !PostToHookThread(kMsgRearm))
+      if (decision.rearm && !PostToHookThread(kMsgRearm)) {
+        PostHookDiagnostic(*key, kHookDiagAltRearmPostFailed, &state);
         return CallNextHookEx(nullptr, code, wParam, lParam);
+      }
       g_owned_edges.fetch_or(decision.modifier, std::memory_order_relaxed);
       g_owned_edge_vk.store(event.vk, std::memory_order_relaxed);
       g_owned_edge_extended.store(event.extended ? 1u : 0u,
                                   std::memory_order_relaxed);
+      if (GroupOfVk(event.vk) == kAlt)
+        PostHookDiagnostic(*key, decision.rearm ? kHookDiagAltRearmPosted
+                                                : kHookDiagAltEdgeSwallowed,
+                           &state);
     } else {
       g_owned_edges.fetch_and(~decision.modifier, std::memory_order_relaxed);
     }
@@ -198,6 +256,8 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
     else
       g_held_letters.fetch_or(bit, std::memory_order_relaxed);
   }
+  if (diagnosticKey)
+    PostHookDiagnostic(*key, kHookDiagSwallowed, &state);
   return 1;  // 吞掉:应用与其它全局钩子都收不到
 }
 
@@ -226,6 +286,10 @@ void InstallOnHookThread() {
   }
   g_hook_module = module;
   g_hook = hook;
+  const HWND owner = g_state.window.load(std::memory_order_acquire);
+  if (owner != nullptr)
+    PostMessageW(owner, kHookDiagnosticMessage, 0,
+                 static_cast<LPARAM>(kHookDiagInstalled));
 }
 
 bool RemoveHookOnHookThread() {

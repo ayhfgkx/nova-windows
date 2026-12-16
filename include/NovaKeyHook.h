@@ -22,6 +22,24 @@ enum : unsigned {
 
 // 钩子线程向跳转窗口发的消息(带字母下标)。
 constexpr UINT kJumpMessage = WM_APP + 0x51;
+// 有限 Alt+J/W 决策诊断；由 TSF 窗口记录，不在低层回调写文件。
+constexpr UINT kHookDiagnosticMessage = WM_APP + 0x52;
+enum HookDiagnosticReason : unsigned {
+  kHookDiagInstalled = 1,
+  kHookDiagBypassed = 2,
+  kHookDiagSnapshotUnavailable = 3,
+  kHookDiagUnarmed = 4,
+  kHookDiagNoModifier = 5,
+  kHookDiagModifierMismatch = 6,
+  kHookDiagScopeMiss = 7,
+  kHookDiagDecisionPass = 8,
+  kHookDiagJumpPostFailed = 9,
+  kHookDiagSwallowed = 10,
+  kHookDiagAltEdgePass = 11,
+  kHookDiagAltRearmPostFailed = 12,
+  kHookDiagAltEdgeSwallowed = 13,
+  kHookDiagAltRearmPosted = 14,
+};
 
 // 32/64 位共用的非零标记，防止定位快捷键的补注入再次进入钩子。
 constexpr ULONG_PTR kChordReplayTag = 0x4e4a5250u;  // NJRP
