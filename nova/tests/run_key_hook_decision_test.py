@@ -43,6 +43,15 @@ def contract_check():
         problems.append("the hook must use WH_KEYBOARD_LL")
     if "CallNextHookEx" not in source:
         problems.append("the hook must chain with CallNextHookEx")
+    # The raw entry counter has to sit before every filter, otherwise a missing
+    # callback and a filtered callback look the same in the log.
+    hook_proc = source[source.index("LRESULT CALLBACK HookProc("):source.index("Decision Decide(")]
+    entries = hook_proc.find("g_hookEntries.fetch_add")
+    negative = hook_proc.find("g_hookNegativeCodes.fetch_add")
+    other_messages = hook_proc.find("g_hookOtherMessages.fetch_add")
+    callbacks = hook_proc.find("g_hookCallbacks.fetch_add")
+    if not (0 <= entries < negative < other_messages < callbacks):
+        problems.append("raw hook counters must be recorded before the message filters")
     # Rearming is serialized on the dedicated message thread.
     rearm = source[source.index("void RearmOnHookThread()"):source.index("void UninstallOnHookThread()")]
     if rearm.index("RemoveHookOnHookThread()") > rearm.index("InstallOnHookThread();"):

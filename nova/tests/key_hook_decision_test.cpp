@@ -278,11 +278,22 @@ static void CheckCallbackCounters() {
   g_state.window.store(HWND_MESSAGE, std::memory_order_relaxed);
   g_physical.store(0, std::memory_order_relaxed);
   const unsigned beforeCallbacks = g_hookCallbacks.load();
+  const unsigned beforeEntries = g_hookEntries.load();
+  const unsigned beforeNegative = g_hookNegativeCodes.load();
+  const unsigned beforeOtherMessages = g_hookOtherMessages.load();
   const unsigned beforeW = g_hookWEdges.load();
   const unsigned beforeJ = g_hookJEdges.load();
   const unsigned beforeLost = g_diagnosticLost.load();
   const unsigned beforeRaw = hookKeyDiagnostics;
   g_diagnosticWindow.store(0, std::memory_order_relaxed);
+  KBDLLHOOKSTRUCT filteredKey{'W', 0x11, 0, 0, 0};
+  HookProc(-1, WM_KEYDOWN, reinterpret_cast<LPARAM>(&filteredKey));
+  HookProc(HC_ACTION, WM_MOUSEMOVE, reinterpret_cast<LPARAM>(&filteredKey));
+  Check("raw diagnostics: filtered entries reach the callback but not the key counters",
+        g_hookEntries.load() == beforeEntries + 2 &&
+            g_hookNegativeCodes.load() == beforeNegative + 1 &&
+            g_hookOtherMessages.load() == beforeOtherMessages + 1 &&
+            g_hookCallbacks.load() == beforeCallbacks);
   const auto send = [](DWORD vk, DWORD flags, ULONG_PTR extra = 0) {
     KBDLLHOOKSTRUCT key{vk, 0x11, flags, 0, extra};
     return HookProc(HC_ACTION, (flags & LLKHF_UP) ? WM_KEYUP : WM_KEYDOWN,
@@ -301,8 +312,10 @@ static void CheckCallbackCounters() {
   g_state.window.store(nullptr, std::memory_order_relaxed);
   Check("raw diagnostics: missing owner still passes", send('J', 0) == 0);
   Check("callback counts survive flags, bypass, failed post and missing owner",
-        g_hookCallbacks == beforeCallbacks + 4 && g_hookWEdges == beforeW + 2 &&
-        g_hookJEdges == beforeJ + 2 && g_diagnosticLost > beforeLost);
+        g_hookCallbacks == beforeCallbacks + 4 && g_hookEntries == beforeEntries + 6 &&
+            g_hookNegativeCodes == beforeNegative + 1 &&
+            g_hookOtherMessages == beforeOtherMessages + 1 && g_hookWEdges == beforeW + 2 &&
+            g_hookJEdges == beforeJ + 2 && g_diagnosticLost > beforeLost);
   g_diagnosticWindow.store((static_cast<std::uint64_t>(GetTickCount()) << 32) |
                                (kDiagnosticPostLimit + 1),
                            std::memory_order_relaxed);

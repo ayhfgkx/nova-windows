@@ -21,7 +21,8 @@ constexpr unsigned kDiagnosticPostLimit = 64;
 constexpr DWORD kDiagnosticWindowMs = 5000;
 // Count before filtering or posting: missing log messages must not look like
 // missing callbacks. Counters live for this DLL instance and survive rearming.
-std::atomic<unsigned> g_hookInstallations{0}, g_hookCallbacks{0};
+std::atomic<unsigned> g_hookInstallations{0}, g_hookEntries{0}, g_hookCallbacks{0};
+std::atomic<unsigned> g_hookNegativeCodes{0}, g_hookOtherMessages{0};
 std::atomic<unsigned> g_hookAltEdges{0}, g_hookWEdges{0}, g_hookJEdges{0};
 std::atomic<unsigned> g_hookCapsEdges{0}, g_hookEscEdges{0}, g_diagnosticLost{0};
 
@@ -163,12 +164,17 @@ void PostHookDiagnostic(const KBDLLHOOKSTRUCT& key, unsigned reason,
 }
 
 LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
-  if (code < 0)
+  g_hookEntries.fetch_add(1, std::memory_order_relaxed);
+  if (code < 0) {
+    g_hookNegativeCodes.fetch_add(1, std::memory_order_relaxed);
     return CallNextHookEx(nullptr, code, wParam, lParam);
+  }
   const int message = static_cast<int>(wParam);
   if (message != WM_KEYDOWN && message != WM_SYSKEYDOWN &&
-      message != WM_KEYUP && message != WM_SYSKEYUP)
+      message != WM_KEYUP && message != WM_SYSKEYUP) {
+    g_hookOtherMessages.fetch_add(1, std::memory_order_relaxed);
     return CallNextHookEx(nullptr, code, wParam, lParam);
+  }
 
   const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
   g_hookCallbacks.fetch_add(1, std::memory_order_relaxed);
@@ -448,10 +454,13 @@ bool PostDiagnostic(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
 void LogDiagnosticCounters(const char* stage, HWND window) {
   // No calls from HookProc: file I/O stays on the publishing/owner thread.
   nova_diag::Write(nova_diag::Format(
-      "keyboard hook.counters stage=%s owner=0x%p thread=%lu installs=%u callbacks=%u alt_edges=%u w_edges=%u j_edges=%u caps_edges=%u esc_edges=%u diag_lost=%u sample_tick=%lu",
+      "keyboard hook.counters stage=%s owner=0x%p thread=%lu installs=%u entries=%u negative_codes=%u other_messages=%u callbacks=%u alt_edges=%u w_edges=%u j_edges=%u caps_edges=%u esc_edges=%u diag_lost=%u sample_tick=%lu",
       stage, reinterpret_cast<void*>(window),
       static_cast<unsigned long>(g_thread_id.load(std::memory_order_acquire)),
       g_hookInstallations.load(std::memory_order_relaxed),
+      g_hookEntries.load(std::memory_order_relaxed),
+      g_hookNegativeCodes.load(std::memory_order_relaxed),
+      g_hookOtherMessages.load(std::memory_order_relaxed),
       g_hookCallbacks.load(std::memory_order_relaxed),
       g_hookAltEdges.load(std::memory_order_relaxed),
       g_hookWEdges.load(std::memory_order_relaxed),
