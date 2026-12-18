@@ -1,5 +1,7 @@
 #include "stdafx.h"
 #include "NovaHookRelay.h"
+#include <NovaDiagLog.h>
+#include <atomic>
 
 namespace weasel {
 namespace {
@@ -10,10 +12,13 @@ constexpr UINT kRelayQuit = WM_APP + 0x72;
 
 HHOOK g_relay_hook = nullptr;
 HANDLE g_relay_ready = nullptr;
+std::atomic<unsigned> g_relay_seen{0};
 
 // The callback must stay cheap: Windows unhooks a low-level hook whose thread
 // cannot return it quickly. It only forwards the chain.
 LRESULT CALLBACK RelayProc(int code, WPARAM wParam, LPARAM lParam) {
+  if (code >= 0)
+    g_relay_seen.fetch_add(1, std::memory_order_relaxed);
   return ::CallNextHookEx(nullptr, code, wParam, lParam);
 }
 
@@ -38,6 +43,8 @@ void RemoveRelayHook() {
 DWORD WINAPI NovaHookRelay::ThreadProc(LPVOID) {
   MSG message;
   ::PeekMessageW(&message, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+  nova_diag::Write(nova_diag::Format("hook relay: thread started tid=%lu",
+      static_cast<unsigned long>(::GetCurrentThreadId())));
   ::SetEvent(g_relay_ready);
   for (;;) {
     const BOOL result = ::GetMessageW(&message, nullptr, 0, 0);
@@ -47,12 +54,25 @@ DWORD WINAPI NovaHookRelay::ThreadProc(LPVOID) {
       break;
     if (message.message == kRelayUpdate) {
       RemoveRelayHook();
-      InstallRelayHook();
+      ::SetLastError(0);
+      const bool installed = InstallRelayHook();
+      nova_diag::Write(nova_diag::Format(
+          "hook relay: update installed=%d hook=0x%p error=%lu tid=%lu seen=%u",
+          installed ? 1 : 0, reinterpret_cast<void*>(g_relay_hook),
+          static_cast<unsigned long>(::GetLastError()),
+          static_cast<unsigned long>(::GetCurrentThreadId()),
+          g_relay_seen.load(std::memory_order_relaxed)));
     } else if (message.message == kRelayDisable) {
       RemoveRelayHook();
+      nova_diag::Write(nova_diag::Format("hook relay: disabled tid=%lu seen=%u",
+          static_cast<unsigned long>(::GetCurrentThreadId()),
+          g_relay_seen.load(std::memory_order_relaxed)));
     }
   }
   RemoveRelayHook();
+  nova_diag::Write(nova_diag::Format("hook relay: thread exit tid=%lu seen=%u",
+      static_cast<unsigned long>(::GetCurrentThreadId()),
+      g_relay_seen.load(std::memory_order_relaxed)));
   return 0;
 }
 

@@ -1,4 +1,4 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include "WeaselServerImpl.h"
 #include <mutex>
 #include <Windows.h>
@@ -164,6 +164,8 @@ LRESULT ServerImpl::OnHookRelay(UINT uMsg,
                                 WPARAM wParam,
                                 LPARAM lParam,
                                 BOOL& bHandled) {
+  nova_diag::Write(nova_diag::Format("hook relay: server message wParam=%u",
+      static_cast<unsigned>(wParam)));
   if (wParam == NOVA_HOOK_RELAY_DISABLE)
     m_relay.Disable();
   else if (wParam == NOVA_HOOK_RELAY_UPDATE)
@@ -195,8 +197,11 @@ HWND ServerImpl::Start() {
   HWND hwnd = Create(NULL);
   if (!hwnd)
     LOG(ERROR) << "ServerImpl::Create failed, error: " << GetLastError();
-  else
+  else {
+    nova_diag::Write(nova_diag::Format("hook relay: server window=0x%p",
+        reinterpret_cast<void*>(hwnd)));
     m_relay.Start();
+  }
 
   return hwnd;
 }
