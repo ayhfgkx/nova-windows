@@ -2,6 +2,7 @@
 
 #include <NovaKeyHook.h>
 #include <NovaDiagLog.h>
+#include <NovaHookRelayMessages.h>
 #include <cstdint>
 #include <mutex>
 
@@ -28,6 +29,10 @@ std::atomic<bool> g_hookLive{false};
 std::atomic<unsigned> g_hookInstallAttempts{0}, g_hookInstallFailures{0}, g_hookUnhookFailures{0};
 std::atomic<unsigned> g_hookNextKeyCalls{0}, g_hookNextKeyNonzero{0};
 std::atomic<unsigned> g_hookPostInstall{0}, g_hookPostRearm{0}, g_hookPostUninstall{0}, g_hookPostQuit{0};
+// NovaServer keeps a transparent hook newest in the chain so Windows restores
+// low-level delivery to a foreground process that also registered raw input.
+HWND g_relay_window = nullptr;
+UINT g_relay_msg = 0;
 std::atomic<unsigned> g_hookPostFailures{0};
 std::atomic<unsigned> g_hookMsgInstall{0}, g_hookMsgRearm{0}, g_hookMsgUninstall{0}, g_hookMsgQuit{0};
 std::atomic<HHOOK> g_hookHandleForDiagnostics{nullptr};
@@ -343,6 +348,15 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
 // 钩子线程
 // ---------------------------------------------------------------------------
 
+void NotifyRelay(WPARAM command) {
+  if (g_relay_window == nullptr || !::IsWindow(g_relay_window) || g_relay_msg == 0) {
+    g_relay_msg = ::RegisterWindowMessageW(NOVA_HOOK_RELAY_MSG_NAME);
+    g_relay_window = ::FindWindowW(NOVA_SERVER_WINDOW_CLASS, nullptr);
+  }
+  if (g_relay_window != nullptr && g_relay_msg != 0)
+    ::PostMessageW(g_relay_window, g_relay_msg, command, 0);
+}
+
 void InstallOnHookThread() {
   if (!PriorityEnabled())
     return;
@@ -373,6 +387,7 @@ void InstallOnHookThread() {
   g_hookModuleForDiagnostics.store(module, std::memory_order_release);
   g_hookLive.store(true, std::memory_order_release);
   g_hookInstallations.fetch_add(1, std::memory_order_relaxed);
+  NotifyRelay(NOVA_HOOK_RELAY_UPDATE);
   if (owner != nullptr) {
     DWORD ownerPid = 0;
     const DWORD ownerTid = GetWindowThreadProcessId(owner, &ownerPid);
@@ -435,6 +450,7 @@ void RearmOnHookThread() {
 void UninstallOnHookThread() {
   if (!RemoveHookOnHookThread())
     return;
+  NotifyRelay(NOVA_HOOK_RELAY_DISABLE);
   g_held_letters.store(0, std::memory_order_relaxed);
   g_physical.store(SeedPhysicalFromSystem(), std::memory_order_relaxed);
   g_owned_edges.store(0, std::memory_order_relaxed);

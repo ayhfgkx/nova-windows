@@ -36,6 +36,7 @@ ServerImpl::ServerImpl()
       m_darkMode(IsUserDarkMode()),
       channel(std::make_unique<PipeServer>(GetPipeName(), sa.get_attr())) {
   m_hUser32Module = GetModuleHandle(_T("user32.dll"));
+  m_relay_msg = ::RegisterWindowMessageW(NOVA_HOOK_RELAY_MSG_NAME);
 }
 
 ServerImpl::~ServerImpl() {
@@ -43,6 +44,7 @@ ServerImpl::~ServerImpl() {
 }
 
 void ServerImpl::_Finailize() {
+  m_relay.Stop();
   if (pipeThread != nullptr) {
     pipeThread->interrupt();
     pipeThread = nullptr;
@@ -158,6 +160,17 @@ LRESULT ServerImpl::OnServiceNotifyMessage(UINT uMsg,
   return 0;
 }
 
+LRESULT ServerImpl::OnHookRelay(UINT uMsg,
+                                WPARAM wParam,
+                                LPARAM lParam,
+                                BOOL& bHandled) {
+  if (wParam == NOVA_HOOK_RELAY_DISABLE)
+    m_relay.Disable();
+  else if (wParam == NOVA_HOOK_RELAY_UPDATE)
+    m_relay.Update();
+  return 0;
+}
+
 DWORD ServerImpl::OnCommand(WEASEL_IPC_COMMAND uMsg,
                             DWORD wParam,
                             DWORD lParam) {
@@ -182,6 +195,8 @@ HWND ServerImpl::Start() {
   HWND hwnd = Create(NULL);
   if (!hwnd)
     LOG(ERROR) << "ServerImpl::Create failed, error: " << GetLastError();
+  else
+    m_relay.Start();
 
   return hwnd;
 }
