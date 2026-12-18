@@ -31,6 +31,9 @@ HHOOK g_hook = nullptr;
 std::atomic<DWORD> g_thread_id{0};
 std::atomic<HANDLE> g_thread{nullptr};
 HANDLE g_ready = nullptr;
+std::atomic<DWORD> g_thread_start_error{ERROR_SUCCESS};
+std::atomic<bool> g_thread_desktop_rebound{false};
+std::atomic<HDESK> g_thread_initial_desktop{nullptr};
 HMODULE g_hook_module = nullptr;
 std::mutex g_state_mutex;
 std::mutex g_thread_mutex;
@@ -325,6 +328,7 @@ void InstallOnHookThread() {
     return;
   }
   // Low-level callbacks run in this process; keep the DLL reference for their lifetime.
+  const HWND owner = g_state.window.load(std::memory_order_acquire);
   HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, HookProc, nullptr, 0);
   if (hook == nullptr) {
     nova_diag::Write(nova_diag::Format(
@@ -335,7 +339,6 @@ void InstallOnHookThread() {
   g_hook_module = module;
   g_hook = hook;
   g_hookInstallations.fetch_add(1, std::memory_order_relaxed);
-  const HWND owner = g_state.window.load(std::memory_order_acquire);
   if (owner != nullptr)
     PostDiagnostic(owner, kHookDiagnosticMessage, 0,
                    static_cast<LPARAM>(kHookDiagInstalled));
@@ -376,11 +379,35 @@ void UninstallOnHookThread() {
   g_owned_edges.store(0, std::memory_order_relaxed);
 }
 
-DWORD WINAPI HookThreadProc(LPVOID) {
+DWORD WINAPI HookThreadProc(LPVOID parameter) {
+  const DWORD threadId = GetCurrentThreadId();
+  const HDESK ownerDesktop = reinterpret_cast<HDESK>(parameter);
+  const HDESK currentDesktop = GetThreadDesktop(threadId);
+  g_thread_initial_desktop.store(currentDesktop, std::memory_order_release);
+  const bool desktopRebound = currentDesktop != ownerDesktop;
+  DWORD startError = ERROR_SUCCESS;
+  if (ownerDesktop == nullptr) {
+    startError = ERROR_INVALID_HANDLE;
+  } else if (currentDesktop == nullptr) {
+    startError = GetLastError();
+    if (startError == ERROR_SUCCESS)
+      startError = ERROR_INVALID_HANDLE;
+  } else if (currentDesktop != ownerDesktop && !SetThreadDesktop(ownerDesktop)) {
+    startError = GetLastError();
+    if (startError == ERROR_SUCCESS)
+      startError = ERROR_INVALID_PARAMETER;
+  }
+  if (startError != ERROR_SUCCESS) {
+    g_thread_start_error.store(startError, std::memory_order_release);
+    if (g_ready != nullptr)
+      SetEvent(g_ready);
+    return startError;
+  }
+  g_thread_desktop_rebound.store(desktopRebound, std::memory_order_release);
   // 建立消息队列后才能 PostThreadMessage。
   MSG msg;
   PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
-  g_thread_id.store(GetCurrentThreadId(), std::memory_order_release);
+  g_thread_id.store(threadId, std::memory_order_release);
   if (g_ready != nullptr)
     SetEvent(g_ready);
   for (;;) {
@@ -416,6 +443,18 @@ bool PostToHookThread(DWORD message) {
 }
 
 }  // namespace
+
+DWORD HookThreadId() {
+  return g_thread_id.load(std::memory_order_acquire);
+}
+
+bool HookThreadDesktopRebound() {
+  return g_thread_desktop_rebound.load(std::memory_order_acquire);
+}
+
+HDESK HookThreadInitialDesktop() {
+  return g_thread_initial_desktop.load(std::memory_order_acquire);
+}
 
 bool PostDiagnostic(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
   const auto dropped = [] {
@@ -567,16 +606,44 @@ void CloseStoppedThread() {
     g_ready = nullptr;
   }
   g_thread_id.store(0, std::memory_order_release);
+  g_thread_desktop_rebound.store(false, std::memory_order_release);
+  g_thread_initial_desktop.store(nullptr, std::memory_order_release);
 }
 
-bool Start() {
+bool Start(HWND owner) {
+  const DWORD ownerTid = owner ? GetWindowThreadProcessId(owner, nullptr) : 0;
+  const HDESK ownerDesktop = ownerTid ? GetThreadDesktop(ownerTid) : nullptr;
+  if (ownerDesktop == nullptr) {
+    DWORD error = ownerTid == 0 ? ERROR_INVALID_WINDOW_HANDLE : GetLastError();
+    if (error == ERROR_SUCCESS)
+      error = ERROR_INVALID_HANDLE;
+    nova_diag::LogIfChanged("keyboard hook.thread_desktop",
+                            nova_diag::Format("owner_desktop_unavailable owner=0x%p owner_tid=%lu error=%lu",
+                                              reinterpret_cast<void*>(owner),
+                                              static_cast<unsigned long>(ownerTid),
+                                              static_cast<unsigned long>(error)));
+    return false;
+  }
   std::lock_guard<std::mutex> lock(g_thread_mutex);
   const HANDLE current = g_thread.load(std::memory_order_acquire);
   if (current != nullptr) {
     const DWORD status = WaitForSingleObject(current, 0);
-    if (status == WAIT_TIMEOUT)
-      return g_ready != nullptr &&
-             WaitForSingleObject(g_ready, 0) == WAIT_OBJECT_0;
+    if (status == WAIT_TIMEOUT) {
+      const DWORD currentTid = g_thread_id.load(std::memory_order_acquire);
+      const HDESK currentDesktop = currentTid ? GetThreadDesktop(currentTid) : nullptr;
+      if (currentDesktop != nullptr && currentDesktop == ownerDesktop && g_ready != nullptr &&
+          WaitForSingleObject(g_ready, 0) == WAIT_OBJECT_0)
+        return true;
+      // A live worker is never moved; it must exit before another desktop can own a hook.
+      nova_diag::LogIfChanged("keyboard hook.thread_desktop",
+                              nova_diag::Format("existing_worker_mismatch owner=0x%p owner_tid=%lu hook_tid=%lu current=0x%p requested=0x%p",
+                                                reinterpret_cast<void*>(owner),
+                                                static_cast<unsigned long>(ownerTid),
+                                                static_cast<unsigned long>(currentTid),
+                                                reinterpret_cast<void*>(currentDesktop),
+                                                reinterpret_cast<void*>(ownerDesktop)));
+      return false;
+    }
     if (status != WAIT_OBJECT_0)
       return false;
     CloseStoppedThread();
@@ -584,18 +651,32 @@ bool Start() {
   g_ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   if (g_ready == nullptr)
     return false;
-  g_thread.store(CreateThread(nullptr, 0, HookThreadProc, nullptr, 0, nullptr),
+  g_thread_start_error.store(ERROR_SUCCESS, std::memory_order_relaxed);
+  g_thread.store(CreateThread(nullptr, 0, HookThreadProc, ownerDesktop, 0, nullptr),
                  std::memory_order_release);
   if (g_thread.load(std::memory_order_acquire) == nullptr) {
     CloseHandle(g_ready);
     g_ready = nullptr;
     return false;
   }
-  if (WaitForSingleObject(g_ready, 5000) == WAIT_OBJECT_0)
-    return true;
-  if (PostToHookThread(kMsgQuit) &&
-      WaitForSingleObject(g_thread.load(std::memory_order_acquire), 5000) ==
-          WAIT_OBJECT_0)
+  if (WaitForSingleObject(g_ready, 5000) == WAIT_OBJECT_0) {
+    const DWORD error = g_thread_start_error.load(std::memory_order_acquire);
+    if (error == ERROR_SUCCESS && g_thread_id.load(std::memory_order_acquire) != 0)
+      return true;
+    const HANDLE thread = g_thread.load(std::memory_order_acquire);
+    if (thread != nullptr && WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0)
+      CloseStoppedThread();
+    nova_diag::LogIfChanged("keyboard hook.thread_desktop",
+                            nova_diag::Format("worker_bind_failed owner=0x%p owner_tid=%lu error=%lu",
+                                              reinterpret_cast<void*>(owner),
+                                              static_cast<unsigned long>(ownerTid),
+                                              static_cast<unsigned long>(error)));
+    return false;
+  }
+  const HANDLE thread = g_thread.load(std::memory_order_acquire);
+  if (g_thread_id.load(std::memory_order_acquire) != 0)
+    PostToHookThread(kMsgQuit);
+  if (thread != nullptr && WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0)
     CloseStoppedThread();
   return false;
 }
@@ -655,7 +736,7 @@ bool UpdateArmed(HWND window,
     g_state.armed.store(nextArmed, std::memory_order_relaxed);
     g_state.version.fetch_add(1, std::memory_order_release);
   };
-  if (armed && !Start()) {
+  if (armed && !Start(window)) {
     nova_diag::LogIfChanged(
         "keyboard hook.update",
         nova_diag::Format(
@@ -698,7 +779,8 @@ bool UpdateArmed(HWND window,
 }
 
 void OnModifierPressed(unsigned modifierGroup) {
-  if (!PriorityEnabled() || !Start())
+  const HWND owner = g_state.window.load(std::memory_order_acquire);
+  if (!PriorityEnabled() || !Start(owner))
     return;
   // 刚按下的修饰键在异步键状态里还看不出来(钩子回调先于状态更新),这里补上。
   if (modifierGroup != kNone)

@@ -31,6 +31,9 @@ constexpr UINT kTsfPreservedDiagnosticMessage = WM_APP + 0x56;
 constexpr UINT kTsfReplayDiagnosticMessage = WM_APP + 0x57;
 constexpr UINT kTsfJumpDiagnosticMessage = WM_APP + 0x58;
 bool PostDiagnostic(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+DWORD HookThreadId();
+bool HookThreadDesktopRebound();
+HDESK HookThreadInitialDesktop();
 // UI-thread snapshots of cumulative, independently sampled callback counters.
 void LogDiagnosticCounters(const char* stage, HWND window);
 enum HookDiagnosticReason : unsigned {
@@ -81,7 +84,7 @@ struct Snapshot {
 };
 
 // 启动/停止钩子线程。幂等;Start 必须在 UI 线程调用。
-bool Start();
+bool Start(HWND owner);
 void Stop();
 
 // Publish the armed state and its jump-window owner as one snapshot.

@@ -45,7 +45,7 @@ namespace nova { namespace keyhook {
   inline bool OwnedEdgeExtended() { return false; }
   inline void OnModifierPressed(unsigned) {}
   inline bool UpdateArmed(HWND, bool, unsigned, unsigned, unsigned, bool) { return true; }
-  inline bool Start() { return true; }
+  inline bool Start(HWND) { return true; }
   inline void Stop() {}
   inline bool PostDiagnostic(HWND w, UINT m, WPARAM p, LPARAM l) { return FakePostMessageW(w,m,p,l)!=FALSE; }
   constexpr unsigned kJumpMessage = 0x8000 + 0x51;

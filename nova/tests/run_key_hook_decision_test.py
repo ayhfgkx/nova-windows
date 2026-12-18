@@ -5,8 +5,8 @@ implementation (WeaselTSF/NovaKeyHook.cpp) against a stub stdafx.h and exercises
 the pure decision function: armed/unarmed, exact modifier match, AltGr,
 scope 0/1, modifier edges, release pairing and left/right Ctrl/Alt symmetry.
 
-No hook is installed and no IME is registered: the test only calls the pure
-decision function.
+No system hook is installed and no IME is registered. The test calls the pure
+decision function and starts the hook worker without posting an install message.
 
 Run from a VS Developer Prompt for x64 or x86:
     python nova/tests/run_key_hook_decision_test.py
@@ -60,8 +60,17 @@ def contract_check():
         problems.append("rearm must preserve swallowed-letter key-up pairing")
     if "decision.rearm && !PostToHookThread(kMsgRearm)" not in source:
         problems.append("a swallowed modifier down must request one priority rearm")
+    hook_start = source.index("DWORD WINAPI HookThreadProc(")
+    hook_end = source.index("bool PostToHookThread(", hook_start)
+    hook_thread = source[hook_start:hook_end]
+    set_desktop = hook_thread.find("SetThreadDesktop(")
+    create_queue = hook_thread.find("PeekMessageW(")
+    if not (0 <= set_desktop < create_queue):
+        problems.append("the hook worker must join the owner desktop before creating its message queue")
+    if "CreateThread(nullptr, 0, HookThreadProc, ownerDesktop" not in source:
+        problems.append("the owner desktop must be passed to a newly created hook worker")
     update = source[source.index("bool UpdateArmed("):source.index("void OnModifierPressed(")]
-    start = update.find("if (armed && !Start())")
+    start = update.find("if (armed && !Start(window))")
     publish = update.find("publish(enabled, armed")
     if start < 0 or publish < 0 or start > publish:
         problems.append("hook startup must succeed before the owner snapshot is published")
@@ -123,9 +132,8 @@ def main():
         for problem in problems:
             print("CONTRACT-FAIL: " + problem)
         raise SystemExit("highest priority mode contract violated")
-    print("PASS: source contract check (plugin snapshot opt-in, "
-          "WH_KEYBOARD_LL, CallNextHookEx chaining, dedicated-thread rearm, "
-          "atomic snapshot)")
+    print("PASS: source contract check (plugin opt-in, WH_KEYBOARD_LL, "
+          "owner-desktop worker, chained rearm and atomic snapshot)")
 
     if args.self_test:
         return

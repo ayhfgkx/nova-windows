@@ -354,6 +354,61 @@ static void CheckDiagnosticConcurrency() {
             kDiagnosticPostLimit + 1);
 }
 
+struct DesktopWorkerProbe {
+  HDESK desktop = nullptr;
+  HDESK initialDesktop = nullptr;
+  bool rebound = false;
+  bool success = false;
+};
+
+static DWORD WINAPI DesktopOwnerProbeThread(LPVOID parameter) {
+  auto* probe = static_cast<DesktopWorkerProbe*>(parameter);
+  if (!SetThreadDesktop(probe->desktop))
+    return GetLastError();
+  HWND owner = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                              nullptr, GetModuleHandleW(nullptr), nullptr);
+  if (owner == nullptr)
+    return GetLastError();
+  const DWORD ownerTid = GetWindowThreadProcessId(owner, nullptr);
+  const HDESK ownerDesktop = ownerTid ? GetThreadDesktop(ownerTid) : nullptr;
+  const bool started = nova::keyhook::Start(owner);
+  const DWORD hookTid = nova::keyhook::HookThreadId();
+  const HDESK hookDesktop = hookTid ? GetThreadDesktop(hookTid) : nullptr;
+  probe->initialDesktop = nova::keyhook::HookThreadInitialDesktop();
+  probe->rebound = nova::keyhook::HookThreadDesktopRebound();
+  if (hookTid != 0)
+    nova::keyhook::Stop();
+  DestroyWindow(owner);
+  probe->success = started && ownerDesktop == probe->desktop &&
+                   hookDesktop == probe->desktop && probe->initialDesktop != nullptr &&
+                   probe->rebound == (probe->initialDesktop != probe->desktop);
+  return probe->success ? 0 : ERROR_INVALID_STATE;
+}
+
+static void CheckHookWorkerDesktopBinding() {
+  wchar_t name[64] = {};
+  swprintf_s(name, L"NovaHookDesktop-%lu-%lu", GetCurrentProcessId(), GetTickCount());
+  HDESK desktop = CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+  if (desktop == nullptr) {
+    Check("test desktop created", false);
+    return;
+  }
+  DesktopWorkerProbe probe{desktop};
+  HANDLE thread = CreateThread(nullptr, 0, DesktopOwnerProbeThread, &probe, 0, nullptr);
+  if (thread == nullptr) {
+    CloseDesktop(desktop);
+    Check("desktop owner thread created", false);
+    return;
+  }
+  const bool completed = WaitForSingleObject(thread, 15000) == WAIT_OBJECT_0;
+  CloseHandle(thread);
+  CloseDesktop(desktop);
+  if (completed)
+    std::printf("INFO: alternate desktop worker rebound=%u\n", probe.rebound ? 1u : 0u);
+  Check("worker binds to alternate owner desktop without installing a hook",
+        completed && probe.success);
+}
+
 int main() {
   using namespace nova::keyhook;
   const unsigned ctrl = kCtrl;
@@ -467,8 +522,9 @@ int main() {
   CheckFailOpen();
   CheckCallbackCounters();
   CheckDiagnosticConcurrency();
+  CheckHookWorkerDesktopBinding();
   if (g_failures == 0) {
-    std::printf("PASS: key hook decision covers armed/unarmed, exact modifier match, "
+    std::printf("PASS: key hook decision covers armed/unarmed, owner desktop binding, exact modifier match, "
                 "AltGr, scope 0/1, modifier edges and priority rearm, release "
                 "pairing, extra Ctrl+Alt rejection, left/right symmetry and fail-open\n");
     return 0;

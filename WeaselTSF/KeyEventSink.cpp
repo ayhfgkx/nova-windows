@@ -10,6 +10,7 @@
 #include <NovaLetterJumpReinject.h>
 #include <resource.h>
 #include <shellapi.h>
+#include <string>
 
 static weasel::KeyEvent prevKeyEvent;
 static BOOL prevfEaten = FALSE;
@@ -374,7 +375,7 @@ void WeaselTSF::_RefreshLetterJumpKeyHook() {
   _novaLetterJumpHookState = state;
   // 预热钩子线程：等到第一次按下修饰键才建线程，会让首个组合键明显变慢。
   if (state.enabled)
-    nova::keyhook::Start();
+    nova::keyhook::Start(_novaLetterJumpWindow);
 
 }
 
@@ -423,6 +424,45 @@ LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
       return 0;
     }
     if (wParam == 0 && reason == nova::keyhook::kHookDiagInstalled) {
+      const DWORD hookTid = nova::keyhook::HookThreadId();
+      DWORD ownerPid = 0;
+      const DWORD ownerTid = GetWindowThreadProcessId(hwnd, &ownerPid);
+      HWND foreground = GetForegroundWindow();
+      DWORD foregroundPid = 0;
+      const DWORD foregroundTid =
+          foreground ? GetWindowThreadProcessId(foreground, &foregroundPid) : 0;
+      const HDESK hookDesktop = hookTid ? GetThreadDesktop(hookTid) : nullptr;
+      const HDESK ownerDesktop = ownerTid ? GetThreadDesktop(ownerTid) : nullptr;
+      const HDESK foregroundDesktop =
+          foregroundTid ? GetThreadDesktop(foregroundTid) : nullptr;
+      const HDESK initialDesktop = nova::keyhook::HookThreadInitialDesktop();
+      auto desktopName = [](HDESK desktop) {
+        wchar_t name[128] = {};
+        DWORD required = 0;
+        if (desktop == nullptr || !GetUserObjectInformationW(
+                desktop, UOI_NAME, name, sizeof(name), &required))
+          return std::string("unknown");
+        char utf8[384] = {};
+        if (WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof(utf8), nullptr, nullptr) == 0)
+          return std::string("unknown");
+        return std::string(utf8);
+      };
+      const std::string hookName = desktopName(hookDesktop);
+      const std::string initialName = desktopName(initialDesktop);
+      const std::string ownerName = desktopName(ownerDesktop);
+      const std::string foregroundName = desktopName(foregroundDesktop);
+      nova_diag::Write(nova_diag::Format(
+          "keyboard hook.install-context hook_tid=%lu rebound=%d initial_desktop=0x%p(%s) owner=0x%p owner_pid=%lu owner_tid=%lu owner_desktop=0x%p(%s) foreground=0x%p foreground_pid=%lu foreground_tid=%lu foreground_desktop=0x%p(%s) hook_desktop=0x%p(%s) same_owner=%d same_foreground=%d",
+          static_cast<unsigned long>(hookTid),
+          nova::keyhook::HookThreadDesktopRebound(), reinterpret_cast<void*>(initialDesktop),
+          initialName.c_str(), reinterpret_cast<void*>(hwnd),
+          static_cast<unsigned long>(ownerPid), static_cast<unsigned long>(ownerTid),
+          reinterpret_cast<void*>(ownerDesktop), ownerName.c_str(),
+          reinterpret_cast<void*>(foreground), static_cast<unsigned long>(foregroundPid),
+          static_cast<unsigned long>(foregroundTid), reinterpret_cast<void*>(foregroundDesktop),
+          foregroundName.c_str(), reinterpret_cast<void*>(hookDesktop), hookName.c_str(),
+          hookDesktop != nullptr && hookDesktop == ownerDesktop,
+          hookDesktop != nullptr && hookDesktop == foregroundDesktop));
       nova_diag::Write(nova_diag::Format(
           "keyboard hook installed owner=0x%p tick=%lu",
           reinterpret_cast<void*>(hwnd), static_cast<unsigned long>(GetMessageTime())));
