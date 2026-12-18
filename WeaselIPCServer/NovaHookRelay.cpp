@@ -1,6 +1,4 @@
-#ifndef NOVA_HOOK_RELAY_STANDALONE
 #include "stdafx.h"
-#endif
 #include "NovaHookRelay.h"
 
 namespace weasel {
