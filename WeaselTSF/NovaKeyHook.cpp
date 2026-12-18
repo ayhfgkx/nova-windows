@@ -23,6 +23,8 @@ constexpr DWORD kDiagnosticWindowMs = 5000;
 // missing callbacks. Counters live for this DLL instance and survive rearming.
 std::atomic<unsigned> g_hookInstallations{0}, g_hookEntries{0}, g_hookCallbacks{0};
 std::atomic<unsigned> g_hookNegativeCodes{0}, g_hookOtherMessages{0};
+std::atomic<unsigned> g_hookUnhooks{0}, g_hookWorkerMessages{0};
+std::atomic<bool> g_hookLive{false};
 std::atomic<unsigned> g_hookAltEdges{0}, g_hookWEdges{0}, g_hookJEdges{0};
 std::atomic<unsigned> g_hookCapsEdges{0}, g_hookEscEdges{0}, g_diagnosticLost{0};
 
@@ -338,6 +340,7 @@ void InstallOnHookThread() {
   }
   g_hook_module = module;
   g_hook = hook;
+  g_hookLive.store(true, std::memory_order_release);
   g_hookInstallations.fetch_add(1, std::memory_order_relaxed);
   if (owner != nullptr)
     PostDiagnostic(owner, kHookDiagnosticMessage, 0,
@@ -352,6 +355,8 @@ bool RemoveHookOnHookThread() {
       return false;
     }
     g_hook = nullptr;
+    g_hookLive.store(false, std::memory_order_release);
+    g_hookUnhooks.fetch_add(1, std::memory_order_relaxed);
   }
   if (g_hook_module != nullptr) {
     FreeLibrary(g_hook_module);
@@ -416,6 +421,7 @@ DWORD WINAPI HookThreadProc(LPVOID parameter) {
       UninstallOnHookThread();
       return result == 0 ? 0 : GetLastError();
     }
+    g_hookWorkerMessages.fetch_add(1, std::memory_order_relaxed);
     switch (msg.message) {
       case kMsgInstall:
         InstallOnHookThread();
@@ -492,11 +498,20 @@ bool PostDiagnostic(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
 
 void LogDiagnosticCounters(const char* stage, HWND window) {
   // No calls from HookProc: file I/O stays on the publishing/owner thread.
+  const DWORD savedError = GetLastError();
+  const HANDLE worker = g_thread.load(std::memory_order_acquire);
+  DWORD workerExit = 0;
+  const BOOL workerExitKnown = worker != nullptr && GetExitCodeThread(worker, &workerExit);
+  SetLastError(savedError);
   nova_diag::Write(nova_diag::Format(
-      "keyboard hook.counters stage=%s owner=0x%p thread=%lu installs=%u entries=%u negative_codes=%u other_messages=%u callbacks=%u alt_edges=%u w_edges=%u j_edges=%u caps_edges=%u esc_edges=%u diag_lost=%u sample_tick=%lu",
+      "keyboard hook.counters stage=%s owner=0x%p thread=%lu installs=%u hook_live=%u unhooks=%u worker_messages=%u worker_exit_known=%u worker_exit=%lu entries=%u negative_codes=%u other_messages=%u callbacks=%u alt_edges=%u w_edges=%u j_edges=%u caps_edges=%u esc_edges=%u diag_lost=%u sample_tick=%lu",
       stage, reinterpret_cast<void*>(window),
       static_cast<unsigned long>(g_thread_id.load(std::memory_order_acquire)),
       g_hookInstallations.load(std::memory_order_relaxed),
+      static_cast<unsigned>(g_hookLive.load(std::memory_order_acquire)),
+      g_hookUnhooks.load(std::memory_order_relaxed),
+      g_hookWorkerMessages.load(std::memory_order_relaxed),
+      static_cast<unsigned>(workerExitKnown != FALSE), static_cast<unsigned long>(workerExit),
       g_hookEntries.load(std::memory_order_relaxed),
       g_hookNegativeCodes.load(std::memory_order_relaxed),
       g_hookOtherMessages.load(std::memory_order_relaxed),
