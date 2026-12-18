@@ -41,6 +41,8 @@ def contract_check():
     # global hooks) and must chain to the next hook
     if "WH_KEYBOARD_LL" not in source:
         problems.append("the hook must use WH_KEYBOARD_LL")
+    if "SetWindowsHookExW(WH_KEYBOARD_LL, HookProc, module, 0)" not in source:
+        problems.append("the global hook must pass the DLL containing HookProc")
     if "CallNextHookEx" not in source:
         problems.append("the hook must chain with CallNextHookEx")
     # The raw entry counter has to sit before every filter, otherwise a missing

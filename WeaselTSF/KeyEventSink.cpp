@@ -423,6 +423,10 @@ LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
           static_cast<unsigned long>(GetMessageTime())));
       return 0;
     }
+    if (wParam == 0 && reason == nova::keyhook::kHookDiagUninstalled) {
+      nova::keyhook::LogDiagnosticCounters("uninstalled", hwnd);
+      return 0;
+    }
     if (wParam == 0 && reason == nova::keyhook::kHookDiagInstalled) {
       const DWORD hookTid = nova::keyhook::HookThreadId();
       DWORD ownerPid = 0;

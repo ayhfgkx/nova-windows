@@ -25,6 +25,8 @@ std::atomic<unsigned> g_hookInstallations{0}, g_hookEntries{0}, g_hookCallbacks{
 std::atomic<unsigned> g_hookNegativeCodes{0}, g_hookOtherMessages{0};
 std::atomic<unsigned> g_hookUnhooks{0}, g_hookWorkerMessages{0};
 std::atomic<bool> g_hookLive{false};
+std::atomic<HWND> g_hookOwnerWindow{nullptr};
+std::atomic<DWORD> g_hookOwnerPid{0}, g_hookOwnerTid{0};
 std::atomic<unsigned> g_hookAltEdges{0}, g_hookWEdges{0}, g_hookJEdges{0};
 std::atomic<unsigned> g_hookCapsEdges{0}, g_hookEscEdges{0}, g_diagnosticLost{0};
 
@@ -329,9 +331,9 @@ void InstallOnHookThread() {
         "keyboard hook: GetModuleHandleExW failed, error=%lu", GetLastError()));
     return;
   }
-  // Low-level callbacks run in this process; keep the DLL reference for their lifetime.
+  // Pass the DLL containing HookProc for this global hook and keep it loaded.
   const HWND owner = g_state.window.load(std::memory_order_acquire);
-  HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, HookProc, nullptr, 0);
+  HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, HookProc, module, 0);
   if (hook == nullptr) {
     nova_diag::Write(nova_diag::Format(
         "keyboard hook: SetWindowsHookExW failed, error=%lu", GetLastError()));
@@ -342,9 +344,15 @@ void InstallOnHookThread() {
   g_hook = hook;
   g_hookLive.store(true, std::memory_order_release);
   g_hookInstallations.fetch_add(1, std::memory_order_relaxed);
-  if (owner != nullptr)
+  if (owner != nullptr) {
+    DWORD ownerPid = 0;
+    const DWORD ownerTid = GetWindowThreadProcessId(owner, &ownerPid);
+    g_hookOwnerPid.store(ownerPid, std::memory_order_relaxed);
+    g_hookOwnerTid.store(ownerTid, std::memory_order_relaxed);
+    g_hookOwnerWindow.store(owner, std::memory_order_release);
     PostDiagnostic(owner, kHookDiagnosticMessage, 0,
                    static_cast<LPARAM>(kHookDiagInstalled));
+  }
 }
 
 bool RemoveHookOnHookThread() {
@@ -354,9 +362,22 @@ bool RemoveHookOnHookThread() {
           "keyboard hook: UnhookWindowsHookEx failed, error=%lu", GetLastError()));
       return false;
     }
+    const HWND owner = g_hookOwnerWindow.load(std::memory_order_acquire);
+    const DWORD expectedPid = g_hookOwnerPid.load(std::memory_order_relaxed);
+    const DWORD expectedTid = g_hookOwnerTid.load(std::memory_order_relaxed);
     g_hook = nullptr;
     g_hookLive.store(false, std::memory_order_release);
     g_hookUnhooks.fetch_add(1, std::memory_order_relaxed);
+    if (owner != nullptr && IsWindow(owner)) {
+      DWORD ownerPid = 0;
+      const DWORD ownerTid = GetWindowThreadProcessId(owner, &ownerPid);
+      if (ownerPid == expectedPid && ownerTid == expectedTid)
+        PostDiagnostic(owner, kHookDiagnosticMessage, 0,
+                       static_cast<LPARAM>(kHookDiagUninstalled));
+    }
+    g_hookOwnerWindow.store(nullptr, std::memory_order_release);
+    g_hookOwnerPid.store(0, std::memory_order_relaxed);
+    g_hookOwnerTid.store(0, std::memory_order_relaxed);
   }
   if (g_hook_module != nullptr) {
     FreeLibrary(g_hook_module);

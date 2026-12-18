@@ -52,6 +52,7 @@ enum HookDiagnosticReason : unsigned {
   kHookDiagAltEdgeSwallowed = 13,
   kHookDiagAltRearmPosted = 14,
   kHookDiagRateLimited = 15,
+  kHookDiagUninstalled = 16,
 };
 
 // 32/64 位共用的非零标记，防止定位快捷键的补注入再次进入钩子。
