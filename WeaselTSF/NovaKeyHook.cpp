@@ -25,6 +25,13 @@ std::atomic<unsigned> g_hookInstallations{0}, g_hookEntries{0}, g_hookCallbacks{
 std::atomic<unsigned> g_hookNegativeCodes{0}, g_hookOtherMessages{0};
 std::atomic<unsigned> g_hookUnhooks{0}, g_hookWorkerMessages{0};
 std::atomic<bool> g_hookLive{false};
+std::atomic<unsigned> g_hookInstallAttempts{0}, g_hookInstallFailures{0}, g_hookUnhookFailures{0};
+std::atomic<unsigned> g_hookNextKeyCalls{0}, g_hookNextKeyNonzero{0};
+std::atomic<unsigned> g_hookPostInstall{0}, g_hookPostRearm{0}, g_hookPostUninstall{0}, g_hookPostQuit{0};
+std::atomic<unsigned> g_hookPostFailures{0};
+std::atomic<unsigned> g_hookMsgInstall{0}, g_hookMsgRearm{0}, g_hookMsgUninstall{0}, g_hookMsgQuit{0};
+std::atomic<HHOOK> g_hookHandleForDiagnostics{nullptr};
+std::atomic<HMODULE> g_hookModuleForDiagnostics{nullptr};
 std::atomic<HWND> g_hookOwnerWindow{nullptr};
 std::atomic<DWORD> g_hookOwnerPid{0}, g_hookOwnerTid{0};
 std::atomic<unsigned> g_hookAltEdges{0}, g_hookWEdges{0}, g_hookJEdges{0};
@@ -170,17 +177,34 @@ void PostHookDiagnostic(const KBDLLHOOKSTRUCT& key, unsigned reason,
   }
 }
 
+LRESULT CallNextHook(int code, WPARAM message, LPARAM data) {
+  bool track = false;
+  if (code >= 0 && data != 0 &&
+      (message == WM_KEYDOWN || message == WM_SYSKEYDOWN ||
+       message == WM_KEYUP || message == WM_SYSKEYUP)) {
+    const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(data);
+    track = key->vkCode == VK_MENU || key->vkCode == VK_LMENU ||
+            key->vkCode == VK_RMENU || key->vkCode == 'W' || key->vkCode == 'J';
+  }
+  const LRESULT result = CallNextHookEx(nullptr, code, message, data);
+  if (track) {
+    g_hookNextKeyCalls.fetch_add(1, std::memory_order_relaxed);
+    g_hookNextKeyNonzero.fetch_add(result != 0 ? 1u : 0u, std::memory_order_relaxed);
+  }
+  return result;
+}
+
 LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   g_hookEntries.fetch_add(1, std::memory_order_relaxed);
   if (code < 0) {
     g_hookNegativeCodes.fetch_add(1, std::memory_order_relaxed);
-    return CallNextHookEx(nullptr, code, wParam, lParam);
+    return CallNextHook(code, wParam, lParam);
   }
   const int message = static_cast<int>(wParam);
   if (message != WM_KEYDOWN && message != WM_SYSKEYDOWN &&
       message != WM_KEYUP && message != WM_SYSKEYUP) {
     g_hookOtherMessages.fetch_add(1, std::memory_order_relaxed);
-    return CallNextHookEx(nullptr, code, wParam, lParam);
+    return CallNextHook(code, wParam, lParam);
   }
 
   const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
@@ -210,7 +234,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
     PostHookDiagnostic(*key, kHookDiagBypassed,
                        g_physical.load(std::memory_order_relaxed),
                        g_owned_edges.load(std::memory_order_relaxed));
-    return CallNextHookEx(nullptr, code, wParam, lParam);
+    return CallNextHook(code, wParam, lParam);
   }
   Event event;
   event.vk = key->vkCode;
@@ -232,7 +256,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
       if (g_held_letters.fetch_and(~bit, std::memory_order_relaxed) & bit)
         return 1;
     }
-    return CallNextHookEx(nullptr, code, wParam, lParam);
+    return CallNextHook(code, wParam, lParam);
   }
   const unsigned held = g_held_letters.load(std::memory_order_relaxed);
   const unsigned owned = g_owned_edges.load(std::memory_order_relaxed);
@@ -266,7 +290,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
         reason = kHookDiagScopeMiss;
       PostHookDiagnostic(*key, reason, event.physical, owned, &state);
     }
-    return CallNextHookEx(nullptr, code, wParam, lParam);
+    return CallNextHook(code, wParam, lParam);
   }
   if (decision.chord) {
     // The TSF context is owned by the UI thread. Do not swallow a letter if
@@ -277,7 +301,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
                       0)) {
       if (diagnosticKey)
         PostHookDiagnostic(*key, kHookDiagJumpPostFailed, event.physical, owned, &state);
-      return CallNextHookEx(nullptr, code, wParam, lParam);
+      return CallNextHook(code, wParam, lParam);
     }
   }
 
@@ -286,7 +310,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
     if (!decision.release) {
       if (decision.rearm && !PostToHookThread(kMsgRearm)) {
         PostHookDiagnostic(*key, kHookDiagAltRearmPostFailed, event.physical, owned, &state);
-        return CallNextHookEx(nullptr, code, wParam, lParam);
+        return CallNextHook(code, wParam, lParam);
       }
       g_owned_edges.fetch_or(decision.modifier, std::memory_order_relaxed);
       g_owned_edge_vk.store(event.vk, std::memory_order_relaxed);
@@ -324,9 +348,11 @@ void InstallOnHookThread() {
     return;
   if (g_hook != nullptr)
     return;
+  g_hookInstallAttempts.fetch_add(1, std::memory_order_relaxed);
   HMODULE module = nullptr;
   if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                           reinterpret_cast<LPCWSTR>(&HookProc), &module)) {
+    g_hookInstallFailures.fetch_add(1, std::memory_order_relaxed);
     nova_diag::Write(nova_diag::Format(
         "keyboard hook: GetModuleHandleExW failed, error=%lu", GetLastError()));
     return;
@@ -335,6 +361,7 @@ void InstallOnHookThread() {
   const HWND owner = g_state.window.load(std::memory_order_acquire);
   HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, HookProc, module, 0);
   if (hook == nullptr) {
+    g_hookInstallFailures.fetch_add(1, std::memory_order_relaxed);
     nova_diag::Write(nova_diag::Format(
         "keyboard hook: SetWindowsHookExW failed, error=%lu", GetLastError()));
     FreeLibrary(module);
@@ -342,6 +369,8 @@ void InstallOnHookThread() {
   }
   g_hook_module = module;
   g_hook = hook;
+  g_hookHandleForDiagnostics.store(hook, std::memory_order_release);
+  g_hookModuleForDiagnostics.store(module, std::memory_order_release);
   g_hookLive.store(true, std::memory_order_release);
   g_hookInstallations.fetch_add(1, std::memory_order_relaxed);
   if (owner != nullptr) {
@@ -358,6 +387,7 @@ void InstallOnHookThread() {
 bool RemoveHookOnHookThread() {
   if (g_hook != nullptr) {
     if (!UnhookWindowsHookEx(g_hook)) {
+      g_hookUnhookFailures.fetch_add(1, std::memory_order_relaxed);
       nova_diag::Write(nova_diag::Format(
           "keyboard hook: UnhookWindowsHookEx failed, error=%lu", GetLastError()));
       return false;
@@ -366,14 +396,19 @@ bool RemoveHookOnHookThread() {
     const DWORD expectedPid = g_hookOwnerPid.load(std::memory_order_relaxed);
     const DWORD expectedTid = g_hookOwnerTid.load(std::memory_order_relaxed);
     g_hook = nullptr;
+    g_hookHandleForDiagnostics.store(nullptr, std::memory_order_release);
+    g_hookModuleForDiagnostics.store(nullptr, std::memory_order_release);
     g_hookLive.store(false, std::memory_order_release);
-    g_hookUnhooks.fetch_add(1, std::memory_order_relaxed);
+    const unsigned unhookNumber =
+        g_hookUnhooks.fetch_add(1, std::memory_order_relaxed) + 1;
     if (owner != nullptr && IsWindow(owner)) {
       DWORD ownerPid = 0;
       const DWORD ownerTid = GetWindowThreadProcessId(owner, &ownerPid);
       if (ownerPid == expectedPid && ownerTid == expectedTid)
-        PostDiagnostic(owner, kHookDiagnosticMessage, 0,
-                       static_cast<LPARAM>(kHookDiagUninstalled));
+        PostDiagnostic(owner, kHookDiagnosticMessage,
+                       (static_cast<WPARAM>(kHookDiagUninstalled) << 26) |
+                           (unhookNumber & 0x03ffffffu),
+                       static_cast<LPARAM>(GetTickCount()));
     }
     g_hookOwnerWindow.store(nullptr, std::memory_order_release);
     g_hookOwnerPid.store(0, std::memory_order_relaxed);
@@ -445,15 +480,19 @@ DWORD WINAPI HookThreadProc(LPVOID parameter) {
     g_hookWorkerMessages.fetch_add(1, std::memory_order_relaxed);
     switch (msg.message) {
       case kMsgInstall:
+        g_hookMsgInstall.fetch_add(1, std::memory_order_relaxed);
         InstallOnHookThread();
         break;
       case kMsgRearm:
+        g_hookMsgRearm.fetch_add(1, std::memory_order_relaxed);
         RearmOnHookThread();
         break;
       case kMsgUninstall:
+        g_hookMsgUninstall.fetch_add(1, std::memory_order_relaxed);
         UninstallOnHookThread();
         break;
       case kMsgQuit:
+        g_hookMsgQuit.fetch_add(1, std::memory_order_relaxed);
         UninstallOnHookThread();
         return 0;
       default:
@@ -466,7 +505,20 @@ DWORD WINAPI HookThreadProc(LPVOID parameter) {
 
 bool PostToHookThread(DWORD message) {
   const DWORD threadId = g_thread_id.load(std::memory_order_acquire);
-  return threadId != 0 && PostThreadMessage(threadId, message, 0, 0) != FALSE;
+  const bool posted = threadId != 0 &&
+                     PostThreadMessage(threadId, message, 0, 0) != FALSE;
+  if (!posted) {
+    g_hookPostFailures.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
+  switch (message) {
+    case kMsgInstall: g_hookPostInstall.fetch_add(1, std::memory_order_relaxed); break;
+    case kMsgRearm: g_hookPostRearm.fetch_add(1, std::memory_order_relaxed); break;
+    case kMsgUninstall: g_hookPostUninstall.fetch_add(1, std::memory_order_relaxed); break;
+    case kMsgQuit: g_hookPostQuit.fetch_add(1, std::memory_order_relaxed); break;
+    default: break;
+  }
+  return true;
 }
 
 }  // namespace
@@ -525,12 +577,26 @@ void LogDiagnosticCounters(const char* stage, HWND window) {
   const BOOL workerExitKnown = worker != nullptr && GetExitCodeThread(worker, &workerExit);
   SetLastError(savedError);
   nova_diag::Write(nova_diag::Format(
-      "keyboard hook.counters stage=%s owner=0x%p thread=%lu installs=%u hook_live=%u unhooks=%u worker_messages=%u worker_exit_known=%u worker_exit=%lu entries=%u negative_codes=%u other_messages=%u callbacks=%u alt_edges=%u w_edges=%u j_edges=%u caps_edges=%u esc_edges=%u diag_lost=%u sample_tick=%lu",
+      "keyboard hook.counters stage=%s owner=0x%p thread=%lu hook=0x%p module=0x%p install_attempts=%u install_failures=%u installs=%u hook_live=%u unhooks=%u unhook_failures=%u post_install=%u post_rearm=%u post_uninstall=%u post_quit=%u post_failures=%u msg_install=%u msg_rearm=%u msg_uninstall=%u msg_quit=%u worker_messages=%u worker_exit_known=%u worker_exit=%lu entries=%u negative_codes=%u other_messages=%u callbacks=%u alt_edges=%u w_edges=%u j_edges=%u caps_edges=%u esc_edges=%u next_key_calls=%u next_key_nonzero=%u diag_lost=%u sample_tick=%lu",
       stage, reinterpret_cast<void*>(window),
       static_cast<unsigned long>(g_thread_id.load(std::memory_order_acquire)),
+      reinterpret_cast<void*>(g_hookHandleForDiagnostics.load(std::memory_order_acquire)),
+      reinterpret_cast<void*>(g_hookModuleForDiagnostics.load(std::memory_order_acquire)),
+      g_hookInstallAttempts.load(std::memory_order_relaxed),
+      g_hookInstallFailures.load(std::memory_order_relaxed),
       g_hookInstallations.load(std::memory_order_relaxed),
       static_cast<unsigned>(g_hookLive.load(std::memory_order_acquire)),
       g_hookUnhooks.load(std::memory_order_relaxed),
+      g_hookUnhookFailures.load(std::memory_order_relaxed),
+      g_hookPostInstall.load(std::memory_order_relaxed),
+      g_hookPostRearm.load(std::memory_order_relaxed),
+      g_hookPostUninstall.load(std::memory_order_relaxed),
+      g_hookPostQuit.load(std::memory_order_relaxed),
+      g_hookPostFailures.load(std::memory_order_relaxed),
+      g_hookMsgInstall.load(std::memory_order_relaxed),
+      g_hookMsgRearm.load(std::memory_order_relaxed),
+      g_hookMsgUninstall.load(std::memory_order_relaxed),
+      g_hookMsgQuit.load(std::memory_order_relaxed),
       g_hookWorkerMessages.load(std::memory_order_relaxed),
       static_cast<unsigned>(workerExitKnown != FALSE), static_cast<unsigned long>(workerExit),
       g_hookEntries.load(std::memory_order_relaxed),
@@ -542,6 +608,8 @@ void LogDiagnosticCounters(const char* stage, HWND window) {
       g_hookJEdges.load(std::memory_order_relaxed),
       g_hookCapsEdges.load(std::memory_order_relaxed),
       g_hookEscEdges.load(std::memory_order_relaxed),
+      g_hookNextKeyCalls.load(std::memory_order_relaxed),
+      g_hookNextKeyNonzero.load(std::memory_order_relaxed),
       g_diagnosticLost.load(std::memory_order_relaxed),
       static_cast<unsigned long>(GetTickCount())));
 }

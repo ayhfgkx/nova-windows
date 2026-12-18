@@ -21,6 +21,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "WeaselTSF/NovaKeyHook.cpp"
 HEADER = ROOT / "include/NovaKeyHook.h"
+SINK = ROOT / "WeaselTSF/KeyEventSink.cpp"
 TEST = ROOT / "nova/tests/key_hook_decision_test.cpp"
 BUILD = ROOT / "build/keyhook-test"
 
@@ -29,6 +30,7 @@ def contract_check():
     """Check the source contracts of the highest-priority mode."""
     header = HEADER.read_text(encoding="utf-8-sig")
     source = SOURCE.read_text(encoding="utf-8-sig")
+    sink = SINK.read_text(encoding="utf-8-sig")
     problems = []
     # Only a valid plugin snapshot may enable the optional hook.
     if ("g_enabled{false}" not in source or
@@ -45,6 +47,19 @@ def contract_check():
         problems.append("the global hook must pass the DLL containing HookProc")
     if "CallNextHookEx" not in source:
         problems.append("the hook must chain with CallNextHookEx")
+    if ("g_hookNextKeyCalls" not in source or "g_hookNextKeyNonzero" not in source or
+            "CallNextHook(code, wParam, lParam)" not in source):
+        problems.append("tracked Alt/W/J paths must report downstream CallNextHookEx results")
+    trace_fields = ("g_hookInstallAttempts", "g_hookInstallFailures", "g_hookUnhookFailures",
+                    "g_hookPostInstall", "g_hookPostRearm", "g_hookPostUninstall",
+                    "g_hookPostQuit", "g_hookPostFailures", "g_hookMsgInstall",
+                    "g_hookMsgRearm", "g_hookMsgUninstall", "g_hookMsgQuit",
+                    "g_hookHandleForDiagnostics", "g_hookModuleForDiagnostics")
+    if any(field not in source for field in trace_fields):
+        problems.append("the lifecycle snapshot must cover post/receive and registration handles")
+    if ("kHookDiagUninstalled" not in sink or
+            "event_live=0 event_unhooks=%u" not in sink):
+        problems.append("successful unhook logs must preserve event-time state")
     # The raw entry counter has to sit before every filter, otherwise a missing
     # callback and a filtered callback look the same in the log.
     hook_proc = source[source.index("LRESULT CALLBACK HookProc("):source.index("Decision Decide(")]

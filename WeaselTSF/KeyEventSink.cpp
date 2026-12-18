@@ -423,8 +423,12 @@ LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
           static_cast<unsigned long>(GetMessageTime())));
       return 0;
     }
-    if (wParam == 0 && reason == nova::keyhook::kHookDiagUninstalled) {
-      nova::keyhook::LogDiagnosticCounters("uninstalled", hwnd);
+    if (reason == nova::keyhook::kHookDiagUninstalled) {
+      nova_diag::Write(nova_diag::Format(
+          "keyboard hook.uninstalled event_live=0 event_unhooks=%u event_tick=%lu delivered_tick=%lu",
+          data & 0x03ffffffu, static_cast<unsigned long>(static_cast<DWORD>(lParam)),
+          static_cast<unsigned long>(GetMessageTime())));
+      nova::keyhook::LogDiagnosticCounters("current-after-uninstalled", hwnd);
       return 0;
     }
     if (wParam == 0 && reason == nova::keyhook::kHookDiagInstalled) {
