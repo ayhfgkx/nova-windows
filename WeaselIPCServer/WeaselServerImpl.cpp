@@ -200,6 +200,14 @@ HWND ServerImpl::Start() {
   else {
     nova_diag::Write(nova_diag::Format("hook relay: server window=0x%p",
         reinterpret_cast<void*>(hwnd)));
+    if (m_relay_msg != 0) {
+      ::SetLastError(0);
+      const BOOL allowed = ::ChangeWindowMessageFilterEx(
+          hwnd, m_relay_msg, MSGFLT_ALLOW, nullptr);
+      nova_diag::Write(nova_diag::Format(
+          "hook relay: message filter allowed=%d error=%lu", allowed,
+          static_cast<unsigned long>(::GetLastError())));
+    }
     m_relay.Start();
   }
 
