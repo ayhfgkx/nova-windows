@@ -162,8 +162,6 @@ LRESULT ServerImpl::OnServiceNotifyMessage(UINT uMsg,
 }
 
 LRESULT ServerImpl::OnHookRelay(UINT, WPARAM wParam, LPARAM, BOOL&) {
-  nova_diag::Write(nova_diag::Format("hook relay: server message wParam=%u",
-      static_cast<unsigned>(wParam)));
   if (wParam == NOVA_HOOK_RELAY_DISABLE)
     DisableHookRelay();
   else if (wParam == NOVA_HOOK_RELAY_UPDATE)
@@ -196,14 +194,8 @@ HWND ServerImpl::Start() {
   if (!hwnd)
     LOG(ERROR) << "ServerImpl::Create failed, error: " << GetLastError();
   else {
-    nova_diag::Write(nova_diag::Format("hook relay: server window=0x%p",
-        reinterpret_cast<void*>(hwnd)));
     if (m_relay_msg != 0) {
-      ::SetLastError(0);
-      const BOOL allowed = ::ChangeWindowMessageFilterEx(
-          hwnd, m_relay_msg, MSGFLT_ALLOW, nullptr);
-      nova_diag::Write(nova_diag::Format("hook relay: message filter allowed=%d error=%lu",
-          allowed, static_cast<unsigned long>(::GetLastError())));
+      ::ChangeWindowMessageFilterEx(hwnd, m_relay_msg, MSGFLT_ALLOW, nullptr);
     }
     StartHookRelay();
   }

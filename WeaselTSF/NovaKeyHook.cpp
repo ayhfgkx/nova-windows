@@ -353,19 +353,8 @@ void NotifyRelay(WPARAM command) {
     g_relay_msg = ::RegisterWindowMessageW(NOVA_HOOK_RELAY_MSG_NAME);
     g_relay_window = ::FindWindowW(NOVA_SERVER_WINDOW_CLASS, nullptr);
   }
-  if (g_relay_window == nullptr || g_relay_msg == 0) {
-    nova_diag::Write(nova_diag::Format(
-        "keyboard hook relay: window not found error=%lu",
-        static_cast<unsigned long>(::GetLastError())));
-    return;
-  }
-  ::SetLastError(0);
-  const BOOL posted = ::PostMessageW(g_relay_window, g_relay_msg, command, 0);
-  nova_diag::Write(nova_diag::Format(
-      "keyboard hook relay: command=%u hwnd=0x%p msg=0x%X posted=%d error=%lu",
-      static_cast<unsigned>(command), reinterpret_cast<void*>(g_relay_window),
-      static_cast<unsigned>(g_relay_msg), posted,
-      static_cast<unsigned long>(::GetLastError())));
+  if (g_relay_window != nullptr && g_relay_msg != 0)
+    ::PostMessageW(g_relay_window, g_relay_msg, command, 0);
 }
 
 void InstallOnHookThread() {
