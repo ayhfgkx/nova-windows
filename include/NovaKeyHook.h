@@ -61,15 +61,12 @@ constexpr ULONG_PTR kChordReplayTag = 0x4e4a5250u;  // NJRP
 inline bool ShouldBypass(const KBDLLHOOKSTRUCT& key) {
   if (key.flags & LLKHF_LOWER_IL_INJECTED)
     return true;
-  // 远程桌面、远控和键盘重映射都会以 INJECTED 送入，且常带自己的 dwExtraInfo。
-  // 只拒绝无法信任或会自激的输入：低完整性（上面）、无扫描码、VK_PACKET、
-  // 以及本钩子自己的回放标记；带扫描码的外来标记在武装期间按用户输入处理。
-  if (key.flags & LLKHF_INJECTED) {
-    if (!key.scanCode || key.vkCode == VK_PACKET ||
-        key.dwExtraInfo == kChordReplayTag)
-      return true;
-  }
-  return false;
+  // 远程桌面、远控和键盘重映射都以 INJECTED 送入，且各带自己的 dwExtraInfo。
+  // 只拒绝无法信任或会自激的输入：无扫描码、VK_PACKET、本钩子自己的回放标记；
+  // 带扫描码的外来标记在武装期间按用户输入处理。
+  return (key.flags & LLKHF_INJECTED) &&
+         (!key.scanCode || key.vkCode == VK_PACKET ||
+          key.dwExtraInfo == kChordReplayTag);
 }
 
 // 钩子吞掉了修饰键边沿时通知 TSF 层:这样"字母没命中"时 TSF 层知道要把整条

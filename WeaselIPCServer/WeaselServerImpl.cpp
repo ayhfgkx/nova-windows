@@ -1,5 +1,6 @@
-#include "stdafx.h"
+﻿#include "stdafx.h"
 #include "WeaselServerImpl.h"
+#include "NovaHookRelay.h"
 #include <mutex>
 #include <Windows.h>
 #include <resource.h>
@@ -44,7 +45,7 @@ ServerImpl::~ServerImpl() {
 }
 
 void ServerImpl::_Finailize() {
-  m_relay.Stop();
+  StopHookRelay();
   if (pipeThread != nullptr) {
     pipeThread->interrupt();
     pipeThread = nullptr;
@@ -160,16 +161,13 @@ LRESULT ServerImpl::OnServiceNotifyMessage(UINT uMsg,
   return 0;
 }
 
-LRESULT ServerImpl::OnHookRelay(UINT uMsg,
-                                WPARAM wParam,
-                                LPARAM lParam,
-                                BOOL& bHandled) {
+LRESULT ServerImpl::OnHookRelay(UINT, WPARAM wParam, LPARAM, BOOL&) {
   nova_diag::Write(nova_diag::Format("hook relay: server message wParam=%u",
       static_cast<unsigned>(wParam)));
   if (wParam == NOVA_HOOK_RELAY_DISABLE)
-    m_relay.Disable();
+    DisableHookRelay();
   else if (wParam == NOVA_HOOK_RELAY_UPDATE)
-    m_relay.Update();
+    UpdateHookRelay();
   return 0;
 }
 
@@ -204,11 +202,10 @@ HWND ServerImpl::Start() {
       ::SetLastError(0);
       const BOOL allowed = ::ChangeWindowMessageFilterEx(
           hwnd, m_relay_msg, MSGFLT_ALLOW, nullptr);
-      nova_diag::Write(nova_diag::Format(
-          "hook relay: message filter allowed=%d error=%lu", allowed,
-          static_cast<unsigned long>(::GetLastError())));
+      nova_diag::Write(nova_diag::Format("hook relay: message filter allowed=%d error=%lu",
+          allowed, static_cast<unsigned long>(::GetLastError())));
     }
-    m_relay.Start();
+    StartHookRelay();
   }
 
   return hwnd;

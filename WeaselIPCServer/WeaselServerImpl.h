@@ -7,7 +7,6 @@
 #include <PipeChannel.h>
 
 #include "SecurityAttribute.h"
-#include "NovaHookRelay.h"
 
 namespace weasel {
 class PipeServer;
@@ -110,7 +109,6 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
   std::function<void()> m_trayRefreshCallback;
   HMODULE m_hUser32Module;
   UINT m_relay_msg = 0;
-  NovaHookRelay m_relay;
   SecurityAttribute sa;
   BOOL m_darkMode;
 };
