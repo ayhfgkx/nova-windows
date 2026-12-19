@@ -1,5 +1,5 @@
 diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
-index 6d04523..3879690 100644
+index c6a692c..e8b3cac 100644
 --- a/nova-schema/lua/nova_hooks.lua
 +++ b/nova-schema/lua/nova_hooks.lua
 @@ -92,6 +92,12 @@ local active_engine = nil
@@ -15,10 +15,37 @@ index 6d04523..3879690 100644
  local active_lookup_count = 0
  local rng_seeded = false
  
-@@ -831,6 +843,33 @@ local function do_lookup(code, limit)
+@@ -832,6 +838,60 @@ local function do_lookup(code, limit)
      return out
  end
  
++local function aux_code_reader()
++    local ok, reverse = pcall(ReverseLookup, "nova_wx")
++    if not ok or not reverse or type(reverse.lookup) ~= "function" then return nil end
++    return function(texts)
++        local out = {}
++        for i = 1, math.min(#texts, 64) do
++            local text = texts[i]
++            if type(text) == "string" and #text <= 64 then
++                local parts, complete = {}, true
++                for _, cp in utf8.codes(text) do
++                    local code, seen = nil, 0
++                    for reading in (reverse:lookup(utf8.char(cp)) or ""):gmatch("%S+") do
++                        seen = seen + 1
++                        if seen > 200 then break end
++                        local aux = reading:match(";(%S+)")
++                        if aux then code = aux break end
++                    end
++                    if not code then complete = false break end
++                    parts[#parts + 1] = code
++                end
++                if complete and #parts > 0 then out[i] = table.concat(parts) end
++            end
++        end
++        return out
++    end
++end
++
 +local function navigation_module()
 +    local ok, nav = pcall(require, "nova_navigation")
 +    return ok and nav or nil
@@ -49,7 +76,28 @@ index 6d04523..3879690 100644
  local function make_nova_api(plugin)
      local id, dir = plugin.id, plugin.dir
  
-@@ -969,6 +1062,56 @@ local function make_nova_api(plugin)
+@@ -950,6 +1010,20 @@ local function make_nova_api(plugin)
+                 return do_lookup(zrm, limit)
+             end)
+         end,
++        annotate_candidates = function(view)
++            return run_trusted(function(list)
++                local reader = aux_code_reader()
++                if not reader then return false end
++                local texts = {}
++                for i, proxy in ipairs(list) do texts[i] = proxy.text end
++                local codes = reader(texts)
++                for i, proxy in ipairs(list) do
++                    local real = cand_proxy_to_real[proxy]
++                    if real and codes[i] and codes[i] ~= "" then real.comment = "[" .. codes[i] .. "]" end
++                end
++                return true
++            end, view)
++        end,
+         layout = function(ctx)
+             return run_trusted(function()
+                 local c = unwrap_ctx(ctx)
+@@ -970,6 +1044,56 @@ local function make_nova_api(plugin)
                  }
              end)
          end,
@@ -106,7 +154,7 @@ index 6d04523..3879690 100644
          sp_to_zrm = function(pair_or_str, layout_id)
              return run_trusted(function()
                  if not quanpin or not quanpin.sp_pair_to_zrm then return nil end
-@@ -1219,9 +1416,24 @@ end
+@@ -1220,9 +1344,24 @@ end
  -- 调回调前指一遍，不在组件入口处指。
  local function call_hook(env, ctx, plugin, hook_name, fn, ...)
      local prev_engine, prev_ctx, prev_env = active_engine, active_ctx, active_env
@@ -131,7 +179,7 @@ index 6d04523..3879690 100644
      return ok, r1, r2
  end
  
-@@ -1288,6 +1517,7 @@ local function plugin_allows_point(plugin, point_name)
+@@ -1289,6 +1428,7 @@ local function plugin_allows_point(plugin, point_name)
  end
  
  function M.sync(ctx)
@@ -139,7 +187,7 @@ index 6d04523..3879690 100644
      local dirs = ctx:get_property("nova_hooks") or ""
      local gen = ctx:get_property("nova_plugins_gen") or ""
      local stamp = gen .. "\n" .. dirs
-@@ -1298,6 +1529,9 @@ function M.sync(ctx)
+@@ -1299,6 +1439,9 @@ function M.sync(ctx)
          return false
      end
      loaded_stamp = stamp
@@ -149,7 +197,7 @@ index 6d04523..3879690 100644
      plugins = {}
      alt_gates = {}
      services = {}
-@@ -1371,8 +1608,14 @@ local processor = {}
+@@ -1372,8 +1515,14 @@ local processor = {}
  
  function processor.init(env)
      local ctx = env.engine and env.engine.context
@@ -164,7 +212,7 @@ index 6d04523..3879690 100644
              M.sync(c)
              if c.set_property then
                  c:set_property("nova_idle_ms", "")
-@@ -1392,6 +1641,16 @@ function processor.init(env)
+@@ -1393,6 +1542,16 @@ function processor.init(env)
  end
  
  function processor.fini(env)
