@@ -212,7 +212,7 @@ function Open-PluginSettings {
     [void][NovaSettingsSmoke]::Send($window, 0x111, (0x10000 -bor 3010), $list.ToInt64()) # LBN_SELCHANGE
     $visible = @([NovaSettingsSmoke]::Children($window) | Where-Object { [NovaSettingsSmoke]::IsWindowVisible($_) })
     Assert-True (@($visible | Where-Object { [NovaSettingsSmoke]::Class($_) -eq 'Static' -and [NovaSettingsSmoke]::Text($_) -match 'ID：keymap-letter-cursor(?:\s|$)' }).Count -eq 1) 'Plugin details do not identify keymap-letter-cursor.'
-    foreach ($text in @('插件设置', '修饰键', '定位方式', '处理范围')) {
+    foreach ($text in @('插件设置', '修饰键', '定位方式', '处理范围', '定位优先级')) {
         Assert-True (@($visible | Where-Object { [NovaSettingsSmoke]::Text($_) -ceq $text }).Count -eq 1) "Missing plugin setting label: $text"
     }
     foreach ($setting in $settings) {
@@ -237,7 +237,8 @@ $settings = @(
     @{ id = 3200; key = 'modifier'; entries = @('Ctrl', 'Alt', '关闭'); values = @('ctrl', 'alt', 'off'); default = 0 },
     @{ id = 3201; key = 'mode'; entries = @('任意字母后', '片段前', '片段后'); values = @('any', 'before', 'after'); default = 1 },
     @{ id = 3202; key = 'scope'; entries = @('仅命中字母', '全部字母'); values = @('matched', 'all'); default = 0 },
-    @{ id = 3203; key = 'hook'; entries = @('禁用', '开启'); values = @('off', 'on'); default = 0 }
+    @{ id = 3203; key = 'priority'; entries = @('从左到右', '低确定性优先'); values = @('left', 'uncertain'); default = 0 },
+    @{ id = 3204; key = 'hook'; entries = @('禁用', '开启'); values = @('off', 'on'); default = 0 }
 )
 # Match WeaselUserDataPath(): REG_SZ RimeUserDir, otherwise %AppData%\Nova. Read only; no legacy locator DWORD fixtures.
 $userRoot = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Nova'
