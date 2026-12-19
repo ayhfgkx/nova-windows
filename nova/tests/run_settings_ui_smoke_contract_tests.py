@@ -96,8 +96,9 @@ class SettingsSmokeContracts(unittest.TestCase):
         for assertion in ("Wrong manifest default:",
                           "did not persist after reopen."):
             self.assertIn(assertion, SOURCE)
+        self.assertIn("key = 'priority'; entries = @('从左到右', '低确定性优先'); values = @('left', 'uncertain'); default = 0", SOURCE)
         self.assertIn("key = 'hook'; entries = @('禁用', '开启'); values = @('off', 'on'); default = 0", SOURCE)
-        self.assertNotIn("3204", SOURCE)
+        self.assertNotIn("3205", SOURCE)
         self.assertNotIn("Skip", SOURCE)
         self.assertIn("$result | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Receipt", SOURCE)
 
