@@ -1,4 +1,4 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include <RimeWithWeasel.h>
 #include <StringAlgorithm.hpp>
 #include <WeaselConstants.h>
@@ -70,6 +70,15 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
     nova.idle_ms = _wtoi(idle_str.c_str());
   const char* input = rime_api->get_input(session_id);
   nova.input = input ? string_to_wstring(input, CP_UTF8) : std::wstring();
+  // 词块树的显示副本（块/备选后面带辅助码）；导航仍读 nova_tree。
+  std::wstring tree_display, tree_display_input;
+  if (NovaProperty(session_id, "nova_tree_display", 32768, tree_display) &&
+      !tree_display.empty() &&
+      NovaProperty(session_id, "nova_tree_display_input", 4096, tree_display_input) &&
+      tree_display_input == nova.input) {
+    nova.tree = tree_display;
+    nova.has_tree = true;
+  }
   nova.on = true;
   return true;
 }

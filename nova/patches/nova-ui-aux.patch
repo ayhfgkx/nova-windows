@@ -1,0 +1,153 @@
+diff --git a/nova-ui/include/nova_ui.h b/nova-ui/include/nova_ui.h
+index b043c84..93fafb8 100644
+--- a/nova-ui/include/nova_ui.h
++++ b/nova-ui/include/nova_ui.h
+@@ -66,6 +66,7 @@ typedef struct {
+   const char* text;
+   int has_share; /* 词库里没有比例时为 0 */
+   int share;     /* 在同一段候选里占的词频比例（0-100），不是真实概率 */
++  const char* aux; /* 右侧浅色辅助码，含方括号；没有时为空串 */
+ } NovaUIChoice;
+ 
+ typedef struct {
+diff --git a/nova-ui/src/layout.cc b/nova-ui/src/layout.cc
+index 0dee2d5..5e19ca3 100644
+--- a/nova-ui/src/layout.cc
++++ b/nova-ui/src/layout.cc
+@@ -81,19 +81,20 @@ struct Tier {
+ };
+ 
+ struct AltCell {
+-  std::string label, text, share;
++  std::string label, text, share, aux;
+   bool has_share;
+-  double label_width, text_width, width;
++  double label_width, text_width, aux_width, width;
+ };
+ 
+ struct Column {
+   int index;
+   const NovaUIBlock* block;
+-  std::string chip, share;
++  std::string chip, share, chip_aux;
+   bool has_share;
+   bool refined;
+   double chip_text_width;
+   double badge_width;
++  double chip_aux_width;
+   double chip_width;
+   std::vector<AltCell> cells;
+   int first_label;
+@@ -402,9 +403,12 @@ class Layout {
+     cell.text = choice.text ? choice.text : "";
+     cell.has_share = s_.show_share && choice.has_share;
+     if (cell.has_share) cell.share = std::to_string(choice.share);
++    cell.aux = choice.aux ? choice.aux : "";
+     cell.label_width = Width(cell.label, NOVA_FONT_LABEL);
+     cell.text_width = Width(cell.text, NOVA_FONT_BODY);
+-    cell.width = kAltPadding * 2 + std::ceil(cell.label_width) + kLabelGap + std::ceil(cell.text_width);
++    cell.aux_width = Width(cell.aux, NOVA_FONT_LABEL);
++    cell.width = kAltPadding * 2 + std::ceil(cell.label_width) + kLabelGap + std::ceil(cell.text_width) +
++                 (cell.aux.empty() ? 0 : kLabelGap + std::ceil(cell.aux_width));
+     return cell;
+   }
+ 
+@@ -413,11 +417,14 @@ class Layout {
+     column.index = index;
+     column.block = &block;
+     column.chip = block.word.text ? block.word.text : "";
++    column.chip_aux = block.word.aux ? block.word.aux : "";
+     column.refined = block.refined != 0;
+     column.chip_text_width = std::ceil(Width(column.chip, NOVA_FONT_BODY));
+     column.badge_width = column.refined ? std::ceil(Width(kRefinedBadge, NOVA_FONT_LABEL)) : 0;
++    column.chip_aux_width = Width(column.chip_aux, NOVA_FONT_LABEL);
+     column.chip_width = column.chip_text_width + s_.chip_padding * 2 +
+-                        (column.refined ? kBadgeGap + column.badge_width : 0);
++                        (column.refined ? kBadgeGap + column.badge_width : 0) +
++                        (column.chip_aux.empty() ? 0 : kBadgeGap + std::ceil(column.chip_aux_width));
+     if (shows) {
+       for (int i = 0; i < block.alt_count; i++) column.cells.push_back(MakeAlt(block.alts[i], first_label + i));
+     }
+@@ -491,6 +498,11 @@ class Layout {
+       AddRun(kRefinedBadge, NOVA_FONT_LABEL, chip_text_color,
+              x + s_.chip_padding + column.chip_text_width + kBadgeGap, Baseline(rect, NOVA_FONT_LABEL));
+     }
++    if (!column.chip_aux.empty()) {
++      const double aux_x = x + s_.chip_padding + column.chip_text_width +
++                           (column.refined ? kBadgeGap + column.badge_width : 0) + kBadgeGap;
++      AddRun(column.chip_aux, NOVA_FONT_LABEL, NOVA_COLOR_DIM, aux_x, Baseline(rect, NOVA_FONT_LABEL));
++    }
+     if (column.has_share) {
+       const Rect row = tier.R(x, s_.ChipHeight(), column.chip_width, s_.ShareHeight());
+       AddRun(column.share, NOVA_FONT_SHARE, NOVA_COLOR_SHARE,
+@@ -532,6 +544,10 @@ class Layout {
+       AddRun(cell.label, NOVA_FONT_LABEL, NOVA_COLOR_DIM, cursor, line);
+       cursor += std::ceil(cell.label_width) + kLabelGap;
+       AddRun(cell.text, NOVA_FONT_BODY, NOVA_COLOR_PRIMARY, cursor, line);
++      cursor += std::ceil(cell.text_width) + kLabelGap;
++      if (!cell.aux.empty()) {
++        AddRun(cell.aux, NOVA_FONT_LABEL, NOVA_COLOR_DIM, cursor, line);
++      }
+       if (cell.has_share) {
+         const Rect share_rect = tier.R(cell_x, distance + s_.AltHeight(), width, s_.ShareHeight());
+         AddRun(cell.share, NOVA_FONT_SHARE, NOVA_COLOR_SHARE,
+diff --git a/nova-ui/src/model.cc b/nova-ui/src/model.cc
+index ec82382..e6d8903 100644
+--- a/nova-ui/src/model.cc
++++ b/nova-ui/src/model.cc
+@@ -50,9 +50,11 @@ static std::vector<std::string> Split(const std::string& s, char sep, bool omit_
+   return parts;
+ }
+ 
+-static void FillChoice(const std::string& field, std::string* text_storage, NovaUIChoice* choice) {
++static void FillChoice(const std::string& field, std::string* text_storage, std::string* aux_storage, NovaUIChoice* choice) {
+   std::vector<std::string> parts = Split(field, '\x1F', false);
+   *text_storage = parts.empty() ? "" : parts[0];
++  *aux_storage = parts.size() > 2 ? parts[2] : "";
++  choice->aux = nullptr;
+   choice->has_share = 0;
+   choice->share = 0;
+   int share = 0;
+@@ -120,11 +122,12 @@ NovaUITree* nova_ui_tree_parse(const char* tree_text) {
+     b.uncertain = nova::Contains(flags, 'u');
+     b.overview = nova::Contains(flags, 'o');
+     b.refined = nova::Contains(flags, 'r');
+-    nova::FillChoice(fields.size() > 4 ? fields[4] : "", &store.word, &b.word);
++    nova::FillChoice(fields.size() > 4 ? fields[4] : "", &store.word, &store.word_aux, &b.word);
+     for (size_t i = 5; i < fields.size(); i++) {
+       store.alt_texts.emplace_back();
++      store.alt_auxs.emplace_back();
+       store.alts.emplace_back();
+-      nova::FillChoice(fields[i], &store.alt_texts.back(), &store.alts.back());
++      nova::FillChoice(fields[i], &store.alt_texts.back(), &store.alt_auxs.back(), &store.alts.back());
+     }
+     store.page = nova::FindPage(flags);
+     int current = 0;
+@@ -136,7 +139,11 @@ NovaUITree* nova_ui_tree_parse(const char* tree_text) {
+   tree->blocks.reserve(tree->stores.size());
+   for (BlockStore& s : tree->stores) {
+     s.block.word.text = s.word.c_str();
+-    for (size_t i = 0; i < s.alts.size(); i++) s.alts[i].text = s.alt_texts[i].c_str();
++    s.block.word.aux = s.word_aux.c_str();
++    for (size_t i = 0; i < s.alts.size(); i++) {
++      s.alts[i].text = s.alt_texts[i].c_str();
++      s.alts[i].aux = s.alt_auxs[i].c_str();
++    }
+     s.block.alts = s.alts.data();
+     s.block.alt_count = static_cast<int>(s.alts.size());
+     s.block.page = s.page.c_str();
+diff --git a/nova-ui/src/model.h b/nova-ui/src/model.h
+index d49debf..0e8d080 100644
+--- a/nova-ui/src/model.h
++++ b/nova-ui/src/model.h
+@@ -17,8 +17,8 @@ bool ParseInt(const std::string& s, int* out);
+ int Utf16Length(const std::string& s);
+ 
+ struct BlockStore {
+-  std::string flags, page, word;
+-  std::vector<std::string> alt_texts;
++  std::string flags, page, word, word_aux;
++  std::vector<std::string> alt_texts, alt_auxs;
+   NovaUIBlock block;
+   std::vector<NovaUIChoice> alts;
+ };
