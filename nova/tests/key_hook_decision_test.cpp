@@ -112,15 +112,26 @@ static void CheckRemoteInput() {
   Check("Nova replay passes during remote Alt",
         !send('W', 0x11, 0x30, kChordReplayTag) &&
         !send(VK_LMENU, 0x38, 0x90, kChordReplayTag));
-  Check("lower-integrity, marked and text injection pass",
-        !send('W', 0x11, 0x32) && !send('W', 0x11, 0x30, 1) &&
-        !send('W', 0, 0x30) && !send(VK_PACKET, 0x77, 0x30));
+  Check("lower-integrity and text injection pass",
+        !send('W', 0x11, 0x32) && !send('W', 0, 0x30) &&
+        !send(VK_PACKET, 0x77, 0x30));
   Check("remote W down", send('W', 0x11, 0x30));
   Check("remote W up", send('W', 0x11, 0xb0));
   Check("remote Alt up", send(VK_LMENU, 0x38, 0x90));
   Check("remote Alt+W posts exactly one jump", jumps == 1 && lastJump == 'W' - 'A');
   Check("remote release clears ownership", !OwnedEdgeMask() && !g_held_letters && !g_physical);
   Check("plain W after remote release passes", !send('W', 0x11, 0));
+  jumps = 0;
+  lastJump = 0;
+  Check("foreign-tagged remote Alt down swallowed",
+        send(VK_LMENU, 0x38, 0x30, 1));
+  Check("foreign-tagged remote W down swallowed", send('W', 0x11, 0x30, 1));
+  Check("foreign-tagged remote W posts one jump",
+        jumps == 1 && lastJump == 'W' - 'A');
+  Check("foreign-tagged remote W up swallowed", send('W', 0x11, 0xb0, 1));
+  Check("foreign-tagged remote Alt up swallowed", send(VK_LMENU, 0x38, 0x90, 1));
+  Check("foreign-tagged release clears ownership",
+        !OwnedEdgeMask() && !g_held_letters);
   g_state.window.store(nullptr, std::memory_order_relaxed);
   g_thread_id.store(0, std::memory_order_relaxed);
 }
