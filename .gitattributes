@@ -1,2 +1,6 @@
 # The shared navigation bridge patch binds exact bytes, including newlines.
 nova/patches/*.patch -text -whitespace
+
+# Documentation stays LF; keep diffs independent of core.autocrlf.
+nova/help.html -text
+README.md -text
