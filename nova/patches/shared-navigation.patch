@@ -1,5 +1,5 @@
 diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
-index c6a692c..cac1112 100644
+index c6a692c..b3ddad1 100644
 --- a/nova-schema/lua/nova_hooks.lua
 +++ b/nova-schema/lua/nova_hooks.lua
 @@ -92,6 +92,12 @@ local active_engine = nil
@@ -33,7 +33,7 @@ index c6a692c..cac1112 100644
                          resolved[k] = v
                      end
                  else
-@@ -832,6 +838,140 @@ local function do_lookup(code, limit)
+@@ -832,6 +838,131 @@ local function do_lookup(code, limit)
      return out
  end
  
@@ -52,24 +52,20 @@ index c6a692c..cac1112 100644
 +    return out
 +end
 +
-+local function format_aux_hint(code, parts, template, pair_sep, group_sep, char)
++local function format_aux_hint(code, parts, template, pair_sep, group_sep, char, pair_count)
 +    template = type(template) == "string" and template ~= "" and template or "[{pairs}]"
 +    pair_sep = type(pair_sep) == "string" and pair_sep or ""
 +    group_sep = type(group_sep) == "string" and group_sep or " "
-+    local pieces = split_codepoints(parts)
-+    local function make_pairs(code_text)
-+        local codes = split_codepoints(code_text)
-+        local groups = {}
-+        local count = math.max(#codes, #pieces)
-+        for i = 1, count do
-+            local left, right = codes[i] or "", pieces[i] or ""
-+            groups[#groups + 1] = left ~= "" and right ~= "" and (left .. pair_sep .. right) or (left .. right)
-+        end
-+        return table.concat(groups, group_sep)
++    local codes, pieces = split_codepoints(code), split_codepoints(parts)
++    local limit = math.min(math.max(tonumber(pair_count) or math.max(#codes, #pieces), 1), math.max(#codes, #pieces))
++    local groups = {}
++    for i = 1, limit do
++        local left, right = codes[i] or "", pieces[i] or ""
++        groups[#groups + 1] = left ~= "" and right ~= "" and (left .. pair_sep .. right) or (left .. right)
 +    end
-+    local pair_views = {}
-+    for alternative in (code or ""):gmatch("[^/]+") do pair_views[#pair_views + 1] = make_pairs(alternative) end
-+    local values = { code = code or "", parts = parts or "", pairs = table.concat(pair_views, " / "), char = char or "" }
++    local shown_code = table.concat(codes, "", 1, limit)
++    local shown_parts = table.concat(pieces, "", 1, limit)
++    local values = { code = shown_code, parts = shown_parts, pairs = table.concat(groups, group_sep), char = char or "" }
 +    for key, value in pairs(values) do
 +        template = template:gsub("{" .. key .. "}", function() return value end)
 +    end
@@ -112,10 +108,9 @@ index c6a692c..cac1112 100644
 +    return component_cache
 +end
 +
-+local function aux_code_reader(max_codes)
++local function aux_code_reader()
 +    local ok, reverse = pcall(ReverseLookup, "nova_wx")
 +    if not ok or not reverse or type(reverse.lookup) ~= "function" then return nil end
-+    max_codes = math.min(math.max(tonumber(max_codes) or 1, 1), 2)
 +    return function(texts)
 +        local out = {}
 +        for i = 1, math.min(#texts, 64) do
@@ -123,19 +118,15 @@ index c6a692c..cac1112 100644
 +            if type(text) == "string" and #text <= 64 then
 +                local parts, complete = {}, true
 +                for _, cp in utf8.codes(text) do
-+                    local codes, seen_codes, scanned = {}, {}, 0
++                    local code, scanned = nil, 0
 +                    for reading in (reverse:lookup(utf8.char(cp)) or ""):gmatch("%S+") do
 +                        scanned = scanned + 1
 +                        if scanned > 200 then break end
 +                        local aux = reading:match(";(%S+)")
-+                        if aux and not seen_codes[aux] then
-+                            seen_codes[aux] = true
-+                            codes[#codes + 1] = aux
-+                            if #codes >= max_codes then break end
-+                        end
++                        if aux then code = aux; break end
 +                    end
-+                    if #codes == 0 then complete = false break end
-+                    parts[#parts + 1] = table.concat(codes, "/")
++                    if not code then complete = false break end
++                    parts[#parts + 1] = code
 +                end
 +                if complete and #parts > 0 then out[i] = table.concat(parts) end
 +            end
@@ -174,7 +165,7 @@ index c6a692c..cac1112 100644
  local function make_nova_api(plugin)
      local id, dir = plugin.id, plugin.dir
  
-@@ -950,6 +1090,69 @@ local function make_nova_api(plugin)
+@@ -950,6 +1081,69 @@ local function make_nova_api(plugin)
                  return do_lookup(zrm, limit)
              end)
          end,
@@ -192,7 +183,7 @@ index c6a692c..cac1112 100644
 +                return true
 +            end, view)
 +        end,
-+        annotate_tree = function(ctx, enabled, aux_size, aux_color, template, pair_sep, group_sep, code_count)
++        annotate_tree = function(ctx, enabled, aux_size, aux_color, template, pair_sep, group_sep, pair_count)
 +            return run_trusted(function()
 +                local c = unwrap_ctx(ctx)
 +                if not c or not c.get_property then return false end
@@ -205,7 +196,7 @@ index c6a692c..cac1112 100644
 +                    c:set_property("nova_tree_display", ""); c:set_property("nova_tree_display_input", ""); c:set_property("nova_tree_aux_style", "")
 +                    return false
 +                end
-+                local reader = aux_code_reader(code_count)
++                local reader = aux_code_reader()
 +                if not reader then return false end
 +                local components = component_reader()
 +                local SEP = string.char(31)
@@ -230,7 +221,7 @@ index c6a692c..cac1112 100644
 +                        local rest = sep and value:sub(sep + 1) or ""
 +                        if single_char(base) and codes[j] and codes[j] ~= "" then
 +                            local parts = components[base] or ""
-+                            local suffix = format_aux_hint(codes[j], parts, template, pair_sep, group_sep, base)
++                            local suffix = format_aux_hint(codes[j], parts, template, pair_sep, group_sep, base, pair_count)
 +                            fields[i] = base .. SEP .. rest .. SEP .. suffix
 +                        end
 +                    end
@@ -244,7 +235,7 @@ index c6a692c..cac1112 100644
          layout = function(ctx)
              return run_trusted(function()
                  local c = unwrap_ctx(ctx)
-@@ -970,6 +1173,56 @@ local function make_nova_api(plugin)
+@@ -970,6 +1164,56 @@ local function make_nova_api(plugin)
                  }
              end)
          end,
@@ -301,7 +292,7 @@ index c6a692c..cac1112 100644
          sp_to_zrm = function(pair_or_str, layout_id)
              return run_trusted(function()
                  if not quanpin or not quanpin.sp_pair_to_zrm then return nil end
-@@ -1220,9 +1473,24 @@ end
+@@ -1220,9 +1464,24 @@ end
  -- 调回调前指一遍，不在组件入口处指。
  local function call_hook(env, ctx, plugin, hook_name, fn, ...)
      local prev_engine, prev_ctx, prev_env = active_engine, active_ctx, active_env
@@ -326,7 +317,7 @@ index c6a692c..cac1112 100644
      return ok, r1, r2
  end
  
-@@ -1289,6 +1557,7 @@ local function plugin_allows_point(plugin, point_name)
+@@ -1289,6 +1548,7 @@ local function plugin_allows_point(plugin, point_name)
  end
  
  function M.sync(ctx)
@@ -334,7 +325,7 @@ index c6a692c..cac1112 100644
      local dirs = ctx:get_property("nova_hooks") or ""
      local gen = ctx:get_property("nova_plugins_gen") or ""
      local stamp = gen .. "\n" .. dirs
-@@ -1299,6 +1568,9 @@ function M.sync(ctx)
+@@ -1299,6 +1559,9 @@ function M.sync(ctx)
          return false
      end
      loaded_stamp = stamp
@@ -344,7 +335,7 @@ index c6a692c..cac1112 100644
      plugins = {}
      alt_gates = {}
      services = {}
-@@ -1372,8 +1644,14 @@ local processor = {}
+@@ -1372,8 +1635,14 @@ local processor = {}
  
  function processor.init(env)
      local ctx = env.engine and env.engine.context
@@ -359,7 +350,7 @@ index c6a692c..cac1112 100644
              M.sync(c)
              if c.set_property then
                  c:set_property("nova_idle_ms", "")
-@@ -1393,6 +1671,16 @@ function processor.init(env)
+@@ -1393,6 +1662,16 @@ function processor.init(env)
  end
  
  function processor.fini(env)
