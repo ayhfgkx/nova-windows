@@ -21,6 +21,7 @@
 using namespace weasel;
 
 static RimeApi* rime_api;
+static std::string NovaLuaPath(const std::filesystem::path& dir);
 
 // Nova: read the rime properties the Nova candidate panel needs.
 // A property that is missing or does not fit the buffer counts as absent
