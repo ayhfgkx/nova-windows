@@ -5,6 +5,7 @@ on:
     branches:
       - feat/letter-jump-upstream
       - feat/letter-jump-upstream-slim
+      - feat/aux-code-hint-host
   workflow_dispatch:
 
 permissions:
@@ -46,6 +47,19 @@ jobs:
           ref: ${{ env.NOVA_MACOS_COMMIT }}
           path: nova-build/nova-macos
           persist-credentials: false
+
+      - name: Restore cached build dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.NOVA_ROOT }}/dl
+            ${{ env.NOVA_ROOT }}/deps
+            ${{ env.NOVA_ROOT }}/src
+            ${{ env.NOVA_ROOT }}/ggml-install
+            ${{ env.NOVA_ROOT }}/tools
+          key: nova-deps-${{ env.NOVA_MACOS_COMMIT }}-${{ hashFiles('nova/win-setup/versions.bat') }}
+          restore-keys: |
+            nova-deps-${{ env.NOVA_MACOS_COMMIT }}-
 
       - name: Configure Visual Studio 2022 and Windows SDK
         uses: ilammy/msvc-dev-cmd@v1
