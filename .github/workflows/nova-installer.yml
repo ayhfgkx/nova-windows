@@ -10,7 +10,7 @@ permissions:
 
 env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
-  NOVA_PLUGINS_COMMIT: 1ec5be75a822c77c16f81ecd62c9ea0f4877a6b1
+  NOVA_PLUGINS_COMMIT: 47087135dca9ee6862413aecd509b4c4bed843b1
 
 concurrency:
   group: nova-installer-${{ github.ref }}
