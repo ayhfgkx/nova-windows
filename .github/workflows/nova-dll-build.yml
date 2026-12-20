@@ -1,0 +1,79 @@
+name: Nova fast DLL build
+
+on:
+  push:
+    branches:
+      - feat/letter-jump-upstream
+      - feat/letter-jump-upstream-slim
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NOVA_MACOS_COMMIT: 1fd649233ccd855f848877092db58dd09ff3b230
+
+jobs:
+  fast-dll:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: nova-build/nova-windows
+    env:
+      NOVA_ROOT: ${{ github.workspace }}\nova-build
+      NOVA_VERSION: 1.0.6.4-letter-cursor
+      NOVA_SKIP_NSIS: "1"
+    steps:
+      - name: Keep build checkouts byte-stable
+        working-directory: ${{ github.workspace }}
+        run: git config --global core.autocrlf false
+
+      - name: Check out mainline-based locator source
+        uses: actions/checkout@v4
+        with:
+          path: nova-build/nova-windows
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out pinned shared Nova sources
+        uses: actions/checkout@v4
+        with:
+          repository: nova-ime/nova-macos
+          ref: ${{ env.NOVA_MACOS_COMMIT }}
+          path: nova-build/nova-macos
+          persist-credentials: false
+
+      - name: Configure Visual Studio 2022 and Windows SDK
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          sdk: 10.0.22621.0
+
+      - name: Stage verified static Nova data
+        run: ./nova/win-setup/prepare-installer-data.ps1
+
+      - name: Build binaries only, no installer packaging
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./nova/win-setup/setup.bat *>&1 | Tee-Object "$env:NOVA_ROOT/logs/setup.log"
+          if ($LASTEXITCODE -ne 0) { throw 'Nova binary build failed' }
+
+      - name: Collect fast-iteration payload
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:GITHUB_WORKSPACE 'fast-dll'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item output/weaselx64.dll -Destination $out -Force
+          Copy-Item output/weasel.dll -Destination $out -Force
+          Copy-Item output/nova-data/lua/nova_hooks.lua -Destination (Join-Path $out 'nova_hooks.lua') -Force
+          Copy-Item output/nova-data/lua/nova_navigation.lua -Destination (Join-Path $out 'nova_navigation.lua') -Force
+          Get-ChildItem $out -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path)" } | Out-File (Join-Path $out 'SHA256SUMS') -Encoding ascii
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nova-fast-dll-${{ github.sha }}
+          path: fast-dll/*
+          if-no-files-found: error
+          retention-days: 14
