@@ -264,3 +264,5 @@ jobs:
             nova-build/nova-windows/output/archives/BUILD-SOURCES.json
           if-no-files-found: warn
           retention-days: 14
+
+# Rebuild the already-verified host-bridge tree for a fresh installer artifact.
