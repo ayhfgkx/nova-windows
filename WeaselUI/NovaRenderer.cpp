@@ -65,6 +65,8 @@ NovaUIStyle UIStyleOf(const NovaRenderer::Style& style) {
     nova_ui_theme_style(style.theme.get(), &s);
     s.font_size = s.font_size * 96.0 / 72.0;  // theme points -> logical px
   }
+  s.aux_font_size = style.aux_font_size;
+  s.aux_color = style.aux_color;
   return s;
 }
 
@@ -174,6 +176,22 @@ bool NovaRenderer::Build(IDWriteFactory* dwrite,
   // --- assemble content from the context (strings stay alive in this scope)
   // ---
   const NovaData& nv = ctx.nova;
+  Style render_style = style;
+  if (!nv.tree_aux_style.empty()) {
+    const size_t colon = nv.tree_aux_style.find(L':');
+    if (colon != std::wstring::npos) {
+      const double point = _wtof(nv.tree_aux_style.substr(0, colon).c_str());
+      if (point > 0) render_style.aux_font_size = point * 96.0 / 72.0;
+      const std::wstring color = nv.tree_aux_style.substr(colon + 1);
+      if (color == L"primary") render_style.aux_color = NOVA_COLOR_PRIMARY;
+      else if (color == L"blue") render_style.aux_color = NOVA_COLOR_BLUE;
+      else if (color == L"orange") render_style.aux_color = NOVA_COLOR_ORANGE;
+      else if (color == L"purple") render_style.aux_color = NOVA_COLOR_PURPLE;
+      else if (color == L"green") render_style.aux_color = NOVA_COLOR_GREEN;
+      else if (color == L"share") render_style.aux_color = NOVA_COLOR_SHARE;
+      else render_style.aux_color = NOVA_COLOR_DIM;
+    }
+  }
   std::string input = ToUtf8(nv.input), tree = ToUtf8(nv.tree),
               list = ToUtf8(nv.list), cursor = ToUtf8(nv.cursor),
               raw = ToUtf8(nv.qp_raw), map = ToUtf8(nv.qp_map),
@@ -226,7 +244,7 @@ bool NovaRenderer::Build(IDWriteFactory* dwrite,
   d.content = nova_ui_assemble(&in);
   if (!d.content)
     return false;
-  return BuildContent(dwrite, nova_ui_content_view(d.content), style, max_width,
+  return BuildContent(dwrite, nova_ui_content_view(d.content), render_style, max_width,
                       upward);
 }
 

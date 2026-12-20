@@ -21,6 +21,8 @@ class NovaRenderer {
     double font_size = 20;  // logical px (font point * 96 / 72)
     bool linear = false;    // plain list laid out in one row
     bool show_share = false;
+    double aux_font_size = 0;
+    NovaUIColor aux_color = NOVA_COLOR_DIM;
     // style/inline_preedit: the input is written into the document, so the
     // panel does not repeat it (same rule as Squirrel).
     bool inline_preedit = false;

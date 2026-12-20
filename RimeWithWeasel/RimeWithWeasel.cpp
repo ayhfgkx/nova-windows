@@ -70,6 +70,7 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
     nova.idle_ms = _wtoi(idle_str.c_str());
   const char* input = rime_api->get_input(session_id);
   nova.input = input ? string_to_wstring(input, CP_UTF8) : std::wstring();
+  NovaProperty(session_id, "nova_tree_aux_style", 128, nova.tree_aux_style);
   // 词块树的显示副本（块/备选后面带辅助码）；导航仍读 nova_tree。
   std::wstring tree_display, tree_display_input;
   if (NovaProperty(session_id, "nova_tree_display", 32768, tree_display) &&
@@ -1726,6 +1727,10 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         body.append(L"ctx.nova.input=")
             .append(escape_string(nova.input))
             .append(L"\n");
+        if (!nova.tree_aux_style.empty())
+          body.append(L"ctx.nova.tree_aux_style=")
+              .append(escape_string(nova.tree_aux_style))
+              .append(L"\n");
         if (nova.has_tree)
           body.append(L"ctx.nova.tree=")
               .append(escape_string(nova.tree))
