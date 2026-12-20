@@ -85,7 +85,9 @@ jobs:
           Copy-Item output/weasel.dll -Destination $out -Force
           Copy-Item output/nova-data/lua/nova_hooks.lua -Destination (Join-Path $out 'nova_hooks.lua') -Force
           Copy-Item output/nova-data/lua/nova_navigation.lua -Destination (Join-Path $out 'nova_navigation.lua') -Force
-          Get-ChildItem $out -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path)" } | Out-File (Join-Path $out 'SHA256SUMS') -Encoding ascii
+          $files = Get-ChildItem $out -File | Where-Object { $_.Name -ne 'SHA256SUMS' }
+          $sums = $files | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $($_.Path)" }
+          Set-Content -LiteralPath (Join-Path $out 'SHA256SUMS') -Value $sums -Encoding ascii
 
       - uses: actions/upload-artifact@v4
         with:
