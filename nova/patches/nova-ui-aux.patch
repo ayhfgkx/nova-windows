@@ -11,7 +11,7 @@ index b043c84..93fafb8 100644
  
  typedef struct {
 diff --git a/nova-ui/src/layout.cc b/nova-ui/src/layout.cc
-index 0dee2d5..5e19ca3 100644
+index 0dee2d5..488f763 100644
 --- a/nova-ui/src/layout.cc
 +++ b/nova-ui/src/layout.cc
 @@ -81,19 +81,20 @@ struct Tier {
@@ -52,7 +52,7 @@ index 0dee2d5..5e19ca3 100644
      return cell;
    }
  
-@@ -413,11 +417,14 @@ class Layout {
+@@ -413,9 +417,11 @@ class Layout {
      column.index = index;
      column.block = &block;
      column.chip = block.word.text ? block.word.text : "";
@@ -62,25 +62,9 @@ index 0dee2d5..5e19ca3 100644
      column.badge_width = column.refined ? std::ceil(Width(kRefinedBadge, NOVA_FONT_LABEL)) : 0;
 +    column.chip_aux_width = Width(column.chip_aux, NOVA_FONT_LABEL);
      column.chip_width = column.chip_text_width + s_.chip_padding * 2 +
--                        (column.refined ? kBadgeGap + column.badge_width : 0);
-+                        (column.refined ? kBadgeGap + column.badge_width : 0) +
-+                        (column.chip_aux.empty() ? 0 : kBadgeGap + std::ceil(column.chip_aux_width));
+                         (column.refined ? kBadgeGap + column.badge_width : 0);
      if (shows) {
-       for (int i = 0; i < block.alt_count; i++) column.cells.push_back(MakeAlt(block.alts[i], first_label + i));
-     }
-@@ -491,6 +498,11 @@ class Layout {
-       AddRun(kRefinedBadge, NOVA_FONT_LABEL, chip_text_color,
-              x + s_.chip_padding + column.chip_text_width + kBadgeGap, Baseline(rect, NOVA_FONT_LABEL));
-     }
-+    if (!column.chip_aux.empty()) {
-+      const double aux_x = x + s_.chip_padding + column.chip_text_width +
-+                           (column.refined ? kBadgeGap + column.badge_width : 0) + kBadgeGap;
-+      AddRun(column.chip_aux, NOVA_FONT_LABEL, NOVA_COLOR_DIM, aux_x, Baseline(rect, NOVA_FONT_LABEL));
-+    }
-     if (column.has_share) {
-       const Rect row = tier.R(x, s_.ChipHeight(), column.chip_width, s_.ShareHeight());
-       AddRun(column.share, NOVA_FONT_SHARE, NOVA_COLOR_SHARE,
-@@ -532,6 +544,10 @@ class Layout {
+@@ -532,6 +538,10 @@ class Layout {
        AddRun(cell.label, NOVA_FONT_LABEL, NOVA_COLOR_DIM, cursor, line);
        cursor += std::ceil(cell.label_width) + kLabelGap;
        AddRun(cell.text, NOVA_FONT_BODY, NOVA_COLOR_PRIMARY, cursor, line);
