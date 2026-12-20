@@ -24,6 +24,8 @@ jobs:
     env:
       NOVA_ROOT: ${{ github.workspace }}\nova-build
       NOVA_VERSION: 1.0.6.4-letter-cursor
+      NOVA_APP_VERSION: 1.0.6.4
+      NOVA_VI_VERSION: 1.0.6.4
       NOVA_SKIP_NSIS: "1"
     steps:
       - name: Keep build checkouts byte-stable
