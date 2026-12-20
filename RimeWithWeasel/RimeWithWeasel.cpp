@@ -898,6 +898,13 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
   for (const char* legacy : {"flypy", "mspy", "sogou"})
     rime_api->set_option(session_id, legacy, False);
   rime_api->set_property(session_id, "nova_layout", cur.c_str());
+  const std::string aux_id = wtou8(nova::aux());
+  rime_api->set_property(session_id, "nova_aux_scheme", aux_id.c_str());
+  const auto aux_plugin = nova_plugins::find_usable(
+      WeaselSharedDataPath() / L"plugins", WeaselUserDataPath() / L"plugins",
+      aux_id, "aux");
+  const std::string aux_dir = aux_plugin ? NovaLuaPath(aux_plugin->dir) : "";
+  rime_api->set_property(session_id, "nova_aux_dir", aux_dir.c_str());
   rime_api->set_property(session_id, "nova_layout_type",
                          m_nova_layout_type.c_str());
   rime_api->set_property(session_id, "nova_layout_dir",
