@@ -30,6 +30,12 @@ static void error_message(const WCHAR* msg) {
 
 WeaselTSF::WeaselTSF() {
   _cRef = 1;
+  _novaInputModeTip.Initialize(g_hInst,
+                                [this](ITfContext* context, bool ascii_mode,
+                                       bool caps_lock) {
+                                  _RequestNovaInputModeTipEditSession(
+                                      context, ascii_mode, caps_lock);
+                                });
 
   _dwThreadMgrEventSinkCookie = TF_INVALID_COOKIE;
 
@@ -109,6 +115,7 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
 
 STDMETHODIMP WeaselTSF::Deactivate() {
   bool lastJumpInstance = false;
+  _novaInputModeTip.Destroy();
   if (_novaLetterJumpWindow != nullptr) {
     nova::keyhook::UpdateArmed(_novaLetterJumpWindow, false, 0, 0, 0, false);
     SetWindowLongPtrW(_novaLetterJumpWindow, GWLP_USERDATA, 0);
@@ -257,12 +264,18 @@ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
       if (ok)
         _UpdateLanguageBar(_status);
     }
+    com_ptr<ITfDocumentMgr> focus;
+    if (_pThreadMgr && SUCCEEDED(_pThreadMgr->GetFocus(&focus)))
+      _ShowNovaInputModeTip(focus);
+    else
+      _novaInputModeTip.Hide();
   } catch (...) {
   }
   return S_OK;
 }
 STDMETHODIMP WeaselTSF::OnKillThreadFocus() {
   _novaLetterJumpHasFocus = FALSE;
+  _novaInputModeTip.Hide();
   try {
     _AbortComposition();
   } catch (...) {

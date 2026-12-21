@@ -750,6 +750,7 @@ void layout() {
                      SWP_NOZORDER | SWP_NOACTIVATE);
         y += row_h + g->px(5);
       }
+
       if (sc.hint_lbl) {
         const std::wstring htxt = w(sc.spec.hint);
         const int hh = (std::min)(g->px(84), measure_text_height(dc, g->small_font, htxt, right_w - g->px(16)));
@@ -895,6 +896,7 @@ void rebuild_setting_ctrls(const np::Plugin* p) {
       if (!spec.options.empty())
         SendMessageW(sc.control, CB_SETCURSEL, sel, 0);
     }
+
     if (!spec.hint.empty()) {
       sc.hint_lbl = create_ctrl(L"STATIC", w(spec.hint).c_str(), SS_LEFT | SS_NOPREFIX);
     }
@@ -2549,6 +2551,7 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           id < IDC_SETTING_BASE + static_cast<int>(g->setting_ctrls.size()) &&
           !g->settings_plugin_id.empty()) {
         auto& sc = g->setting_ctrls[id - IDC_SETTING_BASE];
+
         if (sc.spec.type == "bool" && code == BN_CLICKED) {
           const bool on = Button_GetCheck(sc.control) == BST_CHECKED;
           if (!save_single_setting(g->settings_plugin_id, sc.spec.key,

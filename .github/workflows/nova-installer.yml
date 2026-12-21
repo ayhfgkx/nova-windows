@@ -4,13 +4,14 @@ on:
   push:
     branches:
       - feat/letter-jump-upstream
+      - feat/input-mode-tip-p1-ci
 
 permissions:
   contents: read
 
 env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
-  NOVA_PLUGINS_COMMIT: ad3a03bdb63275cd7c7debdc4a05b655d891bc8e
+  NOVA_PLUGINS_COMMIT: 738899afabbb4de5699238908f0db055bb1fd907
 
 concurrency:
   group: nova-installer-${{ github.ref }}
@@ -47,6 +48,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$NOVA_PLUGINS_COMMIT"
           python3 -B scripts/novaplugin.py check plugins/keymap-letter-cursor dist/keymap-letter-cursor.novaplugin
+          python3 -B scripts/novaplugin.py check plugins/input-mode-tip
           python3 -B scripts/build_registry.py
           git diff --exit-code -- dist/keymap-letter-cursor.novaplugin registry.json
           python3 -B scripts/build_registry.py --check

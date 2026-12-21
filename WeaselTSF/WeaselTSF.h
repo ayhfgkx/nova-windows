@@ -7,6 +7,7 @@
 #include <NovaLetterJumpTSF.h>
 #include <NovaKeyCapture.h>
 #include <NovaLetterJumpReinject.h>
+#include "NovaInputModeTip.h"
 
 class CCandidateList;
 class CLangBarItemButton;
@@ -203,6 +204,14 @@ class WeaselTSF : public ITfTextInputProcessorEx,
                         size_t* const hov,
                         bool* const next,
                         bool* const scroll_next);
+  void _RequestNovaInputModeTipEditSession(ITfContext* context,
+                                         bool ascii_mode,
+                                         bool caps_lock);
+  void _ShowNovaInputModeTipResolved(ITfContext* context,
+                                    bool ascii_mode,
+                                    bool caps_lock,
+                                    const RECT* caret);
+  bool _IsNovaInputModeTipContextCurrent(ITfContext* context);
 
  private:
   /* ui callback functions private */
@@ -249,6 +258,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _UpdateLanguageBar(weasel::Status stat);
   void _ShowLanguageBar(BOOL show);
   void _EnableLanguageBar(BOOL enable);
+  void _ShowNovaInputModeTip(ITfDocumentMgr* document_manager);
 
   BOOL _InsertText(com_ptr<ITfContext> pContext, const std::wstring& ext);
 
@@ -363,6 +373,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
   /* IME status */
   weasel::Status _status;
+  nova_input_mode_tip::Tip _novaInputModeTip;
 
   // guidatom for the display attibute.
   TfGuidAtom _gaDisplayAttributeInput;

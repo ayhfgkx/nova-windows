@@ -2,6 +2,7 @@
 
 #include "WeaselTSF.h"
 #include "CandidateList.h"
+#include "EditSession.h"
 #include <KeyEvent.h>
 #include <math.h>
 #include <NovaDiagLog.h>
@@ -478,6 +479,137 @@ void WeaselTSF::_ShowUI() {
 
 void WeaselTSF::_HideUI() {
   _cand->Show(FALSE);
+}
+
+class CInputModeTipEditSession final : public CEditSession {
+ public:
+  CInputModeTipEditSession(com_ptr<WeaselTSF> text_service,
+                           com_ptr<ITfContext> context, bool ascii_mode,
+                           bool caps_lock)
+      : CEditSession(text_service, context),
+        _ascii_mode(ascii_mode),
+        _caps_lock(caps_lock) {}
+
+  STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+    try {
+    RECT caret = {};
+    bool got_caret = false;
+    CComPtr<ITfContextView> view;
+    TF_SELECTION selection = {};
+    ULONG count = 0;
+    if (_pContext && SUCCEEDED(_pContext->GetActiveView(&view)) && view &&
+        SUCCEEDED(_pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1,
+                                         &selection, &count)) &&
+        selection.range) {
+      CComPtr<ITfRange> range;
+      range.Attach(selection.range);
+      if (count == 0) {
+        _pTextService->_ShowNovaInputModeTipResolved(
+            _pContext, _ascii_mode, _caps_lock, nullptr);
+        return S_OK;
+      }
+      if (SUCCEEDED(range->Collapse(ec, TF_ANCHOR_START))) {
+        BOOL clipped = FALSE;
+        if (SUCCEEDED(view->GetTextExt(ec, range, &caret, &clipped)) &&
+            caret.right > caret.left && caret.bottom > caret.top) {
+          got_caret = true;
+        } else if (caret.right > caret.left && caret.bottom <= caret.top) {
+          caret.bottom = caret.top + 20;
+          got_caret = true;
+        }
+      }
+    }
+    _pTextService->_ShowNovaInputModeTipResolved(
+        _pContext, _ascii_mode, _caps_lock, got_caret ? &caret : nullptr);
+    return S_OK;
+    } catch (...) {
+      _pTextService->_ShowNovaInputModeTipResolved(
+          _pContext, _ascii_mode, _caps_lock, nullptr);
+      return S_OK;
+    }
+  }
+
+ private:
+  bool _ascii_mode = false;
+  bool _caps_lock = false;
+};
+
+void WeaselTSF::_ShowNovaInputModeTip(ITfDocumentMgr* document_manager) {
+  if (!document_manager) {
+    _novaInputModeTip.Hide();
+    return;
+  }
+  com_ptr<ITfContext> context;
+  if (FAILED(document_manager->GetTop(&context)) || !context) {
+    _novaInputModeTip.Hide();
+    return;
+  }
+  _novaInputModeTip.Schedule(context, _status.ascii_mode != FALSE,
+                            (::GetKeyState(VK_CAPITAL) & 1) != 0);
+}
+
+void WeaselTSF::_RequestNovaInputModeTipEditSession(ITfContext* context,
+                                                    bool ascii_mode,
+                                                    bool caps_lock) {
+  if (!context) {
+    _novaInputModeTip.Hide();
+    return;
+  }
+  if (!_IsNovaInputModeTipContextCurrent(context)) {
+    _novaInputModeTip.Hide();
+    return;
+  }
+  com_ptr<ITfContext> owned_context;
+  owned_context = context;
+  CInputModeTipEditSession* session =
+      new CInputModeTipEditSession(this, owned_context, ascii_mode, caps_lock);
+  if (!session) {
+    _ShowNovaInputModeTipResolved(context, ascii_mode, caps_lock, nullptr);
+    return;
+  }
+  HRESULT edit_result = E_FAIL;
+  HRESULT request_result = E_FAIL;
+  bool accepted = false;
+  try {
+    request_result = context->RequestEditSession(
+        _tfClientId, session, TF_ES_ASYNCDONTCARE | TF_ES_READ, &edit_result);
+    accepted = SUCCEEDED(request_result) &&
+        (request_result == TF_S_ASYNC || SUCCEEDED(edit_result));
+  } catch (...) {
+    accepted = false;
+  }
+ session->Release();
+  if (!accepted)
+    _ShowNovaInputModeTipResolved(context, ascii_mode, caps_lock, nullptr);
+}
+
+void WeaselTSF::_ShowNovaInputModeTipResolved(ITfContext* context,
+                                             bool ascii_mode, bool caps_lock,
+                                             const RECT* caret) {
+  if (!context) {
+    _novaInputModeTip.Hide();
+    return;
+  }
+  if (!_IsNovaInputModeTipContextCurrent(context)) {
+    _novaInputModeTip.Hide();
+    return;
+  }
+  _novaInputModeTip.ShowResolved(context, ascii_mode, caps_lock, caret);
+}
+
+bool WeaselTSF::_IsNovaInputModeTipContextCurrent(ITfContext* context) {
+  if (!context || !_pThreadMgr) return false;
+  com_ptr<ITfDocumentMgr> focus_doc;
+  com_ptr<ITfContext> focus_context;
+  com_ptr<ITfDocumentMgr> context_doc;
+  if (FAILED(_pThreadMgr->GetFocus(&focus_doc)) || !focus_doc ||
+      FAILED(focus_doc->GetTop(&focus_context)) || !focus_context ||
+      FAILED(context->GetDocumentMgr(&context_doc)) || !context_doc)
+    return false;
+  com_ptr<ITfDocumentMgr> current_doc;
+  if (FAILED(focus_context->GetDocumentMgr(&current_doc)) || !current_doc)
+    return false;
+  return current_doc.p == context_doc.p && focus_context.p == context;
 }
 
 com_ptr<ITfContext> WeaselTSF::_GetUIContextDocument() {
