@@ -15,7 +15,7 @@ index 6d04523..3879690 100644
  local active_lookup_count = 0
  local rng_seeded = false
  
-@@ -831,6 +843,33 @@ local function do_lookup(code, limit)
+@@ -831,6 +843,36 @@ local function do_lookup(code, limit)
      return out
  end
  
@@ -48,12 +48,16 @@ index 6d04523..3879690 100644
 +
  local function make_nova_api(plugin)
      local id, dir = plugin.id, plugin.dir
++    local function has_capability(name)
++        return plugin.capabilities and plugin.capabilities[name] == true
++    end
  
-@@ -969,6 +1062,56 @@ local function make_nova_api(plugin)
+@@ -969,6 +1062,59 @@ local function make_nova_api(plugin)
                  }
              end)
          end,
 +        navigation = function(ctx)
++            if not has_capability("navigation") then return nil end
 +            return run_trusted(function()
 +                local c = ctx and proxy_to_real[ctx]
 +                if c == nil or c ~= active_ctx then return nil end
@@ -62,6 +66,7 @@ index 6d04523..3879690 100644
 +            end)
 +        end,
 +        move_cursor = function(ctx, position, before)
++            if not has_capability("navigation") then return false end
 +            return run_trusted(function()
 +                local c = ctx and proxy_to_real[ctx]
 +                if active_hook_name ~= "on_key" or c == nil or c ~= active_ctx or pending_navigation then return false end
@@ -81,6 +86,7 @@ index 6d04523..3879690 100644
 +            end)
 +        end,
 +        capture_keys = function(ctx, opts)
++            if not has_capability("capture_keys") then return false end
 +            return run_trusted(function()
 +                local c = ctx and proxy_to_real[ctx]
 +                if c == nil or c ~= active_ctx or (active_hook_name ~= "on_filter" and active_hook_name ~= "on_key") then return false end
@@ -186,12 +192,52 @@ new file mode 100644
 index 0000000..814910d
 --- /dev/null
 +++ b/nova-schema/lua/nova_navigation.lua
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,163 @@
 +-- Trusted navigation only: target matching, key bindings and cycling belong to plugins.
 +local layouts = require("nova_layout")
 +local quanpin = require("nova_quanpin")
 +local tree_keys = require("nova_tree_keys")
 +local M = {}
++local SEP = string.char(31)
++
++local function raw_at(map, position)
++    if not map then return position end
++    return map[math.min(math.max(position, 0), #map - 1) + 1] or position
++end
++
++local function tree_ranges(input_len, map, tree)
++    local out = {}
++    for line in tree:gmatch("[^\n]+") do
++        local flags, from, to, text = line:match("^([^\t]*)\t(%d+)\t(%d+)\t[^\t]*\t([^\t]*)")
++        if flags then
++            from, to = math.max(0, tonumber(from)), math.min(input_len, tonumber(to))
++            local raw_from, raw_to = raw_at(map, from), raw_at(map, to)
++            if raw_from and raw_to and raw_to >= raw_from then
++                local at = text:find(SEP, 1, true)
++                local head = flags:match("^([^a]*)") or flags
++                out[#out + 1] = { from = raw_from, to = raw_to, input_from = from, input_to = to,
++                    uncertain = head:find("u", 1, true) ~= nil,
++                    low = head:find("c", 1, true) ~= nil,
++                    ratio = at and tonumber(text:sub(at + 1)) or nil,
++                }
++            end
++        end
++    end
++    return out
++end
++
++local function annotate_segments(list, blocks)
++    for _, item in ipairs(list) do
++        for _, block in ipairs(blocks) do
++            if block.from <= item.from and item.from < block.to then
++                item.tree_from, item.tree_to = block.input_from, block.input_to
++                item.uncertain, item.low, item.ratio = block.uncertain, block.low, block.ratio
++                break
++            end
++        end
++    end
++    return list
++end
 +
 +local function lower(c) return c:match("^[a-z;]$") ~= nil end
 +local function upper(c) return c:match("^[A-Z]$") ~= nil end
@@ -275,8 +321,10 @@ index 0000000..814910d
 +    if qp then focused = qp.focused end
 +    local tree = ctx:get_property("nova_tree") or ""
 +    if (ctx:get_property("nova_tree_input") or "") ~= input then tree = "" end
++    local list = segments(input, raw, qp and qp.map, tree)
++    local blocks = tree_ranges(#input, qp and qp.map, tree)
 +    return { input = input, raw = raw, cursor = cursor, focused = focused,
-+        segments = segments(input, raw, qp and qp.map, tree) }
++        segments = annotate_segments(list, blocks) }
 +end
 +
 +function M.move(ctx, position, before)
