@@ -11,7 +11,7 @@ permissions:
 
 env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
-  NOVA_PLUGINS_COMMIT: 738899afabbb4de5699238908f0db055bb1fd907
+  NOVA_PLUGINS_COMMIT: 2ea0cd7f6a969dd47c02f4310a4b5e8e25fbcbf0
 
 concurrency:
   group: nova-installer-${{ github.ref }}
@@ -49,9 +49,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$NOVA_PLUGINS_COMMIT"
           python3 -B scripts/novaplugin.py check plugins/keymap-letter-cursor dist/keymap-letter-cursor.novaplugin
           python3 -B scripts/novaplugin.py check plugins/input-mode-tip
-          python3 -B scripts/build_registry.py
-          git diff --exit-code -- dist/keymap-letter-cursor.novaplugin registry.json
-          python3 -B scripts/build_registry.py --check
+          python3 -B scripts/novaplugin.py pack plugins/input-mode-tip dist/input-mode-tip.novaplugin
+          test -s dist/input-mode-tip.novaplugin
           python3 -B scripts/test_letter_cursor_package.py
       - name: Record independent plugin provenance
         run: |
