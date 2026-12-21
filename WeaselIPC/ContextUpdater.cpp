@@ -70,6 +70,10 @@ void ContextUpdater::Store(Deserializer::KeyType const& k,
       nova.has_caret = true;
     } else if (k[2] == L"idle_ms") {
       nova.idle_ms = _wtoi(v.c_str());
+    } else if (k[2] == L"tree_aux_style") {
+      nova.tree_aux_style = v;
+    } else if (k[2] == L"aux_scheme") {
+      nova.aux_scheme = v;
     }
     return;
   }

@@ -65,6 +65,8 @@ NovaUIStyle UIStyleOf(const NovaRenderer::Style& style) {
     nova_ui_theme_style(style.theme.get(), &s);
     s.font_size = s.font_size * 96.0 / 72.0;  // theme points -> logical px
   }
+  s.aux_font_size = style.aux_font_size;
+  s.aux_color = style.aux_color;
   return s;
 }
 
@@ -116,11 +118,28 @@ struct NovaRenderer::Impl {
   }
 
   ComPtr<IDWriteTextLayout> TextLayout(const std::wstring& text,
-                                       NovaUIFont role) {
+                                       NovaUIFont role, double override_size = 0) {
     ComPtr<IDWriteTextLayout> tl;
     IDWriteTextFormat* fmt = Format(role);
-    if (!fmt)
-      return tl;
+    ComPtr<IDWriteTextFormat> custom;
+    const double base_size = nova_ui_font_size(role, ui.font_size);
+    if (override_size > 0 && override_size != base_size) {
+      std::wstring f = face;
+      DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+      if (role != NOVA_FONT_BODY) {
+        f = mono.empty() ? L"Consolas" : mono;
+        if (role == NOVA_FONT_LABEL) weight = DWRITE_FONT_WEIGHT_MEDIUM;
+      } else if (f.empty()) {
+        f = L"Microsoft YaHei UI";
+      }
+      HRESULT hr = dwrite->CreateTextFormat(
+          f.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+          DWRITE_FONT_STRETCH_NORMAL, (float)override_size, L"zh-cn", &custom);
+      if (FAILED(hr)) return tl;
+      custom->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+      fmt = custom.Get();
+    }
+    if (!fmt) return tl;
     dwrite->CreateTextLayout(text.c_str(), (UINT32)text.size(), fmt, 100000.0f,
                              100000.0f, &tl);
     return tl;
@@ -174,6 +193,22 @@ bool NovaRenderer::Build(IDWriteFactory* dwrite,
   // --- assemble content from the context (strings stay alive in this scope)
   // ---
   const NovaData& nv = ctx.nova;
+  Style render_style = style;
+  if (!nv.tree_aux_style.empty()) {
+    const size_t colon = nv.tree_aux_style.find(L':');
+    if (colon != std::wstring::npos) {
+      const double point = _wtof(nv.tree_aux_style.substr(0, colon).c_str());
+      if (point > 0) render_style.aux_font_size = point * 96.0 / 72.0;
+      const std::wstring color = nv.tree_aux_style.substr(colon + 1);
+      if (color == L"primary") render_style.aux_color = NOVA_COLOR_PRIMARY;
+      else if (color == L"blue") render_style.aux_color = NOVA_COLOR_BLUE;
+      else if (color == L"orange") render_style.aux_color = NOVA_COLOR_ORANGE;
+      else if (color == L"purple") render_style.aux_color = NOVA_COLOR_PURPLE;
+      else if (color == L"green") render_style.aux_color = NOVA_COLOR_GREEN;
+      else if (color == L"share") render_style.aux_color = NOVA_COLOR_SHARE;
+      else render_style.aux_color = NOVA_COLOR_DIM;
+    }
+  }
   std::string input = ToUtf8(nv.input), tree = ToUtf8(nv.tree),
               list = ToUtf8(nv.list), cursor = ToUtf8(nv.cursor),
               raw = ToUtf8(nv.qp_raw), map = ToUtf8(nv.qp_map),
@@ -226,7 +261,7 @@ bool NovaRenderer::Build(IDWriteFactory* dwrite,
   d.content = nova_ui_assemble(&in);
   if (!d.content)
     return false;
-  return BuildContent(dwrite, nova_ui_content_view(d.content), style, max_width,
+  return BuildContent(dwrite, nova_ui_content_view(d.content), render_style, max_width,
                       upward);
 }
 
@@ -374,7 +409,7 @@ void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
     std::wstring w = ToWide(r.text);
     if (w.empty())
       continue;
-    auto tl = dm.TextLayout(w, r.font);
+    auto tl = dm.TextLayout(w, r.font, r.font_size);
     if (!tl)
       continue;
     brush->SetColor(ColorOf(theme, r.color));

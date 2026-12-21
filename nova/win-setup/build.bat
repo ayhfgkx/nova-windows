@@ -49,6 +49,8 @@ if not exist "%W%\nova-ui\include" mkdir "%W%\nova-ui\include"
 copy /y "%M%\nova-ui\src\*.cc" "%W%\nova-ui\src\" >nul || goto fail
 copy /y "%M%\nova-ui\src\*.h" "%W%\nova-ui\src\" >nul 2>&1
 copy /y "%M%\nova-ui\include\*.h" "%W%\nova-ui\include\" >nul || goto fail
+rem Apply the Nova candidate auxiliary-code tree display patch.
+git -C "%W%" apply --reverse --check "%W%\nova\patches\nova-ui-aux.patch" >nul 2>&1 || (git -C "%W%" apply "%W%\nova\patches\nova-ui-aux.patch") || goto fail
 if not exist "%W%\lib64" mkdir "%W%\lib64"
 copy /y "%LR%\dist\include\rime_*.h" "%W%\include\" >nul || goto fail
 copy /y "%LR%\dist\lib\rime.lib" "%W%\lib64\" >nul || goto fail
