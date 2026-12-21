@@ -20,7 +20,7 @@ index b043c84..5f7ad40 100644
     * nova_ui_theme_style 会按主题填好。 */
    double card_radius;  /* 普通列表底板的圆角（10） */
 diff --git a/nova-ui/src/layout.cc b/nova-ui/src/layout.cc
-index 0dee2d5..3156384 100644
+index 0dee2d5..0757310 100644
 --- a/nova-ui/src/layout.cc
 +++ b/nova-ui/src/layout.cc
 @@ -55,6 +55,8 @@ struct Style {
@@ -70,8 +70,8 @@ index 0dee2d5..3156384 100644
    double Width(const std::string& text, NovaUIFont font) const { return measure_(text.c_str(), font, user_); }
    double Size(NovaUIFont font) const { return nova_ui_font_size(font, s_.size); }
 +  double AuxSize() const { return s_.aux_font_size > 0 ? s_.aux_font_size : Size(NOVA_FONT_LABEL); }
-+  // 辅助码与候选正文共用基线，字号变化不改变垂直位置。
-+  double AuxBaseline(const Rect& rect) const { return rect.MidY() + Size(NOVA_FONT_BODY) * 0.38; }
++  // 以实际辅助码字号居中，避免字号变化把字推向行底。
++  double AuxBaseline(const Rect& rect) const { return rect.MidY() + AuxSize() * 0.38; }
 +  double AuxWidth(const std::string& text) const {
 +    const double label = Size(NOVA_FONT_LABEL);
 +    return label > 0 ? Width(text, NOVA_FONT_LABEL) * AuxSize() / label : Width(text, NOVA_FONT_LABEL);

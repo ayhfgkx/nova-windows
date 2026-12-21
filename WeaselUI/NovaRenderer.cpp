@@ -118,11 +118,28 @@ struct NovaRenderer::Impl {
   }
 
   ComPtr<IDWriteTextLayout> TextLayout(const std::wstring& text,
-                                       NovaUIFont role) {
+                                       NovaUIFont role, double override_size = 0) {
     ComPtr<IDWriteTextLayout> tl;
     IDWriteTextFormat* fmt = Format(role);
-    if (!fmt)
-      return tl;
+    ComPtr<IDWriteTextFormat> custom;
+    const double base_size = nova_ui_font_size(role, ui.font_size);
+    if (override_size > 0 && override_size != base_size) {
+      std::wstring f = face;
+      DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+      if (role != NOVA_FONT_BODY) {
+        f = mono.empty() ? L"Consolas" : mono;
+        if (role == NOVA_FONT_LABEL) weight = DWRITE_FONT_WEIGHT_MEDIUM;
+      } else if (f.empty()) {
+        f = L"Microsoft YaHei UI";
+      }
+      HRESULT hr = dwrite->CreateTextFormat(
+          f.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+          DWRITE_FONT_STRETCH_NORMAL, (float)override_size, L"zh-cn", &custom);
+      if (FAILED(hr)) return tl;
+      custom->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+      fmt = custom.Get();
+    }
+    if (!fmt) return tl;
     dwrite->CreateTextLayout(text.c_str(), (UINT32)text.size(), fmt, 100000.0f,
                              100000.0f, &tl);
     return tl;
@@ -392,7 +409,7 @@ void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
     std::wstring w = ToWide(r.text);
     if (w.empty())
       continue;
-    auto tl = dm.TextLayout(w, r.font);
+    auto tl = dm.TextLayout(w, r.font, r.size);
     if (!tl)
       continue;
     brush->SetColor(ColorOf(theme, r.color));
