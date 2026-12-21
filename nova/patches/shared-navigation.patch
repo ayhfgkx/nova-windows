@@ -238,7 +238,7 @@ index 0000000..814910d
 +    end
 +    return list
 +end
-++
++
 +local function lower(c) return c:match("^[a-z;]$") ~= nil end
 +local function upper(c) return c:match("^[A-Z]$") ~= nil end
 +
