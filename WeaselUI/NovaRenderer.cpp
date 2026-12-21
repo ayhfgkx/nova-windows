@@ -522,6 +522,8 @@ bool NovaRenderer::Build(IDWriteFactory* dwrite,
   in.prop_pending_prefix = pending_prefix.c_str();
 #endif
 #ifdef NOVA_UI_HAS_ALT_LABEL_START
+  const std::string annotations = ToUtf8(nv.annotations);
+  in.prop_annotations = annotations.empty() ? nullptr : annotations.c_str();
   const std::string alt_label_start = ToUtf8(nv.alt_label_start);
   in.prop_alt_label_start =
       alt_label_start.empty() ? nullptr : alt_label_start.c_str();

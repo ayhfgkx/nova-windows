@@ -15,6 +15,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("host")
 parser.add_argument("version")
+parser.add_argument("--annotation", type=Path, help="local aux-code-hint example to replay on supported builds")
 args = parser.parse_args()
 if not re.fullmatch(r"[\w.-]+@[\w.-]+", args.host) or args.host.startswith("-"):
     parser.error("explicit user@host required")
@@ -44,6 +45,9 @@ driver = driver.replace(anchor, r'''    } else if (cmd == "digit") {
       keys(arg);
       check("digit_" + arg, valid && !expected.empty() && last_commit == expected,
             "expected=" + expected + " commit=" + last_commit + " " + tree_text());
+    } else if (cmd == "annotation") {
+      auto value = prop("nova_annotations");
+      check(arg, arg == "visible" ? value.find("1:1:dim:12:u") == 0 : value.empty(), "annotations=" + value);
 ''' + anchor)
 name = "parity-" + secrets.token_hex(8)
 remote = "C:/nova/" + name
@@ -67,8 +71,11 @@ with tempfile.TemporaryDirectory() as tmp:
     commands = [r"""@echo off
 setlocal
 cd /d "%~dp0" || exit /b 1
-set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-for /f "usebackq delims=" %%v in (`"%vswhere%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "vs=%%v"
+set "vs="
+pushd "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer" || exit /b 1
+for /f "usebackq delims=" %%v in (`vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "vs=%%v"
+popd
+if not defined vs exit /b 1
 call "%vs%\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul || exit /b 1
 set "lr=C:\nova\src\librime\dist"
 cl /nologo /utf-8 /EHsc /std:c++17 /DNOMINMAX /I"%lr%\include" driver.cpp "%lr%\lib\rime.lib" /Fe:probe.exe || exit /b 1
@@ -100,6 +107,25 @@ commit editor_lexicon 归档按钮""")
     run("app_restart", "uH2", r"""line_match notes_retained nova_lm/personal_memory_apps.tsv ^notes\.exe\t归档\t1\t[0-9]+$
 line_match editor_separate nova_lm/personal_memory_apps.tsv ^editor\.exe\t归档\t1\t[0-9]+$
 file_lacks no_pick_leak nova_learned_apps.txt editor.exe\tlqrs\t刘荣""")
+    if args.annotation:
+        import shutil
+        shutil.copytree(args.annotation, root / "aux-code-hint")
+        run("annotation", "u-annotation", f"""set nova_hooks {remote}/aux-code-hint/
+set nova_plugins_gen 900
+reset
+keys ni
+top first 你
+annotation visible
+reset
+keys niU
+top filtered 尼
+annotation suppressed
+set nova_hooks
+set nova_plugins_gen 901
+reset
+keys ni
+top disabled 你
+annotation cleared""")
     commands.append("exit /b %rc%")
     write("run.cmd", "\n".join(commands).replace("\n", "\r\n"))
     ssh("cmd /c mkdir C:\\nova\\" + name)

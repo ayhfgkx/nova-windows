@@ -884,7 +884,7 @@ struct Check {
 
   static bool supports_capability(const std::string& value) {
     static const std::unordered_set<std::string> kCaps = {
-        "clear_composition", "override_empty_tree", "toggle_mode",
+        "candidate_annotation", "clear_composition", "override_empty_tree", "toggle_mode",
         "transform_text"};
     return kCaps.count(value) != 0;
   }
@@ -3008,6 +3008,11 @@ inline std::string folder_stamp(const fs::path& dir) {
 // 只记录已校验通过的目录指纹（key -> sha256(folder_stamp)），
 // 新进程冷启动（如打开插件中心）命中时只读 manifest.yaml + README.md + stat，
 // 跳过数百 MB 模型重复 SHA-256。文件大小/修改时间/增删或 Nova 版本变化即失效。
+// Include the validator revision: distinct betas can share a numeric version.
+inline std::string scan_contract_version() {
+  return std::string(resolve_nova_version(kRawNovaVersion)) + ":annotations-v1";
+}
+
 inline std::map<std::string, std::string> load_disk_scan_cache(
     const fs::path& cache_file) {
   std::map<std::string, std::string> out;
@@ -3016,7 +3021,7 @@ inline std::map<std::string, std::string> load_disk_scan_cache(
   std::string text;
   if (!read_file(cache_file, &text))
     return out;
-  const std::string ver = resolve_nova_version(kRawNovaVersion);
+  const std::string ver = scan_contract_version();
   size_t pos = 0;
   while (pos < text.size()) {
     size_t end = text.find('\n', pos);
@@ -3041,7 +3046,7 @@ inline void save_disk_scan_cache(
     const std::map<std::string, std::string>& entries) {
   if (cache_file.empty())
     return;
-  const std::string ver = resolve_nova_version(kRawNovaVersion);
+  const std::string ver = scan_contract_version();
   std::string body;
   for (const auto& kv : entries) {
     body += ver;

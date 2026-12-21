@@ -249,6 +249,9 @@ make("edge-lang-list", base_m("edge-lang-list", "dict", "lang: [en]\n"), {"words
 make("hook-meta-ok",
      hk("hook-meta-ok", "api_version: 2\npriority: 50\nhook_point: key, filter\ncapabilities: clear_composition, override_empty_tree\n"),
      {"hook.lua": "-- os.execute('safe in comment')\nlocal s = 'io.open'\nreturn {}\n"})
+make("hook-caps-annotation",
+     hk("hook-caps-annotation", "api_version: 2\nhook_point: filter\ncapabilities: [candidate_annotation]\n"),
+     {"hook.lua": "return {on_annotate=function(items) return {} end}\n"})
 make("hook-caps-transform",
      hk("hook-caps-transform", "api_version: 2\nhook_point: key, filter\ncapabilities: [toggle_mode, transform_text]\n"),
      {"hook.lua": "return {}\n"})

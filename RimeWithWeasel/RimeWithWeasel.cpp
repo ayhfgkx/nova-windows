@@ -109,6 +109,15 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
   const char* input = rime_api->get_input(session_id);
   nova.input = input ? string_to_wstring(input, CP_UTF8) : std::wstring();
   const std::string output = NovaOutputConfig(session_id);
+  if (nova.has_tree && NovaProperty(session_id, "nova_annotations", 1024, nova.annotations) &&
+      !nova.annotations.empty()) {
+    std::wstring source, generation, scheme;
+    NovaProperty(session_id, "nova_aux_scheme", 256, scheme);
+    NovaProperty(session_id, "nova_plugins_gen", 64, generation);
+    if (!NovaProperty(session_id, "nova_annotation_source", 16384, source) ||
+        source != nova.input + L"\n" + nova.cursor + L"\n" + generation + L"\n" + scheme + L"\n" + nova.tree)
+      nova.annotations.clear();
+  }
   NovaOutputWide(output, nova.tree);
   NovaOutputWide(output, nova.list);
   NovaOutputWide(output, nova.pending_prefix);
@@ -978,6 +987,7 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
                          wtou8(nova::input_style()).c_str());
   rime_api->set_property(session_id, "nova_lm_auto_fix",
                          std::to_string(nova::auto_fix_chars()).c_str());
+  rime_api->set_property(session_id, "nova_aux_scheme", wtou8(nova::aux()).c_str());
   rime_api->set_property(session_id, "nova_plugins_gen",
                          std::to_string(nova::plugins_gen()).c_str());
   for (const auto& t : nova::kToggles)
@@ -2014,6 +2024,10 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         if (!nova.pending_prefix.empty())
           body.append(L"ctx.nova.pending_prefix=")
               .append(escape_string(nova.pending_prefix))
+              .append(L"\n");
+        if (!nova.annotations.empty())
+          body.append(L"ctx.nova.annotations=")
+              .append(escape_string(nova.annotations))
               .append(L"\n");
         if (!nova.alt_label_start.empty())
           body.append(L"ctx.nova.alt_label_start=")
