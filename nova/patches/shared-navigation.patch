@@ -1,5 +1,5 @@
 diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
-index c6a692c..84cc725 100644
+index c6a692c..291c362 100644
 --- a/nova-schema/lua/nova_hooks.lua
 +++ b/nova-schema/lua/nova_hooks.lua
 @@ -92,6 +92,12 @@ local active_engine = nil
@@ -169,7 +169,7 @@ index c6a692c..84cc725 100644
  local function make_nova_api(plugin)
      local id, dir = plugin.id, plugin.dir
  
-@@ -950,6 +1078,70 @@ local function make_nova_api(plugin)
+@@ -950,6 +1078,75 @@ local function make_nova_api(plugin)
                  return do_lookup(zrm, limit)
              end)
          end,
@@ -191,18 +191,22 @@ index c6a692c..84cc725 100644
 +            return run_trusted(function()
 +                local c = unwrap_ctx(ctx)
 +                if not c or not c.get_property then return false end
++                local function clear_tree_aux()
++                    c:set_property("nova_tree_display", ""); c:set_property("nova_tree_display_input", ""); c:set_property("nova_tree_display_scheme", ""); c:set_property("nova_tree_aux_style", "")
++                end
 +                if enabled ~= true then
-+                    c:set_property("nova_tree_display", ""); c:set_property("nova_tree_display_input", ""); c:set_property("nova_tree_aux_style", "")
++                    clear_tree_aux()
 +                    return false
 +                end
 +                local raw = c:get_property("nova_tree") or ""
 +                if raw == "" or raw == "\n" then
-+                    c:set_property("nova_tree_display", ""); c:set_property("nova_tree_display_input", ""); c:set_property("nova_tree_aux_style", "")
++                    clear_tree_aux()
 +                    return false
 +                end
 +                local reader = aux_code_reader()
-+                if not reader then return false end
-+                local components = component_reader(c:get_property("nova_aux_scheme") or "")
++                if not reader then clear_tree_aux(); return false end
++                local scheme = c:get_property("nova_aux_scheme") or ""
++                local components = component_reader(scheme)
 +                local SEP = string.char(31)
 +                local AUX_MARKER = string.char(30)
 +                c:set_property("nova_tree_aux_style", tostring(tonumber(aux_size) or 12) .. ":" .. tostring(aux_color or "dim"))
@@ -234,13 +238,14 @@ index c6a692c..84cc725 100644
 +                end
 +                c:set_property("nova_tree_display", table.concat(lines, "\n"))
 +                c:set_property("nova_tree_display_input", c.input or "")
++                c:set_property("nova_tree_display_scheme", scheme)
 +                return true
 +            end)
 +        end,
          layout = function(ctx)
              return run_trusted(function()
                  local c = unwrap_ctx(ctx)
-@@ -970,6 +1162,56 @@ local function make_nova_api(plugin)
+@@ -970,6 +1167,56 @@ local function make_nova_api(plugin)
                  }
              end)
          end,
@@ -297,7 +302,7 @@ index c6a692c..84cc725 100644
          sp_to_zrm = function(pair_or_str, layout_id)
              return run_trusted(function()
                  if not quanpin or not quanpin.sp_pair_to_zrm then return nil end
-@@ -1220,9 +1462,24 @@ end
+@@ -1220,9 +1467,24 @@ end
  -- 调回调前指一遍，不在组件入口处指。
  local function call_hook(env, ctx, plugin, hook_name, fn, ...)
      local prev_engine, prev_ctx, prev_env = active_engine, active_ctx, active_env
@@ -322,7 +327,7 @@ index c6a692c..84cc725 100644
      return ok, r1, r2
  end
  
-@@ -1289,6 +1546,7 @@ local function plugin_allows_point(plugin, point_name)
+@@ -1289,6 +1551,7 @@ local function plugin_allows_point(plugin, point_name)
  end
  
  function M.sync(ctx)
@@ -330,7 +335,7 @@ index c6a692c..84cc725 100644
      local dirs = ctx:get_property("nova_hooks") or ""
      local gen = ctx:get_property("nova_plugins_gen") or ""
      local stamp = gen .. "\n" .. dirs
-@@ -1299,6 +1557,9 @@ function M.sync(ctx)
+@@ -1299,6 +1562,9 @@ function M.sync(ctx)
          return false
      end
      loaded_stamp = stamp
@@ -340,7 +345,7 @@ index c6a692c..84cc725 100644
      plugins = {}
      alt_gates = {}
      services = {}
-@@ -1372,8 +1633,14 @@ local processor = {}
+@@ -1372,8 +1638,14 @@ local processor = {}
  
  function processor.init(env)
      local ctx = env.engine and env.engine.context
@@ -355,7 +360,7 @@ index c6a692c..84cc725 100644
              M.sync(c)
              if c.set_property then
                  c:set_property("nova_idle_ms", "")
-@@ -1393,6 +1660,16 @@ function processor.init(env)
+@@ -1393,6 +1665,16 @@ function processor.init(env)
  end
  
  function processor.fini(env)

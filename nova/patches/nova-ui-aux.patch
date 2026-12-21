@@ -20,7 +20,7 @@ index b043c84..5f7ad40 100644
     * nova_ui_theme_style 会按主题填好。 */
    double card_radius;  /* 普通列表底板的圆角（10） */
 diff --git a/nova-ui/src/layout.cc b/nova-ui/src/layout.cc
-index 0dee2d5..0757310 100644
+index 0dee2d5..67200e5 100644
 --- a/nova-ui/src/layout.cc
 +++ b/nova-ui/src/layout.cc
 @@ -55,6 +55,8 @@ struct Style {
@@ -41,7 +41,7 @@ index 0dee2d5..0757310 100644
  }
  
  // 一排词块的竖向坐标。d 是离词块顶边的距离；往上长时整排上下翻转。
-@@ -81,19 +83,20 @@ struct Tier {
+@@ -81,9 +83,9 @@ struct Tier {
  };
  
  struct AltCell {
@@ -53,19 +53,7 @@ index 0dee2d5..0757310 100644
  };
  
  struct Column {
-   int index;
-   const NovaUIBlock* block;
--  std::string chip, share;
-+  std::string chip, share, chip_aux;
-   bool has_share;
-   bool refined;
-   double chip_text_width;
-   double badge_width;
-+  double chip_aux_width;
-   double chip_width;
-   std::vector<AltCell> cells;
-   int first_label;
-@@ -144,6 +147,13 @@ class Layout {
+@@ -144,6 +146,13 @@ class Layout {
  
    double Width(const std::string& text, NovaUIFont font) const { return measure_(text.c_str(), font, user_); }
    double Size(NovaUIFont font) const { return nova_ui_font_size(font, s_.size); }
@@ -79,7 +67,7 @@ index 0dee2d5..0757310 100644
  
    // 汉字的字面中心约在基线上方 0.38 em，让它落在行的正中。
    double Baseline(const Rect& rect, NovaUIFont font) const { return rect.MidY() + Size(font) * 0.38; }
-@@ -155,6 +165,13 @@ class Layout {
+@@ -155,6 +164,13 @@ class Layout {
      runs_.push_back(std::move(store));
    }
  
@@ -93,7 +81,7 @@ index 0dee2d5..0757310 100644
    void AddBox(std::vector<NovaUIBox>& to, const Rect& rect, double radius, NovaUIColor color) {
      to.push_back({rect.C(), radius, color});
    }
-@@ -402,9 +419,12 @@ class Layout {
+@@ -402,9 +418,12 @@ class Layout {
      cell.text = choice.text ? choice.text : "";
      cell.has_share = s_.show_share && choice.has_share;
      if (cell.has_share) cell.share = std::to_string(choice.share);
@@ -107,19 +95,7 @@ index 0dee2d5..0757310 100644
      return cell;
    }
  
-@@ -413,9 +433,11 @@ class Layout {
-     column.index = index;
-     column.block = &block;
-     column.chip = block.word.text ? block.word.text : "";
-+    column.chip_aux = block.word.aux ? block.word.aux : "";
-     column.refined = block.refined != 0;
-     column.chip_text_width = std::ceil(Width(column.chip, NOVA_FONT_BODY));
-     column.badge_width = column.refined ? std::ceil(Width(kRefinedBadge, NOVA_FONT_LABEL)) : 0;
-+    column.chip_aux_width = Width(column.chip_aux, NOVA_FONT_LABEL);
-     column.chip_width = column.chip_text_width + s_.chip_padding * 2 +
-                         (column.refined ? kBadgeGap + column.badge_width : 0);
-     if (shows) {
-@@ -491,6 +513,7 @@ class Layout {
+@@ -491,6 +510,7 @@ class Layout {
        AddRun(kRefinedBadge, NOVA_FONT_LABEL, chip_text_color,
               x + s_.chip_padding + column.chip_text_width + kBadgeGap, Baseline(rect, NOVA_FONT_LABEL));
      }
@@ -127,7 +103,7 @@ index 0dee2d5..0757310 100644
      if (column.has_share) {
        const Rect row = tier.R(x, s_.ChipHeight(), column.chip_width, s_.ShareHeight());
        AddRun(column.share, NOVA_FONT_SHARE, NOVA_COLOR_SHARE,
-@@ -532,6 +555,10 @@ class Layout {
+@@ -532,6 +552,10 @@ class Layout {
        AddRun(cell.label, NOVA_FONT_LABEL, NOVA_COLOR_DIM, cursor, line);
        cursor += std::ceil(cell.label_width) + kLabelGap;
        AddRun(cell.text, NOVA_FONT_BODY, NOVA_COLOR_PRIMARY, cursor, line);

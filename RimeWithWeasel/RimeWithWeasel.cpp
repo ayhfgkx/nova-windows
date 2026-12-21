@@ -72,12 +72,14 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
   const char* input = rime_api->get_input(session_id);
   nova.input = input ? string_to_wstring(input, CP_UTF8) : std::wstring();
   NovaProperty(session_id, "nova_tree_aux_style", 128, nova.tree_aux_style);
+  NovaProperty(session_id, "nova_aux_scheme", 64, nova.aux_scheme);
   // 词块树的显示副本（块/备选后面带辅助码）；导航仍读 nova_tree。
-  std::wstring tree_display, tree_display_input;
+  std::wstring tree_display, tree_display_input, tree_display_scheme;
   if (NovaProperty(session_id, "nova_tree_display", 32768, tree_display) &&
       !tree_display.empty() &&
       NovaProperty(session_id, "nova_tree_display_input", 4096, tree_display_input) &&
-      tree_display_input == nova.input) {
+      NovaProperty(session_id, "nova_tree_display_scheme", 64, tree_display_scheme) &&
+      tree_display_input == nova.input && tree_display_scheme == nova.aux_scheme) {
     nova.tree = tree_display;
     nova.has_tree = true;
   }
