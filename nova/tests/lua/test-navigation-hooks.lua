@@ -36,7 +36,7 @@ local function session(body)
     serial = serial + 1
     local dir = root .. "/plugin" .. serial
     assert(os.execute('mkdir -p "' .. dir .. '"'))
-    write(dir .. "/manifest.yaml", "id: plugin" .. serial .. "\ntype: hook\n")
+    write(dir .. "/manifest.yaml", "id: plugin" .. serial .. "\ntype: hook\ncapabilities: [navigation, capture_keys]\n")
     write(dir .. "/hook.lua", body)
     local ctx = { input = "nihcabc", props = {nova_hooks = dir, nova_plugins_gen = tostring(serial)},
         update_notifier=notifier(), commit_notifier=notifier() }

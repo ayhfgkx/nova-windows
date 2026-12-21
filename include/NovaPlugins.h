@@ -1000,7 +1000,8 @@ struct Check {
           errors.push_back(u8"capabilities 应为列表或逗号分隔字符串");
         } else {
           static const std::unordered_set<std::string> kCaps = {
-              "clear_composition", "override_empty_tree"};
+              "clear_composition", "override_empty_tree", "navigation",
+              "capture_keys"};
           for (const auto& item : collect_items("capabilities")) {
             if (!kCaps.count(item))
               errors.push_back(u8"capabilities 含有未知能力：" + item);
