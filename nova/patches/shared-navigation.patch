@@ -1,5 +1,5 @@
 diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
-index c6a692c..101f17a 100644
+index c6a692c..9eb2be8 100644
 --- a/nova-schema/lua/nova_hooks.lua
 +++ b/nova-schema/lua/nova_hooks.lua
 @@ -92,6 +92,12 @@ local active_engine = nil
@@ -72,8 +72,8 @@ index c6a692c..101f17a 100644
 +        local left, right = codes[i] or "", pieces[i] or ""
 +        groups[#groups + 1] = left ~= "" and right ~= "" and (left .. pair_sep .. right) or (left .. right)
 +    end
-+    local shown_code = table.concat(codes, "", 1, limit)
-+    local shown_parts = table.concat(pieces, "", 1, limit)
++    local shown_code = #codes > 0 and table.concat(codes, "", 1, math.min(limit, #codes)) or ""
++    local shown_parts = #pieces > 0 and table.concat(pieces, "", 1, math.min(limit, #pieces)) or ""
 +    local pair_text = shown_parts == "" and shown_code or table.concat(groups, group_sep)
 +    local values = { code = shown_code, parts = shown_parts, pairs = pair_text, char = char or "" }
 +    for key, value in pairs(values) do
