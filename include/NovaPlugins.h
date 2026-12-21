@@ -875,6 +875,20 @@ struct Check {
   std::vector<std::string> errors;
   std::vector<std::string> warnings;
 
+  static bool supports_type(const std::string& value) {
+    static const std::unordered_set<std::string> kTypes = {
+        "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
+        "phrase",    "hook", "algebra", "model", "punct", "font"};
+    return kTypes.count(value) != 0;
+  }
+
+  static bool supports_capability(const std::string& value) {
+    static const std::unordered_set<std::string> kCaps = {
+        "clear_composition", "override_empty_tree", "toggle_mode",
+        "transform_text"};
+    return kCaps.count(value) != 0;
+  }
+
   static constexpr double kAuxCoverage = 0.99;
   static constexpr size_t kReadmeMaxBytes = 256 * 1024;
 
@@ -902,10 +916,7 @@ struct Check {
       errors.push_back(u8"文件夹名 " + *folder_name + u8" 和 id " + id +
                        u8" 不一致");
     const std::string type = m.str("type");
-    static const std::unordered_set<std::string> kTypes = {
-        "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
-        "phrase",    "hook", "algebra", "model", "punct", "font"};
-    if (!kTypes.count(type)) {
+    if (!supports_type(type)) {
       errors.push_back(
           u8"type 只能是 shuangpin | aux | table | dict | theme | keymap | "
           u8"phrase | hook | algebra | model | punct | font");
@@ -1008,11 +1019,8 @@ struct Check {
         if (m.maps.count("capabilities")) {
           errors.push_back(u8"capabilities 应为列表或逗号分隔字符串");
         } else {
-          static const std::unordered_set<std::string> kCaps = {
-              "clear_composition", "override_empty_tree", "toggle_mode",
-              "transform_text"};
           for (const auto& item : collect_items("capabilities")) {
-            if (!kCaps.count(item))
+            if (!supports_capability(item))
               errors.push_back(u8"capabilities 含有未知能力：" + item);
           }
         }

@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <regex>
 
 namespace np = nova_plugins;
 namespace fs = std::filesystem;
@@ -620,6 +621,45 @@ std::string MarketEntry::type_name() const {
   return type;
 }
 
+static bool valid_build(const std::string& value) {
+  static const std::regex pattern(R"([0-9]+(\.[0-9]+){1,3}(-(alpha|beta|rc)\.[0-9]+)?)");
+  return value.size() < 64 && std::regex_match(value, pattern);
+}
+
+static std::string installed_build() {
+#ifdef _WIN32
+  constexpr wchar_t key[] = LR"(Software\Microsoft\Windows\CurrentVersion\Uninstall\Nova)";
+  for (DWORD view : {RRF_SUBKEY_WOW6432KEY, RRF_SUBKEY_WOW6464KEY}) {
+    wchar_t buffer[64] = {};
+    DWORD size = sizeof(buffer);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"DisplayVersion", RRF_RT_REG_SZ | view,
+                     nullptr, buffer, &size) != ERROR_SUCCESS)
+      continue;
+    const std::wstring raw(buffer);
+    const std::string version(raw.begin(), raw.end());
+    if (version.substr(0, version.find('-')) == np::kNovaVersion && valid_build(version))
+      return version;
+  }
+  // Without installation metadata do not assume a prerelease is a final build.
+  return std::string(np::kNovaVersion) + "-alpha.0";
+#else
+  return np::kNovaVersion;
+#endif
+}
+
+bool MarketEntry::supports_build(const std::string& build) const {
+  if (!minimum_build.empty() && version_less(build, minimum_build))
+    return false;
+  for (const auto& feature : required_features) {
+    if (feature == "theme:skin-v1")
+      continue;
+    if (feature.compare(0, 5, "type:") == 0 ? !np::Check::supports_type(feature.substr(5))
+                                           : !np::Check::supports_capability(feature))
+      return false;
+  }
+  return true;
+}
+
 bool parse_registry_json(const std::string& utf8,
                          MarketRegistry* out,
                          std::string* error) {
@@ -655,6 +695,7 @@ bool parse_registry_json(const std::string& utf8,
     return false;
   }
 
+  const auto build = installed_build();
   std::set<std::string> seen_ids;
   for (const auto& item : *items) {
     if (!item.is_object())
@@ -662,9 +703,19 @@ bool parse_registry_json(const std::string& utf8,
     const std::string id = trim_all_ws(item.str("id"));
     if (!np::valid_id(id) || id == "quanpin" || seen_ids.count(id))
       continue;
-    seen_ids.insert(id);
 
     MarketEntry e;
+    if (const auto* compat = item.get("compat")) {
+      const auto* req = compat->get("requires");
+      e.minimum_build = compat->str("windows");
+      if (!valid_build(e.minimum_build) || !req || !req->is_array())
+        continue;
+      for (const auto& feature : req->arr_val)
+        e.required_features.push_back(feature.is_string() ? feature.str_val : "");
+      if (!e.supports_build(build))
+        continue;
+    }
+    seen_ids.insert(id);
     e.id = id;
     e.type = trim_all_ws(item.str("type"));
     e.name = item.str("name", id);
@@ -1231,6 +1282,10 @@ InstallOutcome DownloadAndInstall(const MarketEntry& entry,
                                   const std::string& succeeded_base,
                                   const ProgressCallback& on_progress) {
   InstallOutcome out;
+  if (!entry.supports_build(installed_build())) {
+    out.message = L"当前 Nova 版本不支持该插件所需的功能。";
+    return out;
+  }
   if (!entry.min_nova_version.empty() &&
       version_less(np::kNovaVersion, entry.min_nova_version)) {
     out.message = L"安装「" + u8tow(entry.name) + L"」需要 Nova " +

@@ -105,6 +105,9 @@ struct MarketEntry {
   // 只在索引里出现：插件从这个 Nova 版本起被本体取代，本机版本（去掉测试版后缀）
   // 大于等于它时不列出（如 1.0.6.3 起内置模糊音；1.0.6.2 的补丁版 1.0.6.2.x 仍列出）。
   std::string replaced_in_nova;
+  std::string minimum_build;
+  std::vector<std::string> required_features;
+  bool supports_build(const std::string& build) const;
   std::string author;
   std::string license;
   std::string description;
