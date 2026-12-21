@@ -409,7 +409,7 @@ void NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
     std::wstring w = ToWide(r.text);
     if (w.empty())
       continue;
-    auto tl = dm.TextLayout(w, r.font, r.size);
+    auto tl = dm.TextLayout(w, r.font, r.font_size);
     if (!tl)
       continue;
     brush->SetColor(ColorOf(theme, r.color));
