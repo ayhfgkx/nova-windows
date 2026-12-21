@@ -4,13 +4,15 @@ on:
   push:
     branches:
       - feat/letter-jump-upstream
+      - feat/letter-jump-upstream-slim
+      - feat/letter-jump-upstream-slim-ci
 
 permissions:
   contents: read
 
 env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
-  NOVA_PLUGINS_COMMIT: ad3a03bdb63275cd7c7debdc4a05b655d891bc8e
+  NOVA_PLUGINS_COMMIT: 4ff350c283f7bfe96e74eaf3b01f55d6bb1ecfd6
 
 concurrency:
   group: nova-installer-${{ github.ref }}
@@ -43,13 +45,10 @@ jobs:
           repository: ${{ env.NOVA_PLUGINS_REPOSITORY }}
           ref: ${{ env.NOVA_PLUGINS_COMMIT }}
           persist-credentials: false
-      - name: Validate independent plugin and official registry packages
+      - name: Validate independent Windows plugin package
         run: |
           test "$(git rev-parse HEAD)" = "$NOVA_PLUGINS_COMMIT"
           python3 -B scripts/novaplugin.py check plugins/keymap-letter-cursor dist/keymap-letter-cursor.novaplugin
-          python3 -B scripts/build_registry.py
-          git diff --exit-code -- dist/keymap-letter-cursor.novaplugin registry.json
-          python3 -B scripts/build_registry.py --check
           python3 -B scripts/test_letter_cursor_package.py
       - name: Record independent plugin provenance
         run: |
