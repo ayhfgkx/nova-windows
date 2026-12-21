@@ -37,12 +37,13 @@ echo [setup] == boost %BOOST_VER%
 set "BOOST_ROOT=%R%\deps\boost_%BOOST_VER%"
 if not exist "%BOOST_ROOT%\boost\version.hpp" (
   call :fetch "%BOOST_URL%" "%R%\dl\boost_%BOOST_VER%.7z" %BOOST_SHA256% || goto fail
-  "%SZ%" x -y -bd -o"%R%\deps" "%R%\dl\boost_%BOOST_VER%.7z" >nul || goto fail
+  "%SZ%" x -y -bd -o"%R%\deps" "%R%\dl\boost_%BOOST_VER%.7z" > "%R%\boost-extract.log" 2>&1 || (type "%R%\boost-extract.log" & echo [setup] 7zr extract boost failed & goto fail)
 )
 rem b2 cannot find vcvarsall by itself ("don't know how to make ...vcvarsall.bat"), skips everything and still
 rem exits 0. So enter the VS environment first and give b2 a setup script that does nothing.
 > "%R%\tools\nosetup.bat" echo @exit /b 0
-> "%R%\tools\user-config.jam" echo using msvc : 14.3 : cl.exe : ^<setup^>%R:\=/%/tools/nosetup.bat ;
+set "BJAM_VER=%BJAM_TOOLSET:msvc-=%"
+> "%R%\tools\user-config.jam" echo using msvc : %BJAM_VER% : cl.exe : ^<setup^>%R:\=/%/tools/nosetup.bat ;
 call :boost x64 64 || goto fail
 call :boost x86 32 || goto fail
 
@@ -70,11 +71,19 @@ if not exist "%R%\src\librime\plugins\lua" mklink /j "%R%\src\librime\plugins\lu
 if not exist "%R%\src\librime\plugins\octagram" mklink /j "%R%\src\librime\plugins\octagram" "%R%\src\librime-octagram" >nul || goto fail
 
 echo [setup] == ggml
-if not exist "%R%\ggml-install\lib\ggml-cpu.lib" call :ggml || goto fail
-if not exist "%R%\ggml-install\lib\ggml-cpu.lib" goto fail
+if not exist "%R%\ggml-install\bin\ggml.dll" call :ggml || goto fail
+if not exist "%R%\ggml-install\bin\ggml.dll" goto fail
 
 echo [setup] == build
 call "%~dp0build.bat" || goto fail
+if "%NOVA_SKIP_NSIS%"=="1" goto skip_nsis
+echo [setup] == check NSIS (makensis.exe)
+if not exist "%ProgramFiles(x86)%\NSIS\makensis.exe" if not exist "%ProgramFiles%\NSIS\makensis.exe" if not exist "%R%\tools\nsis\makensis.exe" (
+  where makensis.exe >nul 2>&1 || (
+    where winget >nul 2>&1 && winget install --id NSIS.NSIS -e --silent --accept-package-agreements --accept-source-agreements
+  )
+)
+:skip_nsis
 echo [setup] SETUP_OK
 exit /b 0
 
@@ -84,10 +93,15 @@ exit /b 1
 
 rem ---------------------------------------------------------------------------
 :find_vs
-set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
-if not exist "%VSWHERE%" (echo [setup] Visual Studio not found. & exit /b 1)
-for /f "usebackq delims=" %%i in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+set "VSWHERE_DIR=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
+if not exist "%VSWHERE_DIR%\vswhere.exe" (echo [setup] Visual Studio not found. & exit /b 1)
+set "VSDIR="
+pushd "%VSWHERE_DIR%" || exit /b 1
+for /f "usebackq delims=" %%i in (`vswhere.exe -version "[17.0,18.0)" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+if not defined VSDIR for /f "usebackq delims=" %%i in (`vswhere.exe -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+popd
 if not defined VSDIR (echo [setup] VS C++ tools not found. & exit /b 1)
+echo [setup] VSDIR=%VSDIR%
 set "VCVARS=%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat"
 set "CMAKEBIN=%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"
 set "NINJABIN=%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
@@ -122,12 +136,23 @@ rem :boost <vcvars arch> <address-model>   log in %NOVA_ROOT%\boost-<arch>.log
 set "BLIB=%BOOST_ROOT%\stage\lib\libboost_wserialization-vc143-mt-s-x%~2-1_84.lib"
 if exist "%BLIB%" exit /b 0
 setlocal
-call "%VCVARS%" %~1 >nul || exit /b 1
+call "%VCVARS%" %~1 > "%R%\vcvars-%~1.log" 2>&1 || (type "%R%\vcvars-%~1.log" & echo [setup] vcvarsall %~1 failed & exit /b 1)
 cd /d "%BOOST_ROOT%"
-if not exist b2.exe call bootstrap.bat >nul || exit /b 1
+if not exist b2.exe (
+  call bootstrap.bat msvc > "%R%\boost-bootstrap.log" 2>&1 || (
+    echo [setup] boost bootstrap.bat msvc failed
+    type "%R%\boost-bootstrap.log"
+    if exist bootstrap.log type bootstrap.log
+    exit /b 1
+  )
+)
 b2 --user-config="%R%\tools\user-config.jam" -j8 --with-filesystem --with-json --with-locale --with-regex --with-serialization --with-system --with-thread define=BOOST_USE_WINAPI_VERSION=0x0603 toolset=%BJAM_TOOLSET% link=static runtime-link=static --build-type=complete architecture=x86 address-model=%~2 stage > "%R%\boost-%~1.log" 2>&1
 endlocal
-if not exist "%BLIB%" (echo [setup] boost %~1 build failed, see %R%\boost-%~1.log & exit /b 1)
+if not exist "%BLIB%" (
+  echo [setup] boost %~1 build failed, see %R%\boost-%~1.log
+  powershell -NoProfile -Command "if (Test-Path '%R%\boost-%~1.log') { Get-Content '%R%\boost-%~1.log' -Tail 80 }"
+  exit /b 1
+)
 exit /b 0
 
 rem :ggml   a subroutine because %PATH% inside a ( ) block expands before vcvarsall runs
@@ -135,8 +160,12 @@ rem :ggml   a subroutine because %PATH% inside a ( ) block expands before vcvars
 setlocal
 call "%VCVARS%" x64 >nul || exit /b 1
 set "PATH=%CMAKEBIN%;%NINJABIN%;%PATH%"
-rem GGML_LLAMAFILE: ~12%% faster GPT-2 on x86. GGML_CPU_REPACK has no Q8_0 layout on x86; tree_lm.h uses it on ARM only.
-cmake -S "%R%\src\ggml" -B "%R%\src\ggml\build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=OFF -DGGML_BACKEND_DL=OFF -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_AVX=ON -DGGML_AVX512=OFF -DGGML_OPENMP=OFF -DGGML_CPU_REPACK=ON -DGGML_LLAMAFILE=ON -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=%R:\=/%/ggml-install" > "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
+rem Build ggml with dynamic CPU backend variants (GGML_BACKEND_DL=ON + GGML_CPU_ALL_VARIANTS=ON)
+rem so non-AVX2 CPUs fall back cleanly to ggml-cpu-x64/sse42 instead of crashing with 0xC000001D,
+rem while modern CPUs still pick Haswell/AlderLake/SkylakeX at runtime. All DLLs link /MT (no VC++ redist).
+if exist "%R%\src\ggml\build" rmdir /s /q "%R%\src\ggml\build"
+if exist "%R%\ggml-install" rmdir /s /q "%R%\ggml-install"
+cmake -S "%R%\src\ggml" -B "%R%\src\ggml\build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CPU_REPACK=ON -DGGML_LLAMAFILE=ON -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=%R:\=/%/ggml-install" > "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
 cmake --build "%R%\src\ggml\build" -j 8 >> "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
 cmake --install "%R%\src\ggml\build" >> "%R%\ggml.log" 2>&1 || exit /b 1
 endlocal

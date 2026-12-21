@@ -1,6 +1,6 @@
 #pragma once
 
-#include <shellscalingapi.h>
+#include <NovaDpiCompat.h>
 #include <unordered_map>
 
 template <typename T>
@@ -53,7 +53,8 @@ class CDialogDpiAware : public CDialogImpl<T> {
   UINT GetWindowDpi() {
     HMONITOR monitor = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
     UINT dpiX = 96, dpiY = 96;
-    if (SUCCEEDED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)) &&
+    if (SUCCEEDED(nova_win::GetDpiForMonitorCompat(monitor, MDT_EFFECTIVE_DPI,
+                                                   &dpiX, &dpiY)) &&
         dpiX != 0) {
       return dpiX;
     }

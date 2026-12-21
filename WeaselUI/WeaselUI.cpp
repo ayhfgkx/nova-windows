@@ -32,6 +32,9 @@ class UIImpl {
   }
   void ShowWithTimeout(size_t millisec) { panel.ShowWithTimeout(millisec); }
   bool IsCountingDown() const { return panel.IsCountingDown(); }
+  void PostServerSnapshot(ServerUiSnapshot snapshot) {
+    panel.PostServerSnapshot(std::move(snapshot));
+  }
 };
 // ----------------------------------------------------------------------------
 BOOL UI::IsCountingDown() const {
@@ -48,7 +51,9 @@ BOOL UI::IsShown() const {
   return pimpl_ && pimpl_->IsShown();
 }
 void UI::UpdateInputPosition(RECT const& rc) {
-  if (pimpl_ && pimpl_->panel.IsWindow()) {
+  input_pos_ = rc;
+  has_input_pos_ = true;
+  if (pimpl_) {
     pimpl_->panel.MoveTo(rc);
   }
 }
@@ -67,6 +72,11 @@ void UI::Update(const Context& ctx, const Status& status) {
     }
   }
   Refresh();
+}
+void UI::PostServerSnapshot(ServerUiSnapshot snapshot) {
+  if (pimpl_) {
+    pimpl_->PostServerSnapshot(std::move(snapshot));
+  }
 }
 void UI::Refresh() {
   if (pimpl_) {
@@ -93,6 +103,7 @@ void UI::Hide() {
   }
 }
 void UI::Destroy(bool full) {
+  has_input_pos_ = false;
   if (pimpl_) {
     if (pimpl_->panel.IsWindow())
       pimpl_->panel.DestroyWindow();
@@ -104,15 +115,20 @@ void UI::Destroy(bool full) {
   }
 }
 bool UI::Create(HWND parent, bool preview_mode) {
+  bool ok = false;
   if (pimpl_) {
     pimpl_->panel.SetPreviewMode(preview_mode);
-    pimpl_->panel.Create(parent, preview_mode);
-    return true;
+    ok = !!pimpl_->panel.Create(parent, preview_mode);
+  } else {
+    pimpl_ = std::make_unique<UIImpl>(*this);
+    if (!pimpl_)
+      return false;
+    ok = !!pimpl_->panel.Create(parent, preview_mode);
   }
-  pimpl_ = std::make_unique<UIImpl>(*this);
-  if (!pimpl_)
-    return false;
-  return pimpl_->panel.Create(parent, preview_mode);
+  if (ok && has_input_pos_ && !preview_mode) {
+    pimpl_->panel.MoveTo(input_pos_);
+  }
+  return ok;
 }
 bool UI::GetIsReposition() {
   return pimpl_ && pimpl_->panel.GetIsReposition();

@@ -55,7 +55,10 @@ int main(int argc, char** argv) {
       errors.push_back(u8"没有 manifest.yaml");
     } else {
       const std::string folder = np::u8name(p);
-      np::Check check(f.files, *f.manifest, &folder, syllables ? &*syllables : nullptr, base ? &*base : nullptr);
+      np::Check check(f.files, *f.manifest, &folder,
+                      syllables ? &*syllables : nullptr,
+                      base ? &*base : nullptr,
+                      np::resolve_nova_version(np::kRawNovaVersion), &f.hashes);
       errors.insert(errors.end(), check.errors.begin(), check.errors.end());
       warnings = check.warnings;
       if (check.manifest.has("id"))

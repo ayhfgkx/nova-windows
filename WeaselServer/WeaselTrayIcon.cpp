@@ -11,7 +11,8 @@ static UINT mode_icon[] = {IDI_ZH, IDI_ZH, IDI_EN, IDI_RELOAD, IDI_FULL_SHAPE};
 static const WCHAR* mode_label[] = {NULL, /*L"中文"*/ NULL, /*L"西文"*/ NULL,
                                     L"Under maintenance", NULL};
 // Nova shows 中/英/全 on the tray icon instead of a tip next to the caret.
-static const WCHAR* mode_tip[] = {L"", L" · 中文", L" · 英文", L"", L" · 中文 · 全角"};
+static const WCHAR* mode_tip[] = {L"", L" · 中文", L" · 英文", L"",
+                                  L" · 中文 · 全角"};
 
 WeaselTrayIcon::WeaselTrayIcon(weasel::UI& ui)
     : m_style(ui.style()),
@@ -44,11 +45,16 @@ BOOL WeaselTrayIcon::Create(HWND hTargetWnd) {
 }
 
 void WeaselTrayIcon::RequestRefresh() {
+  RequestRefresh(m_style, m_status);
+}
+
+void WeaselTrayIcon::RequestRefresh(const weasel::UIStyle& style,
+                                    const weasel::Status& status) {
   std::lock_guard<std::mutex> lock(m_state_mutex);
   if (!m_refresh_enabled) {
     return;
   }
-  m_pending_state = WeaselTrayIconState::From(m_style, m_status);
+  m_pending_state = WeaselTrayIconState::From(style, status);
   if (m_refresh_pending) {
     return;
   }
@@ -69,7 +75,8 @@ void WeaselTrayIcon::ApplyRefresh() {
     m_refresh_pending = false;
     m_refresh_in_progress = true;
   }
-  // Shell_NotifyIcon 同步等托盘宿主（资源管理器，或 MyDockFinder 之类）处理。慢了记一笔（nova-windows#18）。
+  // Shell_NotifyIcon 同步等托盘宿主（资源管理器，或 MyDockFinder
+  // 之类）处理。慢了记一笔（nova-windows#18）。
   const ULONGLONG started = ::GetTickCount64();
   Refresh(state);
   const ULONGLONG took = ::GetTickCount64() - started;
@@ -112,9 +119,7 @@ void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state) {
      empty(for initialize)
   */
   if (mode != m_mode || m_schema_zhung_icon != state.current_zhung_icon ||
-      (m_schema_zhung_icon.empty() && state.current_zhung_icon.empty()) ||
-      m_schema_ascii_icon != state.current_ascii_icon ||
-      (m_schema_ascii_icon.empty() && state.current_ascii_icon.empty())) {
+      m_schema_ascii_icon != state.current_ascii_icon) {
     ShowIcon();
     m_mode = mode;
     m_schema_zhung_icon = state.current_zhung_icon;

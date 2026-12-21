@@ -9,8 +9,7 @@
 
 #include "InstallOptionsDlg.h"
 
-#include <ShellScalingApi.h>
-#pragma comment(lib, "Shcore.lib")
+#include <NovaDpiCompat.h>
 CAppModule _Module;
 
 static int Run(LPTSTR lpCmdLine);
@@ -23,7 +22,7 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
                      int /*nCmdShow*/) {
   HRESULT hRes = ::CoInitialize(NULL);
   ATLASSERT(SUCCEEDED(hRes));
-  SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
+  nova_win::SetProcessDpiAwarenessCompat(PROCESS_PER_MONITOR_DPI_AWARE);
 
   AtlInitCommonControls(
       ICC_BAR_CLASSES);  // add flags to support other controls
@@ -143,8 +142,8 @@ static int CustomInstall(bool installing) {
       ShellExecuteW(NULL, NULL, (dir + L"\\NovaServer.exe").c_str(), L"/q",
                     NULL, SW_SHOWNORMAL);
       Sleep(500);
-      ShellExecuteW(NULL, NULL, (dir + L"\\NovaServer.exe").c_str(), L"",
-                    NULL, SW_SHOWNORMAL);
+      ShellExecuteW(NULL, NULL, (dir + L"\\NovaServer.exe").c_str(), L"", NULL,
+                    SW_SHOWNORMAL);
       Sleep(500);
       ShellExecuteW(NULL, NULL, (dir + L"\\WeaselDeployer.exe").c_str(),
                     L"/deploy", NULL, SW_HIDE);
@@ -206,19 +205,19 @@ static int Run(LPTSTR lpCmdLine) {
   }
 
   if (auto res = GetParamByPrefix(lpCmdLine, L"/userdir:")) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Nova",
-                          L"RimeUserDir", res, REG_SZ);
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Nova", L"RimeUserDir",
+                          res, REG_SZ);
   }
 
   if (!wcscmp(L"/ls", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Nova",
-                          L"Language", L"chs", REG_SZ);
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Nova", L"Language",
+                          L"chs", REG_SZ);
   } else if (!wcscmp(L"/lt", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Nova",
-                          L"Language", L"cht", REG_SZ);
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Nova", L"Language",
+                          L"cht", REG_SZ);
   } else if (!wcscmp(L"/le", lpCmdLine)) {
-    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Nova",
-                          L"Language", L"eng", REG_SZ);
+    return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Nova", L"Language",
+                          L"eng", REG_SZ);
   }
 
   if (!wcscmp(L"/eu", lpCmdLine)) {

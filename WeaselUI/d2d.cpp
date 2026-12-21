@@ -1,16 +1,22 @@
 #include "d2d.h"
 #include <Dwmapi.h>
-#include <ShellScalingApi.h>
+#include <NovaDpiCompat.h>
 #include <VersionHelpers.hpp>
 #include <wincodec.h>
 #include <algorithm>
+#include <atomic>
 #include <regex>
 #include <NovaDiagLog.h>
+#include <NovaLoaderLock.h>
 
 #pragma comment(lib, "dxguid.lib")
 
 namespace weasel {
 namespace {
+std::atomic<bool> g_processTerminating{false};
+// Raw TLS head has no destructor: thread/DLL detach must not release DXGI.
+thread_local D2D* deferredD2D = nullptr;
+
 UINT GetDpiForWindowCompat(HWND hwnd) {
   if (!hwnd)
     return 0;
@@ -19,20 +25,84 @@ UINT GetDpiForWindowCompat(HWND hwnd) {
       GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
   return pGetDpiForWindow ? pGetDpiForWindow(hwnd) : 0;
 }
+
+// Delay-loaded graphics DLLs must be probed before calling into them; if a
+// stripped Windows image is missing any of these, return cleanly instead of
+// letting the MSVC delay-load helper raise an unhandled SEH exception.
+bool ProbeGraphicsDlls(const char** missing_name) {
+  static const struct {
+    const wchar_t* wide;
+    const char* ascii;
+  } kRequired[] = {
+      {L"d3d11.dll", "d3d11.dll"},
+      {L"dxgi.dll", "dxgi.dll"},
+      {L"d2d1.dll", "d2d1.dll"},
+      {L"dcomp.dll", "dcomp.dll"},
+      {L"dwrite.dll", "dwrite.dll"},
+  };
+  for (const auto& dll : kRequired) {
+    HMODULE h = ::GetModuleHandleW(dll.wide);
+    if (!h)
+      h = ::LoadLibraryW(dll.wide);
+    if (!h) {
+      if (missing_name)
+        *missing_name = dll.ascii;
+      return false;
+    }
+  }
+  return true;
+}
 }  // namespace
+
+bool IsLoaderLockHeld() {
+  return nova_win::IsLoaderLockHeld();
+}
 
 // DeviceResources implementation moved from cpp to header; provide definitions
 // here
+void MarkProcessTerminating() {
+  DeviceResources::MarkProcessTerminating();
+}
+
 DeviceResources& DeviceResources::Get() {
-  static DeviceResources instance;
-  return instance;
+  // CRT static destruction runs under the loader lock. Explicit Reset() owns
+  // normal cleanup; let the OS reclaim any resources left at process exit.
+  static DeviceResources* const instance = new DeviceResources();
+  return *instance;
+}
+
+void DeviceResources::MarkProcessTerminating() {
+  g_processTerminating.store(true, std::memory_order_relaxed);
+}
+
+bool DeviceResources::IsProcessTerminating() {
+  return g_processTerminating.load(std::memory_order_relaxed);
 }
 
 DeviceResources::DeviceResources() : initialized(false) {}
 
+DeviceResources::~DeviceResources() {
+  // ~DeviceResources 仅在 DLL 卸载（Loader Lock 内）执行；常规会话释放已由
+  // WeaselTSF::Deactivate() -> DestroyAll() -> Reset() 在锁外完成。
+  // 此处绝不能调用 D3D11/DXGI/DComp/DWrite/WIC 的 Release()，否则会触发
+  // rime/weasel#1972 退出死锁或野指针崩溃。
+  DetachAllWithoutRelease(direct3dDevice, dxgiDevice, dxFactory, d2Factory,
+                          d2Device, dcompDevice, m_pWriteFactory, wicFactory);
+  initialized = false;
+}
+
 HRESULT DeviceResources::EnsureInitialized() {
+  if (IsLoaderLockHeld())
+    return E_UNEXPECTED;
   if (initialized)
     return S_OK;
+  const char* missing_dll = nullptr;
+  if (!ProbeGraphicsDlls(&missing_dll)) {
+    nova_diag::LogIfChanged(
+        "d2d.MissingDll",
+        nova_diag::Format("missing %s", missing_dll ? missing_dll : "unknown"));
+    return HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND);
+  }
   HRESULT hr = S_OK;
   // Prefer WARP to avoid loading the host process's hardware graphics driver.
   static const D3D_FEATURE_LEVEL featureLevels[] = {
@@ -63,41 +133,90 @@ HRESULT DeviceResources::EnsureInitialized() {
     }
   }
   hr = direct3dDevice.As(&dxgiDevice);
-  if (FAILED(hr))
+  if (FAILED(hr)) {
+    nova_diag::LogIfChanged("d2d.QueryDXGIDevice",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return hr;
+  }
   hr = CreateDXGIFactory2(
       0, __uuidof(dxFactory.Get()),
       reinterpret_cast<void**>(dxFactory.ReleaseAndGetAddressOf()));
-  if (FAILED(hr))
+  if (FAILED(hr)) {
+    nova_diag::LogIfChanged("d2d.CreateDXGIFactory2",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return hr;
-  D2D1_FACTORY_OPTIONS const options = {D2D1_DEBUG_LEVEL_INFORMATION};
+  }
+  D2D1_FACTORY_OPTIONS options = {
+#ifdef _DEBUG
+      D2D1_DEBUG_LEVEL_INFORMATION
+#else
+      D2D1_DEBUG_LEVEL_NONE
+#endif
+  };
   hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, options,
                          d2Factory.ReleaseAndGetAddressOf());
-  if (FAILED(hr))
+#ifdef _DEBUG
+  if (FAILED(hr)) {
+    options.debugLevel = D2D1_DEBUG_LEVEL_NONE;
+    hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, options,
+                           d2Factory.ReleaseAndGetAddressOf());
+  }
+#endif
+  if (FAILED(hr)) {
+    nova_diag::LogIfChanged("d2d.D2D1CreateFactory",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return hr;
+  }
   hr = d2Factory->CreateDevice(dxgiDevice.Get(),
                                d2Device.ReleaseAndGetAddressOf());
-  if (FAILED(hr))
+  if (FAILED(hr)) {
+    nova_diag::LogIfChanged("d2d.D2DCreateDevice",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return hr;
+  }
   hr = DCompositionCreateDevice(
       dxgiDevice.Get(), __uuidof(dcompDevice.Get()),
       reinterpret_cast<void**>(dcompDevice.ReleaseAndGetAddressOf()));
-  if (FAILED(hr))
+  if (FAILED(hr)) {
+    nova_diag::LogIfChanged("d2d.DCompositionCreateDevice",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return hr;
+  }
   hr = DWriteCreateFactory(
       DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory2),
       reinterpret_cast<IUnknown**>(m_pWriteFactory.ReleaseAndGetAddressOf()));
-  if (FAILED(hr))
-    return hr;
-  hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                        IID_PPV_ARGS(wicFactory.ReleaseAndGetAddressOf()));
-  if (FAILED(hr))
-    return hr;
+  if (FAILED(hr)) {
+    // FontCache 服务停用或跨进程通道异常时，SHARED 工厂会失败；回退到进程内
+    // ISOLATED 工厂。
+    nova_diag::LogIfChanged(
+        "d2d.DWriteCreateFactory.SHARED",
+        nova_diag::Format("failed hr=0x%08lX, retrying isolated", hr));
+    hr = DWriteCreateFactory(
+        DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory2),
+        reinterpret_cast<IUnknown**>(m_pWriteFactory.ReleaseAndGetAddressOf()));
+    if (FAILED(hr)) {
+      nova_diag::LogIfChanged("d2d.DWriteCreateFactory.ISOLATED",
+                              nova_diag::Format("failed hr=0x%08lX", hr));
+      return hr;
+    }
+  }
+  // WIC 仅用于加载自定义皮肤图标（LoadIconToD2DBitmap
+  // 已判空），失败不应阻断整个候选框渲染。
+  HRESULT wic_hr =
+      CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                       IID_PPV_ARGS(wicFactory.ReleaseAndGetAddressOf()));
+  if (FAILED(wic_hr)) {
+    wicFactory.Reset();
+    nova_diag::LogIfChanged("d2d.WICImagingFactory",
+                            nova_diag::Format("non-fatal hr=0x%08lX", wic_hr));
+  }
   initialized = true;
   return S_OK;
 }
 
 void DeviceResources::Reset() {
+  if (IsLoaderLockHeld())
+    return;
   // release shared device resources so they can be recreated
   SafeReleaseAll(direct3dDevice, dxgiDevice, dxFactory, d2Factory, d2Device,
                  dcompDevice, m_pWriteFactory, wicFactory);
@@ -132,14 +251,35 @@ void D2D::ReleaseWindowResources() {
 
 D2D::D2D(UIStyle& style)
     : m_style(style), m_hWnd(nullptr), m_dpiX(96.0f), m_dpiY(96.0f) {
+  ReleaseDeferred();
   // Prepare shared device resources early so formats can be built before window
   DeviceResources::Get().EnsureInitialized();
   // initialize dpi scales even without window (defaults to 96 DPI)
   InitDpiInfo();
 }
 
+void D2D::DeferRelease(std::shared_ptr<D2D> d2d) {
+  if (!d2d)
+    return;
+  auto* object = d2d.get();
+  object->m_nextDeferred = deferredD2D;
+  object->m_deferredOwner = std::move(d2d);
+  deferredD2D = object;
+}
+
+void D2D::ReleaseDeferred() {
+  if (IsLoaderLockHeld())
+    return;
+  while (deferredD2D) {
+    auto* object = deferredD2D;
+    deferredD2D = object->m_nextDeferred;
+    object->m_nextDeferred = nullptr;
+    auto owner = std::move(object->m_deferredOwner);
+  }
+}
+
 void D2D::AttachWindow(HWND hwnd) {
-  if (m_hWnd == hwnd && swapChain) {
+  if (m_hWnd == hwnd && IsReady()) {
     // Keep DPI scale in sync when window stays the same but monitor DPI
     // changes.
     InitDpiInfo();
@@ -151,14 +291,33 @@ void D2D::AttachWindow(HWND hwnd) {
 }
 
 D2D::~D2D() {
+  if (DeviceResources::IsProcessTerminating() || IsLoaderLockHeld()) {
+    for (auto& kv : textFormatCache) {
+      DetachWithoutRelease(kv.second.format);
+    }
+    textFormatCache.clear();
+    DetachAllWithoutRelease(direct3dDevice, dxgiDevice, dxFactory, swapChain,
+                            d2Factory, d2Device, dc, surface, bitmap,
+                            dcompDevice, target, visual, pPreeditFormat,
+                            pLabelFormat, pTextFormat, pCommentFormat,
+                            m_pWriteFactory, m_pBrush, cachedIconBitmap);
+    return;
+  }
   SafeReleaseAll(direct3dDevice, dxgiDevice, dxFactory, swapChain, d2Factory,
                  d2Device, dc, surface, bitmap, dcompDevice, target, visual,
                  pPreeditFormat, pLabelFormat, pTextFormat, pCommentFormat,
-                 m_pWriteFactory, m_pBrush);
+                 m_pWriteFactory, m_pBrush, cachedIconBitmap);
   textFormatCache.clear();
 }
 
 void D2D::InitDirect2D() {
+  if (IsLoaderLockHeld())
+    return;
+  const HWND hwnd = m_hWnd;
+  ReleaseWindowResources();
+  m_hWnd = hwnd;
+  dc.Reset();
+  m_pBrush.Reset();
   // clear device-dependent caches before reinitializing
   ClearDeviceDependentCaches();
   cachedIcon = nullptr;
@@ -169,7 +328,8 @@ void D2D::InitDirect2D() {
   HRESULT hr = DeviceResources::Get().EnsureInitialized();
   if (FAILED(hr)) {
     DEBUG << "EnsureInitialized failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.EnsureInitialized", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.EnsureInitialized",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
 
@@ -184,8 +344,14 @@ void D2D::InitDirect2D() {
 
   // Create the Direct2D device context for this window (renders to
   // window-specific target)
-  HR(d2Device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
-                                   dc.ReleaseAndGetAddressOf()));
+  hr = d2Device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+                                     dc.ReleaseAndGetAddressOf());
+  if (FAILED(hr)) {
+    DEBUG << "CreateDeviceContext failed: " << HRESULTToString(hr);
+    nova_diag::LogIfChanged("d2d.CreateDeviceContext",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
+    return;
+  }
   dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
   dc->SetTextAntialiasMode((D2D1_TEXT_ANTIALIAS_MODE)m_style.antialias_mode);
 
@@ -210,7 +376,8 @@ void D2D::InitDirect2D() {
       swapChain.ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     DEBUG << "CreateSwapChainForComposition failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.CreateSwapChainForComposition", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.CreateSwapChainForComposition",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
 
@@ -220,7 +387,8 @@ void D2D::InitDirect2D() {
       reinterpret_cast<void**>(surface.ReleaseAndGetAddressOf()));
   if (FAILED(hr)) {
     DEBUG << "GetBuffer failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.GetBuffer", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.GetBuffer",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   // Create a Direct2D bitmap that points to the swap chain surface
@@ -233,7 +401,8 @@ void D2D::InitDirect2D() {
                                        bitmap.ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     DEBUG << "CreateBitmapFromDxgiSurface failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.CreateBitmapFromDxgiSurface", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.CreateBitmapFromDxgiSurface",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   // Point the device context to the bitmap for rendering
@@ -245,31 +414,36 @@ void D2D::InitDirect2D() {
                                         target.ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     DEBUG << "CreateTargetForHwnd failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.CreateTargetForHwnd", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.CreateTargetForHwnd",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   hr = dcompDevice->CreateVisual(visual.ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     DEBUG << "CreateVisual failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.CreateVisual", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.CreateVisual",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   hr = visual->SetContent(swapChain.Get());
   if (FAILED(hr)) {
     DEBUG << "SetContent failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.SetContent", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.SetContent",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   hr = target->SetRoot(visual.Get());
   if (FAILED(hr)) {
     DEBUG << "SetRoot failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.SetRoot", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.SetRoot",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   hr = dcompDevice->Commit();
   if (FAILED(hr)) {
     DEBUG << "Commit failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.Commit", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.Commit",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
   // create or reuse brush from cache
@@ -277,23 +451,31 @@ void D2D::InitDirect2D() {
   hr = dc->CreateSolidColorBrush(brushColor, m_pBrush.ReleaseAndGetAddressOf());
   if (FAILED(hr)) {
     DEBUG << "CreateSolidColorBrush failed: " << HRESULTToString(hr);
-    nova_diag::LogIfChanged("d2d.CreateSolidColorBrush", nova_diag::Format("failed hr=0x%08lX", hr));
+    nova_diag::LogIfChanged("d2d.CreateSolidColorBrush",
+                            nova_diag::Format("failed hr=0x%08lX", hr));
     return;
   }
-  nova_diag::LogIfChanged("d2d.InitDirect2D", "ok",
-                          nova_diag::Format("hwnd=0x%p size=%ux%u", m_hWnd,
-                                            description.Width,
-                                            description.Height));
+  nova_diag::LogIfChanged(
+      "d2d.InitDirect2D", "ok",
+      nova_diag::Format("hwnd=0x%p size=%ux%u", m_hWnd, description.Width,
+                        description.Height));
 }
 
-void D2D::OnResize(UINT width, UINT height) {
-  if (width == 0 || height == 0)
-    return;
-  if (!dc || !swapChain || !visual || !target || !dcompDevice) {
+bool D2D::OnResize(UINT width, UINT height) {
+  if (width == 0 || height == 0 || IsLoaderLockHeld())
+    return false;
+  if (!IsReady()) {
     InitDirect2D();
-    if (!dc || !swapChain || !visual || !target || !dcompDevice)
-      return;
+    return IsReady();
   }
+  auto recover = [this](HRESULT result, const char* operation) {
+    DEBUG << operation << " failed: " << HRESULTToString(result);
+    nova_diag::LogIfChanged(
+        "d2d.OnResize",
+        nova_diag::Format("%s failed hr=0x%08lX", operation, result));
+    InitDirect2D();
+    return IsReady();
+  };
   // Release Direct2D resources
   dc->SetTarget(nullptr);
   bitmap.Reset();
@@ -303,31 +485,41 @@ void D2D::OnResize(UINT width, UINT height) {
       swapChain->ResizeBuffers(2, width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
   if (hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_REMOVED) {
     DEBUG << "Device lost during ResizeBuffers: " << HRESULTToString(hr);
-    // attempt device recovery
     DeviceResources::Get().Reset();
-    // per-window resources will be recreated by re-initializing
-    InitDirect2D();
-    return;
+    return recover(hr, "ResizeBuffers");
   }
-  HR(hr);
+  // Never throw ComException out of TSF callbacks (#1883).
+  if (FAILED(hr))
+    return recover(hr, "ResizeBuffers");
   // Retrieve the new swap chain's back buffer
-  HR(swapChain->GetBuffer(
+  hr = swapChain->GetBuffer(
       0, __uuidof(surface.Get()),
-      reinterpret_cast<void**>(surface.ReleaseAndGetAddressOf())));
+      reinterpret_cast<void**>(surface.ReleaseAndGetAddressOf()));
+  if (FAILED(hr))
+    return recover(hr, "GetBuffer");
   // Create a new Direct2D bitmap pointing to the new swap chain surface
   D2D1_BITMAP_PROPERTIES1 properties = {};
   properties.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
   properties.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
   properties.bitmapOptions =
       D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
-  HR(dc->CreateBitmapFromDxgiSurface(surface.Get(), properties,
-                                     bitmap.ReleaseAndGetAddressOf()));
+  hr = dc->CreateBitmapFromDxgiSurface(surface.Get(), properties,
+                                       bitmap.ReleaseAndGetAddressOf());
+  if (FAILED(hr))
+    return recover(hr, "CreateBitmapFromDxgiSurface");
   // Point the device context to the new bitmap for rendering
   dc->SetTarget(bitmap.Get());
   // Update DirectComposition target and visual
-  HR(visual->SetContent(swapChain.Get()));
-  HR(target->SetRoot(visual.Get()));
-  HR(dcompDevice->Commit());
+  hr = visual->SetContent(swapChain.Get());
+  if (FAILED(hr))
+    return recover(hr, "SetContent");
+  hr = target->SetRoot(visual.Get());
+  if (FAILED(hr))
+    return recover(hr, "SetRoot");
+  hr = dcompDevice->Commit();
+  if (FAILED(hr))
+    return recover(hr, "Commit");
+  return true;
 }
 
 std::vector<std::wstring> ws_split(const std::wstring& in,
@@ -523,7 +715,7 @@ void D2D::InitDpiInfo() {
     } else if (IsWindows8Point1OrGreater()) {
       HMONITOR const mon = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
       UINT x = 0, y = 0;
-      HR(GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &x, &y));
+      HR(nova_win::GetDpiForMonitorCompat(mon, MDT_EFFECTIVE_DPI, &x, &y));
       m_dpiX = static_cast<float>(x);
       m_dpiY = static_cast<float>(y);
       if (m_dpiY == 0)
@@ -534,6 +726,32 @@ void D2D::InitDpiInfo() {
   } else {
     m_dpiY = m_dpiX = 96.0f;
   }
+  m_dpiScaleFontPoint = m_dpiY / 72.0f;
+  m_dpiScaleLayout = m_dpiY / 96.0;
+  if (m_dpiScaleFontPoint != oldDpiScaleFontPoint ||
+      m_dpiScaleLayout != oldDpiScaleLayout) {
+    std::lock_guard<std::mutex> lk(cacheMutex);
+    textFormatCache.clear();
+    textFormatCacheClock = 0;
+    pPreeditFormat.Reset();
+    pTextFormat.Reset();
+    pLabelFormat.Reset();
+    pCommentFormat.Reset();
+  }
+}
+
+void D2D::UpdateDpiForMonitor(HMONITOR mon) {
+  if (!mon || !IsWindows8Point1OrGreater())
+    return;
+  UINT x = 0, y = 0;
+  if (FAILED(nova_win::GetDpiForMonitorCompat(mon, MDT_EFFECTIVE_DPI, &x,
+                                              &y)) ||
+      y == 0)
+    return;
+  const auto oldDpiScaleFontPoint = m_dpiScaleFontPoint;
+  const auto oldDpiScaleLayout = m_dpiScaleLayout;
+  m_dpiX = static_cast<float>(x);
+  m_dpiY = static_cast<float>(y);
   m_dpiScaleFontPoint = m_dpiY / 72.0f;
   m_dpiScaleLayout = m_dpiY / 96.0;
   if (m_dpiScaleFontPoint != oldDpiScaleFontPoint ||
@@ -961,7 +1179,8 @@ HRESULT D2D::FillGeometry(const CRect& rect,
     hr = dc->CreateCompatibleRenderTarget(&bitmapRenderTarget);
     if (FAILED(hr)) {
       DEBUG << "CreateCompatibleRenderTarget failed: " << HRESULTToString(hr);
-      nova_diag::LogIfChanged("d2d.CreateCompatibleRenderTarget", nova_diag::Format("failed hr=0x%08lX", hr));
+      nova_diag::LogIfChanged("d2d.CreateCompatibleRenderTarget",
+                              nova_diag::Format("failed hr=0x%08lX", hr));
       return hr;
     }
     bitmapRenderTarget->BeginDraw();
@@ -973,7 +1192,8 @@ HRESULT D2D::FillGeometry(const CRect& rect,
     hr = bitmapRenderTarget->GetBitmap(&bitmap);
     if (FAILED(hr)) {
       DEBUG << "GetBitmap failed: " << HRESULTToString(hr);
-      nova_diag::LogIfChanged("d2d.GetBitmap", nova_diag::Format("failed hr=0x%08lX", hr));
+      nova_diag::LogIfChanged("d2d.GetBitmap",
+                              nova_diag::Format("failed hr=0x%08lX", hr));
       return hr;
     }
     //// Create a Gaussian blur effect
@@ -992,7 +1212,8 @@ HRESULT D2D::FillGeometry(const CRect& rect,
     hr = CreateRoundedRectanglePath(rect, radius, roundInfo, pGeometry);
     if (FAILED(hr)) {
       DEBUG << "CreateRoundedRectanglePath failed: " << HRESULTToString(hr);
-      nova_diag::LogIfChanged("d2d.CreateRoundedRectanglePath", nova_diag::Format("failed hr=0x%08lX", hr));
+      nova_diag::LogIfChanged("d2d.CreateRoundedRectanglePath",
+                              nova_diag::Format("failed hr=0x%08lX", hr));
       return hr;
     }
     dc->FillGeometry(pGeometry.Get(), m_pBrush.Get());

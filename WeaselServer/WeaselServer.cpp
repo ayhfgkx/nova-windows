@@ -11,11 +11,10 @@
 #include <WeaselUtility.h>
 #include <winsparkle.h>
 #include <functional>
-#include <ShellScalingApi.h>
+#include <NovaDpiCompat.h>
 #include <WinUser.h>
 #include <memory>
 #include <atlstr.h>
-#pragma comment(lib, "Shcore.lib")
 CAppModule _Module;
 
 int WINAPI _tWinMain(HINSTANCE hInstance,
@@ -34,7 +33,13 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
     MessageBoxExW(NULL, info, cap, MB_ICONERROR, langId);
     return 0;
   }
-  SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE);
+  {
+    using SetDpiCtxFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
+    auto setDpiCtx = reinterpret_cast<SetDpiCtxFn>(::GetProcAddress(
+        ::GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
+    if (!setDpiCtx || !setDpiCtx(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+      nova_win::SetProcessDpiAwarenessCompat(PROCESS_PER_MONITOR_DPI_AWARE);
+  }
 
   // 防止服务进程开启输入法
   ImmDisableIME(-1);

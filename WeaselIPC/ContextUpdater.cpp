@@ -59,9 +59,13 @@ void ContextUpdater::Store(Deserializer::KeyType const& k,
     } else if (k[2] == L"qp_map") {
       nova.qp_map = v;
       nova.has_map = true;
+    } else if (k[2] == L"pending_prefix") {
+      nova.pending_prefix = v;
     } else if (k[2] == L"qp_caret") {
       nova.qp_caret = v;
       nova.has_caret = true;
+    } else if (k[2] == L"idle_ms") {
+      nova.idle_ms = _wtoi(v.c_str());
     }
     return;
   }
@@ -99,10 +103,10 @@ void ContextUpdater::_StoreText(Text& target,
 void ContextUpdater::_StoreCand(Deserializer::KeyType k,
                                 std::wstring const& value) {
   CandidateInfo& cinfo = m_pTarget->p_context->cinfo;
-  std::wstringstream ss(value);
-  boost::archive::text_wiarchive ia(ss);
-
-  TryDeserialize(ia, cinfo);
+  if (!nova_wire::DecodeCandidateInfo(value, cinfo)) {
+    nova_diag::LogIfChanged("ipc.deser", "cand_decode_failed");
+    return;
+  }
 
   for (auto& cand : cinfo.candies)
     cand.str = unescape_string(cand.str);
