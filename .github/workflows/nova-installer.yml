@@ -3,8 +3,6 @@ name: Nova mainline locator installer
 on:
   push:
     branches:
-      - feat/letter-jump-upstream
-      - feat/input-mode-tip-p1-ci
       - nova
 
 permissions:
@@ -12,7 +10,7 @@ permissions:
 
 env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
-  NOVA_PLUGINS_COMMIT: 287b013834b9465f097fd629839cf65af4f0bbb6
+  NOVA_PLUGINS_COMMIT: d1cdd81a1a89ebc13824e0681b4909d6c5af44b8
 
 concurrency:
   group: nova-installer-${{ github.ref }}
