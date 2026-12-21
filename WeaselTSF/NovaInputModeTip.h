@@ -368,25 +368,35 @@ class Tip {
     automation.Attach(automation_raw);
     CComPtr<IUIAutomationElement> element;
     if (FAILED(automation->ElementFromHandle(hwnd, &element)) || !element) return false;
-    BOOL has_focus = FALSE, keyboard_focusable = FALSE, read_only = FALSE;
+    BOOL has_focus = FALSE, keyboard_focusable = FALSE;
     int control_type = 0;
     if (FAILED(element->get_CurrentHasKeyboardFocus(&has_focus)) ||
         FAILED(element->get_CurrentIsKeyboardFocusable(&keyboard_focusable)) ||
-        FAILED(element->get_CurrentIsReadOnly(&read_only)) ||
         FAILED(element->get_CurrentControlType(&control_type)))
       return false;
     if (known) *known = true;
-    if (!has_focus || !keyboard_focusable || read_only) return false;
+    if (!has_focus || !keyboard_focusable) return false;
     const bool text_control = control_type == UIA_EditControlTypeId ||
         control_type == UIA_DocumentControlTypeId ||
         control_type == UIA_TextControlTypeId;
     if (!text_control) return false;
+    IUIAutomationValuePattern* value_raw = nullptr;
+    const bool has_value = SUCCEEDED(element->GetCurrentPatternAs(
+        UIA_ValuePatternId, __uuidof(IUIAutomationValuePattern),
+        reinterpret_cast<void**>(&value_raw)));
+    bool read_only = false;
+    if (has_value) {
+      CComPtr<IUIAutomationValuePattern> value_pattern;
+      value_pattern.Attach(value_raw);
+      BOOL value_read_only = FALSE;
+      if (FAILED(value_pattern->get_CurrentIsReadOnly(&value_read_only))) return false;
+      read_only = value_read_only != FALSE;
+    }
+    if (read_only) return false;
     CComPtr<IUnknown> text_pattern;
     const bool has_text = SUCCEEDED(element->GetCurrentPattern(UIA_TextPatternId,
                                                               &text_pattern));
     text_pattern.Release();
-    const bool has_value = SUCCEEDED(element->GetCurrentPattern(UIA_ValuePatternId,
-                                                               &text_pattern));
     return has_text || has_value;
   }
 
@@ -665,8 +675,12 @@ class Tip {
     HMONITOR monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
     MONITORINFO info = {sizeof(info)};
     if (!monitor || !GetMonitorInfoW(monitor, &info)) return;
-    x = (std::max)(info.rcWork.left, (std::min)(x, info.rcWork.right - size.cx));
-    y = (std::max)(info.rcWork.top, (std::min)(y, info.rcWork.bottom - size.cy));
+    const int left = static_cast<int>(info.rcWork.left);
+    const int top = static_cast<int>(info.rcWork.top);
+    const int max_x = static_cast<int>(info.rcWork.right - size.cx);
+    const int max_y = static_cast<int>(info.rcWork.bottom - size.cy);
+    x = (std::max)(left, (std::min)(x, max_x));
+    y = (std::max)(top, (std::min)(y, max_y));
   }
 
   void EnsureWindow() {
