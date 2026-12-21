@@ -138,10 +138,10 @@ index 0dee2d5..866fa71 100644
          const Rect share_rect = tier.R(cell_x, distance + s_.AltHeight(), width, s_.ShareHeight());
          AddRun(cell.share, NOVA_FONT_SHARE, NOVA_COLOR_SHARE,
 diff --git a/nova-ui/src/model.cc b/nova-ui/src/model.cc
-index ec82382..fc71e0c 100644
+index ec82382..70f53f6 100644
 --- a/nova-ui/src/model.cc
 +++ b/nova-ui/src/model.cc
-@@ -50,9 +50,15 @@ static std::vector<std::string> Split(const std::string& s, char sep, bool omit_
+@@ -50,9 +50,19 @@ static std::vector<std::string> Split(const std::string& s, char sep, bool omit_
    return parts;
  }
  
@@ -152,13 +152,17 @@ index ec82382..fc71e0c 100644
 +  *aux_storage = "";
 +  if (parts.size() > 1) {
 +    const std::string& last = parts.back();
-+    if (last.size() >= 2 && last.substr(0, 1) == "[" && last.substr(last.size() - 1) == "]") *aux_storage = last;
++    if (!last.empty() && last[0] == '\x1E') {
++      *aux_storage = last.substr(1);
++    } else if (last.size() >= 2 && last.substr(0, 1) == "[" && last.substr(last.size() - 1) == "]") {
++      *aux_storage = last;
++    }
 +  }
 +  choice->aux = nullptr;
    choice->has_share = 0;
    choice->share = 0;
    int share = 0;
-@@ -120,11 +126,12 @@ NovaUITree* nova_ui_tree_parse(const char* tree_text) {
+@@ -120,11 +130,12 @@ NovaUITree* nova_ui_tree_parse(const char* tree_text) {
      b.uncertain = nova::Contains(flags, 'u');
      b.overview = nova::Contains(flags, 'o');
      b.refined = nova::Contains(flags, 'r');
@@ -173,7 +177,7 @@ index ec82382..fc71e0c 100644
      }
      store.page = nova::FindPage(flags);
      int current = 0;
-@@ -136,7 +143,11 @@ NovaUITree* nova_ui_tree_parse(const char* tree_text) {
+@@ -136,7 +147,11 @@ NovaUITree* nova_ui_tree_parse(const char* tree_text) {
    tree->blocks.reserve(tree->stores.size());
    for (BlockStore& s : tree->stores) {
      s.block.word.text = s.word.c_str();
