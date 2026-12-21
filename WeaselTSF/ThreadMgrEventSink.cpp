@@ -43,6 +43,7 @@ STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
         (pCompDocMgr != nullptr && pCompDocMgr != pDocMgrFocus) ||
         (pCompDocMgr == nullptr && pDocMgrFocus != pDocMgrPrevFocus)) {
       _LeaveComposition();
+      _ShowNovaInputModeTip(pDocMgrFocus);
       return S_OK;
     }
   }
@@ -52,6 +53,7 @@ STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
   } else if (_status.composing) {
     _ShowUI();
   }
+  _ShowNovaInputModeTip(pDocMgrFocus);
 
   return S_OK;
 }
