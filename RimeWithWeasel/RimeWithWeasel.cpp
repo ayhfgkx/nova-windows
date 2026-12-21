@@ -21,6 +21,7 @@
 using namespace weasel;
 
 static RimeApi* rime_api;
+static std::string NovaLuaPath(const std::filesystem::path& dir);
 
 // Nova: read the rime properties the Nova candidate panel needs.
 // A property that is missing or does not fit the buffer counts as absent
@@ -72,6 +73,18 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
     nova.idle_ms = _wtoi(idle_str.c_str());
   const char* input = rime_api->get_input(session_id);
   nova.input = input ? string_to_wstring(input, CP_UTF8) : std::wstring();
+  NovaProperty(session_id, "nova_tree_aux_style", 128, nova.tree_aux_style);
+  NovaProperty(session_id, "nova_aux_scheme", 64, nova.aux_scheme);
+  // Use the annotated tree only when it belongs to this input and aux scheme.
+  std::wstring tree_display, tree_display_input, tree_display_scheme;
+  if (NovaProperty(session_id, "nova_tree_display", 32768, tree_display) &&
+      !tree_display.empty() &&
+      NovaProperty(session_id, "nova_tree_display_input", 4096, tree_display_input) &&
+      NovaProperty(session_id, "nova_tree_display_scheme", 64, tree_display_scheme) &&
+      tree_display_input == nova.input && tree_display_scheme == nova.aux_scheme) {
+    nova.tree = tree_display;
+    nova.has_tree = true;
+  }
   nova.on = true;
   return true;
 }
@@ -888,6 +901,13 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
   for (const char* legacy : {"flypy", "mspy", "sogou"})
     rime_api->set_option(session_id, legacy, False);
   rime_api->set_property(session_id, "nova_layout", cur.c_str());
+  const std::string aux_id = wtou8(nova::aux());
+  rime_api->set_property(session_id, "nova_aux_scheme", aux_id.c_str());
+  const auto aux_plugin = nova_plugins::find_usable(
+      WeaselSharedDataPath() / L"plugins", WeaselUserDataPath() / L"plugins",
+      aux_id, "aux");
+  const std::string aux_dir = aux_plugin ? NovaLuaPath(aux_plugin->dir) : "";
+  rime_api->set_property(session_id, "nova_aux_dir", aux_dir.c_str());
   rime_api->set_property(session_id, "nova_layout_type",
                          m_nova_layout_type.c_str());
   rime_api->set_property(session_id, "nova_layout_dir",
@@ -1709,6 +1729,14 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         body.append(L"ctx.nova.input=")
             .append(escape_string(nova.input))
             .append(L"\n");
+        if (!nova.tree_aux_style.empty())
+          body.append(L"ctx.nova.tree_aux_style=")
+              .append(escape_string(nova.tree_aux_style))
+              .append(L"\n");
+        if (!nova.aux_scheme.empty())
+          body.append(L"ctx.nova.aux_scheme=")
+              .append(escape_string(nova.aux_scheme))
+              .append(L"\n");
         if (nova.has_tree)
           body.append(L"ctx.nova.tree=")
               .append(escape_string(nova.tree))

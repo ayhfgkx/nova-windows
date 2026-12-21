@@ -1,0 +1,179 @@
+diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
+--- a/nova-schema/lua/nova_hooks.lua
++++ b/nova-schema/lua/nova_hooks.lua
+@@ -156,6 +156,8 @@
+     nova_idle_state = true,
+     nova_idle_ms = true,
+     nova_plugins_gen = true,
++    nova_aux_scheme = true,
++    nova_aux_dir = true,
+ }
+ 
+ local function unwrap_ctx(c)
+@@ -832,6 +834,94 @@
+     return out
+ end
+ 
++local function single_char(text)
++    local count = 0
++    for _ in utf8.codes(text or "") do
++        count = count + 1
++        if count > 1 then return false end
++    end
++    return count == 1
++end
++
++local function split_codepoints(text)
++    local out = {}
++    for _, cp in utf8.codes(text or "") do out[#out + 1] = utf8.char(cp) end
++    return out
++end
++
++local function format_aux_hint(code, parts, template, pair_sep, group_sep, char, pair_count)
++    template = type(template) == "string" and template ~= "" and template or "[{pairs}]"
++    pair_sep = type(pair_sep) == "string" and pair_sep or ""
++    group_sep = type(group_sep) == "string" and group_sep or " "
++    local codes, pieces = split_codepoints(code), split_codepoints(parts)
++    local limit = math.min(math.max(tonumber(pair_count) or math.max(#codes, #pieces), 1), math.max(#codes, #pieces))
++    local groups = {}
++    for i = 1, limit do
++        local left, right = codes[i] or "", pieces[i] or ""
++        groups[#groups + 1] = left ~= "" and right ~= "" and (left .. pair_sep .. right) or (left .. right)
++    end
++    local shown_code = #codes > 0 and table.concat(codes, "", 1, math.min(limit, #codes)) or ""
++    local shown_parts = #pieces > 0 and table.concat(pieces, "", 1, math.min(limit, #pieces)) or ""
++    local pair_text = shown_parts == "" and shown_code or table.concat(groups, group_sep)
++    local values = { code = shown_code, parts = shown_parts, pairs = pair_text, char = char or "" }
++    for key, value in pairs(values) do
++        template = template:gsub("{" .. key .. "}", function() return value end)
++    end
++    return template
++end
++
++local component_cache = {}
++local function component_reader(scheme)
++    if type(scheme) ~= "string" or scheme == "" then return {} end
++    local dir = active_ctx and active_ctx.get_property and (active_ctx:get_property("nova_aux_dir") or "") or ""
++    local key = scheme .. string.char(0) .. dir
++    if component_cache[key] then return component_cache[key] end
++    local out, f = {}, nil
++    local root = dir:gsub("[/\\]+$", "")
++    if root ~= "" then f = io.open(root .. "/codes.tsv", "rb") end
++    if f then
++        for line in f:lines() do
++            local cols = {}
++            for field in (line .. "\t"):gmatch("([^\t]*)\t") do cols[#cols + 1] = field end
++            if cols[1] and cols[3] and cols[3] ~= "" then
++                local parts = {}
++                for i = 3, #cols do if cols[i] ~= "" then parts[#parts + 1] = cols[i] end end
++                if #parts > 0 then out[cols[1]] = table.concat(parts) end
++            end
++        end
++        f:close()
++    end
++    component_cache[key] = out
++    return out
++end
++
++local function aux_code_reader()
++    local ok, reverse = pcall(ReverseLookup, "nova_wx")
++    if not ok or not reverse or type(reverse.lookup) ~= "function" then return nil end
++    return function(texts)
++        local out = {}
++        for i = 1, math.min(#texts, 64) do
++            local text = texts[i]
++            if type(text) == "string" and #text <= 64 then
++                local parts, complete = {}, true
++                for _, cp in utf8.codes(text) do
++                    local code, scanned = nil, 0
++                    for reading in (reverse:lookup(utf8.char(cp)) or ""):gmatch("%S+") do
++                        scanned = scanned + 1
++                        if scanned > 200 then break end
++                        local aux = reading:match(";(%S+)")
++                        if aux then code = aux; break end
++                    end
++                    if not code then complete = false break end
++                    parts[#parts + 1] = code
++                end
++                if complete and #parts > 0 then out[i] = table.concat(parts) end
++            end
++        end
++        return out
++    end
++end
++
+ local function make_nova_api(plugin)
+     local id, dir = plugin.id, plugin.dir
+ 
+@@ -948,6 +1038,58 @@
+                 local zrm = quanpin.pinyin_to_zrm(py)
+                 if not zrm then return {} end
+                 return do_lookup(zrm, limit)
++            end)
++        end,
++        annotate_tree = function(ctx, enabled, aux_size, aux_color, template, pair_sep, group_sep, pair_count)
++            return run_trusted(function()
++                local c = unwrap_ctx(ctx)
++                if not c or not c.get_property then return false end
++                local function clear_tree_aux()
++                    c:set_property("nova_tree_display", "")
++                    c:set_property("nova_tree_display_input", "")
++                    c:set_property("nova_tree_display_scheme", "")
++                    c:set_property("nova_tree_aux_style", "")
++                end
++                if enabled ~= true then clear_tree_aux(); return false end
++                local raw = c:get_property("nova_tree") or ""
++                if raw == "" or raw == "\n" then clear_tree_aux(); return false end
++                local reader = aux_code_reader()
++                if not reader then clear_tree_aux(); return false end
++                local scheme = c:get_property("nova_aux_scheme") or ""
++                local components = component_reader(scheme)
++                local SEP = string.char(31)
++                local AUX_MARKER = string.char(30)
++                c:set_property("nova_tree_aux_style", tostring(tonumber(aux_size) or 12) .. ":" .. tostring(aux_color or "dim"))
++                local lines = {}
++                for line in raw:gmatch("[^\n]+") do
++                    local fields = {}
++                    for value in line:gmatch("[^\t]+") do fields[#fields + 1] = value end
++                    local texts = {}
++                    for i = 4, #fields do
++                        local value = fields[i]
++                        local sep = value:find(SEP, 1, true)
++                        texts[#texts + 1] = sep and value:sub(1, sep - 1) or value
++                    end
++                    local codes = reader(texts)
++                    local j = 0
++                    for i = 4, #fields do
++                        j = j + 1
++                        local value = fields[i]
++                        local sep = value:find(SEP, 1, true)
++                        local base = sep and value:sub(1, sep - 1) or value
++                        local rest = sep and value:sub(sep + 1) or ""
++                        if single_char(base) and codes[j] and codes[j] ~= "" then
++                            local parts = components[base] or ""
++                            local suffix = format_aux_hint(codes[j], parts, template, pair_sep, group_sep, base, pair_count)
++                            fields[i] = base .. SEP .. rest .. SEP .. AUX_MARKER .. suffix
++                        end
++                    end
++                    lines[#lines + 1] = table.concat(fields, "\t")
++                end
++                c:set_property("nova_tree_display", table.concat(lines, "\n"))
++                c:set_property("nova_tree_display_input", c.input or "")
++                c:set_property("nova_tree_display_scheme", scheme)
++                return true
+             end)
+         end,
+         layout = function(ctx)
+@@ -1299,6 +1441,12 @@
+         return false
+     end
+     loaded_stamp = stamp
++    if ctx and ctx.set_property then
++        ctx:set_property("nova_tree_display", "")
++        ctx:set_property("nova_tree_display_input", "")
++        ctx:set_property("nova_tree_display_scheme", "")
++        ctx:set_property("nova_tree_aux_style", "")
++    end
+     plugins = {}
+     alt_gates = {}
+     services = {}
