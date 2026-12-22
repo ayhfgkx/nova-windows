@@ -405,6 +405,19 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
     _SetActiveSession(ipc_id);
     return TRUE;
   }
+  // TSF 通常已经送来小写字母。仅对本会话声明的 Ctrl/Alt 大写字母做归一化。
+  // 不注册系统热键，保留原有的按键返回值及释放事件。
+  if ((keyEvent.mask == ibus::CONTROL_MASK || keyEvent.mask == ibus::ALT_MASK) &&
+      keyEvent.keycode >= 'A' && keyEvent.keycode <= 'Z' &&
+      !rime_api->get_option(session_id, "ascii_mode")) {
+    const char* input = rime_api->get_input(session_id);
+    const auto letter = static_cast<wchar_t>(keyEvent.keycode - 'A' + 'a');
+    const std::wstring token = L":" + std::to_wstring(keyEvent.mask) + letter + L":";
+    std::wstring capture;
+    if (input && *input && NovaProperty(session_id, "nova_key_capture", 192, capture) &&
+        capture.find(token) != std::wstring::npos)
+      keyEvent.keycode = letter;
+  }
   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                        expand_ibus_modifier(keyEvent.mask));
   // vim_mode when keydown only

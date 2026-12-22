@@ -884,7 +884,7 @@ struct Check {
 
   static bool supports_capability(const std::string& value) {
     static const std::unordered_set<std::string> kCaps = {
-        "candidate_annotation", "clear_composition", "override_empty_tree", "toggle_mode",
+        "candidate_annotation", "navigation", "capture_keys", "clear_composition", "override_empty_tree", "toggle_mode",
         "transform_text"};
     return kCaps.count(value) != 0;
   }
@@ -1019,7 +1019,11 @@ struct Check {
         if (m.maps.count("capabilities")) {
           errors.push_back(u8"capabilities 应为列表或逗号分隔字符串");
         } else {
-          for (const auto& item : collect_items("capabilities")) {
+          const auto caps = collect_items("capabilities");
+          if (std::find(caps.begin(), caps.end(), "capture_keys") != caps.end() &&
+              std::find(caps.begin(), caps.end(), "navigation") == caps.end())
+            errors.push_back(u8"capture_keys 必须同时声明 navigation");
+          for (const auto& item : caps) {
             if (!supports_capability(item))
               errors.push_back(u8"capabilities 含有未知能力：" + item);
           }

@@ -123,7 +123,8 @@ set "INCLUDE=%~dp0inc;%INCLUDE%"
 cd /d "%W%"
 cscript //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION NOVA_APP_VERSION || exit /b 1
 call NovaSkinRenderer\build.cmd || exit /b 1
-msbuild weasel.sln /m /t:Build /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel64.log" 2>&1 || (findstr /i "error" "%R%\build-weasel64.log" & exit /b 1)
+rem Rebuild all UI/IPC consumers together: tar preserves timestamps across branches.
+msbuild weasel.sln /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel64.log" 2>&1 || (findstr /i "error" "%R%\build-weasel64.log" & exit /b 1)
 endlocal
 exit /b 0
 
@@ -133,8 +134,8 @@ call "%VCVARS%" x86 >nul || exit /b 1
 call :resolve_sdk
 set "INCLUDE=%~dp0inc;%INCLUDE%"
 cd /d "%W%"
-msbuild WeaselTSF\WeaselTSF.vcxproj /m /t:Build /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
-msbuild WeaselSetup\WeaselSetup.vcxproj /m /t:Build /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal >> "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
+msbuild WeaselTSF\WeaselTSF.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
+msbuild WeaselSetup\WeaselSetup.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal >> "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
 endlocal
 exit /b 0
 

@@ -1,5 +1,6 @@
 """Compile Windows front ends and replay annotations using isolated copies, never install."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -11,6 +12,9 @@ import tempfile
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("host", nargs="?", default="oliver@192.168.1.240")
 parser.add_argument("--prepare-only", action="store_true")
+parser.add_argument("--packages", type=Path, help="verified offline preview directory")
+parser.add_argument("--use-build-output", action="store_true",
+                    help="reuse package.sh binaries and verify staged Lua instead of rebuilding")
 args = parser.parse_args()
 if not re.fullmatch(r"[\w.]+@[\w.-]+", args.host):
     parser.error("expected user@host")
@@ -24,6 +28,8 @@ ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHost
 batch = (win / "nova/win-setup/build.bat").read_text()
 start = batch.index("echo [build] == ggml dynamic backends")
 end = batch.index("echo [build] == weasel x64")
+if args.use_build_output:
+    end = batch.index("echo [build] BUILD_OK")
 batch = (batch[:start] + batch[end:]).replace(
     r'set "BOOST_ROOT=%R%', r'set "BOOST_ROOT=C:\nova').replace(
     r'set "LR=%R%', r'set "LR=C:\nova').replace(
@@ -35,10 +41,14 @@ success = "echo [build] BUILD_OK\nexit /b 0"
 if batch.count(success) != 1 or "call :find_vs" not in batch:
     raise RuntimeError("Windows toolchain setup changed; update annotation harness")
 batch = batch.replace(success, 'echo [build] BUILD_OK\nendlocal & set "ANN_VCVARS=%VCVARS%"\nexit /b 0')
+if args.use_build_output:
+    batch = batch.replace("echo [build] BUILD_OK", "echo [test] Reusing package.sh output")
 src = (mac / "scripts/test-sentence-invariants.sh").read_text()
 driver = src.split('cat > "$TMP/test.cc" << \'EOF\'\n', 1)[1].split('  // 1. Tail real-word',1)[0]
 driver = driver.replace('"librime/src/rime_api.h"', '"rime_api.h"').replace(
     '#include "scripts/annotation-replay.inc"', '')
+if args.use_build_output:
+    driver += '#include "scripts/issues-beta10.inc"\n'
 driver += '  api->destroy_session(sid); api->finalize(); return failures ? 1 : 0;\n}\n'
 cmd = r"""@echo off
 setlocal
@@ -67,21 +77,44 @@ cd /d "%NOVA_ROOT%"
 echo [test] == compile replay driver
 set "lr=C:\nova\src\librime\dist"
 cl /nologo /utf-8 /EHsc /std:c++17 /DNOMINMAX /I"%lr%\include" driver.cpp "%lr%\lib\rime.lib" /Fe:probe.exe || exit /b 1
-set "app=%ProgramFiles%\Nova\nova-1.0.6.3-beta.8"
-echo [test] == copy isolated Beta.8 data
-if not exist "%app%\data\lua\nova_hooks.lua" (echo [test] Missing Beta.8 data at "%app%\data" & exit /b 1)
-xcopy "%app%\data" shared\ /E /I /Q /Y >nul || exit /b 1
-copy /y nova-windows\output\*.dll . >nul || exit /b 1
-copy /y nova_hooks.lua shared\lua\nova_hooks.lua >nul || exit /b 1
+set "out=C:\nova\nova-windows\output"
+echo [test] == copy isolated package data
+if not exist "%out%\nova-data\lua\nova_hooks.lua" (echo [test] Missing nova-data; run nova/package.sh first & exit /b 1)
+xcopy "%out%\nova-data" shared\ /E /I /Q /Y >nul || exit /b 1
+STAGE_RUNTIME
+cl /nologo /utf-8 /EHsc /std:c++17 /Inova-windows\include check.cpp /Fe:check.exe || exit /b 1
+for %%p in (aux-code-hint keymap-letter-cursor) do (
+  powershell -NoProfile -Command "if ((Get-FileHash '%%p.novaplugin' -Algorithm SHA256).Hash -ne (Get-Content '%%p.sha256')) {exit 1}" || exit /b 1
+  mkdir %%p || exit /b 1
+  tar -xf %%p.novaplugin -C %%p || exit /b 1
+  check.exe %%p || exit /b 1
+)
 mkdir user\nova_lm
 mkdir log
 set "NOVA_ANNOTATION_EXAMPLE=REMOTE/aux-code-hint/"
-echo [test] == annotation replay
+set "NOVA_ANNOTATION_DIR=REMOTE/aux-code-hint/"
+set "NOVA_NAVIGATION_DIR=REMOTE/keymap-letter-cursor/"
+echo [test] == navigation and annotation replay
 probe.exe REMOTE/shared REMOTE/user REMOTE/log || exit /b 1
 echo WINDOWS_ANNOTATION_OK
 """.replace("REMOTE",remote)
+if args.use_build_output:
+    runtime = r"""copy /y "%out%\*.dll" . >nul || exit /b 1
+fc /b rime.dll "%lr%\lib\rime.dll" || exit /b 1
+for %%f in (lua\*.lua) do (
+  fc /b "%%f" "shared\lua\%%~nxf" >nul || (echo [test] Stale package: %%f & exit /b 1)
+)"""
+else:
+    runtime = r"""copy /y nova-windows\output\*.dll . >nul || exit /b 1
+copy /y lua\*.lua shared\lua\ >nul || exit /b 1"""
+cmd = cmd.replace("STAGE_RUNTIME", runtime)
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
+    packages = args.packages or root / "preview"
+    tool = market / "scripts/preview_hooks.py"
+    if not args.packages:
+        subprocess.run(["python3", "-B", tool, packages], check=True)
+    subprocess.run(["python3", "-B", tool, "--verify", packages], check=True)
     with tarfile.open(root/"input.tar", "w") as tar:
         def add(path, name):
             if path.is_file() and not path.is_symlink():
@@ -95,11 +128,18 @@ with tempfile.TemporaryDirectory() as tmp:
         for sub in ("src","include","tests","themes","schema"):
             for p in (mac/"nova-ui"/sub).rglob("*"):
                 add(p, "nova-macos/"+p.relative_to(mac).as_posix())
-        add(mac/"nova-schema/lua/nova_hooks.lua","nova_hooks.lua")
-        for name in ("manifest.yaml","hook.lua","README.md"):
-            p=market/"examples/aux-code-hint"/name
-            if not p.is_file(): raise FileNotFoundError(p)
-            add(p, "aux-code-hint/"+name)
+        if args.use_build_output:
+            add(mac/"scripts/issues-beta10.inc", "scripts/issues-beta10.inc")
+        add(mac/"scripts/navigation-replay.inc", "scripts/navigation-replay.inc")
+        add(win/"nova/tests/plugins/novaplugin_check.cpp", "check.cpp")
+        for p in (mac/"nova-schema/lua").glob("*.lua"):
+            add(p, "lua/"+p.name)
+        for pid in ("aux-code-hint", "keymap-letter-cursor"):
+            p = packages / (pid + ".novaplugin")
+            add(p, p.name)
+            digest = root / (pid + ".sha256")
+            digest.write_text(hashlib.sha256(p.read_bytes()).hexdigest(), encoding="ascii")
+            add(digest, digest.name)
         for name, data in [("run.cmd",cmd), ("driver.cpp",driver),
                            ("nova-windows/nova/win-setup/annotation.bat",batch)]:
             p=root/Path(name).name

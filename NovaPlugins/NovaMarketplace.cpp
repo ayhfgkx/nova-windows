@@ -651,6 +651,8 @@ bool MarketEntry::supports_build(const std::string& build) const {
   if (!minimum_build.empty() && version_less(build, minimum_build))
     return false;
   for (const auto& feature : required_features) {
+    if (feature == "capture_keys")
+      return false;
     if (feature == "theme:skin-v1")
       continue;
     if (feature.compare(0, 5, "type:") == 0 ? !np::Check::supports_type(feature.substr(5))
@@ -704,6 +706,10 @@ bool parse_registry_json(const std::string& utf8,
     if (!np::valid_id(id) || id == "quanpin" || seen_ids.count(id))
       continue;
 
+    // 与另一端一致：未发布的捕获接口只允许离线联调。
+    if (const auto* compat = item.get("compat"); compat &&
+        (!compat->is_object() || compat->get("capture_keys")))
+      continue;
     MarketEntry e;
     if (const auto* compat = item.get("compat")) {
       const auto* req = compat->get("requires");

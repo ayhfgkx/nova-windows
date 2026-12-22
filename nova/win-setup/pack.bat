@@ -30,6 +30,16 @@ if not exist "%OUT%\ggml-cpu-*.dll" (
   echo [pack] missing %OUT%\ggml-cpu-*.dll
   goto fail
 )
+rem A stale SharedSupport (including a skipped data sync) must not advertise missing hook APIs.
+for %%f in (nova_hooks nova_capture nova_syllables nova_qp_graph nova_navigation nova_navigation_session nova_quanpin nova_tree_keys nova_sentences) do (
+  if not exist "%OUT%\nova-data\lua\%%f.lua" (
+    echo [pack] missing shared hook runtime: %%f.lua
+    goto fail
+  )
+)
+for %%s in (candidate_annotation move_cursor) do (
+  findstr /L /C:"%%s" "%OUT%\nova-data\lua\nova_hooks.lua" >nul || goto fail
+)
 for %%f in (zrm\keys.tsv flypy\keys.tsv mspy\keys.tsv sogou\keys.tsv aux-zrm\codes.tsv aux-flypy\codes.tsv aux-moqi\codes.tsv) do (
   if not exist "%OUT%\nova-data\plugins\%%f" (
     echo [pack] missing %OUT%\nova-data\plugins\%%f
