@@ -49,6 +49,7 @@ enum : int {
   IDC_LIST = 3010,
   IDC_OPEN_PLUGINS_DIR = 3011,
   IDC_SUBMIT_PLUGIN = 3012,
+  IDC_SKIN_STUDIO = 3013,
 
   IDC_BTN_PRIMARY = 3020,
   IDC_BTN_UPDATE = 3021,
@@ -241,6 +242,7 @@ struct AppWindow {
 
   // 左侧分组列表 + 底栏
   HWND list_box = NULL;
+  HWND skin_studio_btn = NULL;
   HWND open_plugins_dir_btn = NULL;
   HWND submit_plugin_btn = NULL;
   HWND drop_hint_lbl = NULL;
@@ -762,14 +764,22 @@ void layout() {
   const int body_top = g->header_bottom_y + 1;
   const int left_w = (std::min)(g->px(330), (std::max)(g->px(248), cw * 34 / 100));
   g->sidebar_right_x = left_w;
-  const int left_bottom_h = g->px(38);
+  // 社区工具不占插件列表项，也不依赖市场索引是否加载成功。
+  const bool show_studio = g->mode == ViewMode::kMarket;
+  const int studio_row_h = show_studio ? g->px(30) : 0;
+  const int bottom_row_h = g->px(38);
+  const int left_bottom_h = bottom_row_h + studio_row_h;
   g->left_bottom_y = (std::max)(body_top + g->px(80), ch - left_bottom_h);
   const int list_h = (std::max)(g->px(60), g->left_bottom_y - body_top - g->px(4));
   move_ctrl(g->list_box, 0, body_top + g->px(4), left_w, list_h);
 
   const int dir_btn_w = g->px(108);
   const int dir_btn_h = g->px(24);
-  const int lb_y = g->left_bottom_y + (left_bottom_h - dir_btn_h) / 2;
+  const int lb_y = g->left_bottom_y + studio_row_h + (bottom_row_h - dir_btn_h) / 2;
+  if (show_studio)
+    move_ctrl(g->skin_studio_btn, g->px(10), lb_y - studio_row_h,
+              left_w - 2 * g->px(10), dir_btn_h);
+  ShowWindow(g->skin_studio_btn, show_studio ? SW_SHOW : SW_HIDE);
   move_ctrl(g->open_plugins_dir_btn, g->px(10), lb_y, dir_btn_w, dir_btn_h);
   const int submit_btn_w = g->px(76);
   const int submit_x = g->px(10) + dir_btn_w + g->px(6);
@@ -1633,6 +1643,24 @@ void switch_mode(ViewMode target, const std::string& preferred_id = "") {
   if (g->mode_market_btn)
     InvalidateRect(g->mode_market_btn, NULL, FALSE);
   populate_list(preferred_id);
+}
+
+void open_skin_studio_page(HWND hwnd) {
+  // 展示全部发行版，避免 /latest 跳过与 Nova 测试版配套的工坊。
+  constexpr wchar_t releases[] =
+      L"https://github.com/Violet-Ever86/Nova-skin-studio/releases";
+  if (MessageBoxW(hwnd,
+                  L"星语皮肤工坊是 Violet-Ever86 开发的独立编辑器，仅限 Windows x64。"
+                  L"请选择与 Nova 版本匹配的工坊，运行前用发布页的 SHA256SUMS.txt 核对文件。\n\n"
+                  L"用浏览器打开作者的 GitHub 发布页吗？Nova 不会自动下载或安装工坊。",
+                  L"社区工具 · 星语皮肤工坊",
+                  MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) != IDYES)
+    return;
+
+  const auto result =
+      ShellExecuteW(hwnd, L"open", releases, nullptr, nullptr, SW_SHOWNORMAL);
+  if (reinterpret_cast<INT_PTR>(result) <= 32)
+    set_status(L"无法打开工坊发布页，请检查默认浏览器设置。", true);
 }
 
 // MARK: - 异步市场拉取、下载安装与本地包导入
@@ -2676,7 +2704,8 @@ void apply_fonts_to_all() {
   }
   const HWND small_ctrls[] = {
       g->meta_lbl, g->problems_lbl, g->status_edit,
-      g->open_plugins_dir_btn, g->submit_plugin_btn, g->drop_hint_lbl};
+      g->skin_studio_btn, g->open_plugins_dir_btn, g->submit_plugin_btn,
+      g->drop_hint_lbl};
   for (HWND c : small_ctrls) {
     if (c)
       SendMessageW(c, WM_SETFONT, (WPARAM)g->small_font, TRUE);
@@ -2738,6 +2767,9 @@ void build_controls() {
       IDC_LIST);
   SetWindowSubclass(g->list_box, list_hover_subclass_proc, 1, 0);
 
+  g->skin_studio_btn = create_ctrl(
+      L"BUTTON", L"星语皮肤工坊下载页（仅限 Windows x64）…",
+      BS_PUSHBUTTON | WS_TABSTOP, IDC_SKIN_STUDIO, g->small_font);
   g->open_plugins_dir_btn = create_ctrl(
       L"BUTTON", L"打开插件文件夹",
       BS_PUSHBUTTON | WS_TABSTOP, IDC_OPEN_PLUGINS_DIR, g->small_font);
@@ -2981,6 +3013,8 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         show_source_settings_dialog();
       } else if (id == IDC_IMPORT_LOCAL) {
         choose_local_file();
+      } else if (id == IDC_SKIN_STUDIO && g->mode == ViewMode::kMarket) {
+        open_skin_studio_page(hwnd);
       } else if (id == IDC_OPEN_PLUGINS_DIR) {
         const auto dir = WeaselUserDataPath() / L"plugins";
         std::error_code ec;
@@ -3098,7 +3132,8 @@ LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (g && g->br_content) {
         HDC dc = reinterpret_cast<HDC>(wp);
         HWND ctrl = reinterpret_cast<HWND>(lp);
-        if (ctrl == g->open_plugins_dir_btn || ctrl == g->submit_plugin_btn) {
+        if (ctrl == g->skin_studio_btn || ctrl == g->open_plugins_dir_btn ||
+            ctrl == g->submit_plugin_btn) {
           SetBkColor(dc, g->pal.sidebar_bg);
           return reinterpret_cast<LRESULT>(g->br_sidebar);
         }
