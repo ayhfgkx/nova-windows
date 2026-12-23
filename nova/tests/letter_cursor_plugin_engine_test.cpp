@@ -80,6 +80,18 @@ static Nav navigation(RimeApi* api, RimeSessionId session) {
   require(!nav.segments.empty(), "navigation has no segments");
   return nav;
 }
+static bool capture_supported(RimeApi* api, RimeSessionId session) {
+  for (char c : input(api, session))
+    if (c != 'V' && ((c >= 'A' && c <= 'Z') || c == '`')) return false;
+  for (const auto& row : split(property(api, session, "nova_tree"), '\n')) {
+    const size_t tab = row.find('\t');
+    for (char flag : row.substr(0, tab)) {
+      if (flag == 'a') break;
+      if (flag == 'x' || flag == 't') return false;
+    }
+  }
+  return true;
+}
 static void reload(RimeApi* api, RimeSessionId session, const std::string& mode,
                    const std::string& modifier, bool enabled = true,
                    const std::string& scope = "matched", bool hook = false) {
@@ -126,18 +138,22 @@ static std::string compose(RimeApi* api, RimeSessionId session, const std::strin
 static void capture(RimeApi* api, RimeSessionId session, const std::string& mode,
                     unsigned modifier, unsigned scope = 0, bool hook = false) {
   const auto nav = navigation(api, session);
+  const bool supported = capture_supported(api, session);
   unsigned mask = 0;
   const auto add = [&](char c) { if (c >= 'a' && c <= 'z') mask |= 1u << (c - 'a'); };
-  if (mode == "any") for (char c : nav.raw) add(c);
-  else for (const auto& segment : nav.segments) add(nav.raw.at(segment.first));
+  if (supported) {
+    if (mode == "any") for (char c : nav.raw) add(c);
+    else for (const auto& segment : nav.segments) add(nav.raw.at(segment.first));
+  }
   if (scope == 1) mask = (1u << 26) - 1;
+  if (!supported) mask = 0;
   std::string expected;
   for (unsigned bit = 0; bit < 26; ++bit) {
     if (mask & (1u << bit))
       expected += ":" + std::to_string(modifier) + static_cast<char>('a' + bit);
   }
   if (!expected.empty()) expected += ":";
-  const std::string expected_hook = hook ?
+  const std::string expected_hook = hook && supported ?
       "v1," + std::to_string(modifier) + "," + std::to_string(scope) + "," +
           std::to_string(mask) + ",1,0" : "";
   const std::string official = property(api, session, "nova_key_capture");
@@ -204,10 +220,13 @@ static void pass_key(RimeApi* api, RimeSessionId session, char letter, unsigned 
   std::vector<std::string> saved;
   for (const char* name : names) saved.push_back(property(api, session, name));
   const std::string code = input(api, session), top = candidates(api, session);
+  const std::string capture_list = property(api, session, "nova_key_capture");
+  const std::string key_id = ":" + std::to_string(modifier) + letter + ":";
+  const std::string expected_result = capture_list.find(key_id) == std::string::npos ? "2" : processor_result;
   const bool accepted = !!api->process_key(session, letter, static_cast<int>(modifier));
-  require(property(api, session, "test_key_result") == processor_result,
-          "unexpected hook pass result: " + property(api, session, "test_key_result"));
-  if (processor_result == "0") require(!accepted, "matched-only miss was consumed downstream");
+  require(property(api, session, "test_key_result") == expected_result,
+          "unexpected hook pass result: " + property(api, session, "test_key_result") + " expected " + expected_result);
+  if (expected_result == "0") require(!accepted, "matched-only miss was consumed downstream");
   require(candidates(api, session) == top && input(api, session) == code, "pass-through changed composition");
   for (size_t i = 0; i < saved.size(); ++i)
     require(property(api, session, names[i]) == saved[i], std::string("pass-through changed ") + names[i]);

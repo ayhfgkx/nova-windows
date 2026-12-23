@@ -35,11 +35,10 @@ concurrency:
 
 jobs:
   upstream-sync:
-    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync_upstream) || (github.event_name == 'push' && startsWith(github.ref_name, 'sync/upstream/')) }}
+    if: ${{ github.repository == 'ayhfgkx/nova-windows' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync_upstream)) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      pull-requests: write
       actions: write
     steps:
       - uses: actions/checkout@v4
@@ -52,13 +51,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM_TAG: ${{ inputs.upstream_tag }}
-          SYNC_DRY_RUN: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'sync/upstream/') }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" != "ayhfgkx/nova-windows" ]]; then
+            echo 'Refusing upstream sync outside the configured fork.' >&2
+            exit 1
+          fi
           tag="$UPSTREAM_TAG"
-          if [[ "$SYNC_DRY_RUN" == "true" ]]; then
-            tag="${GITHUB_REF_NAME#sync/upstream/}"
-          elif [[ -z "$tag" ]]; then
+          if [[ -z "$tag" ]]; then
             tag="$(gh api 'repos/nova-ime/nova-windows/releases?per_page=100' --jq 'map(select(.draft == false)) | sort_by(.published_at) | last | .tag_name // empty')"
           fi
           if [[ -z "$tag" ]]; then
@@ -73,27 +73,8 @@ jobs:
           release_sha="$(git rev-parse "refs/tags/$tag^{commit}")"
           echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
-          if [[ "$SYNC_DRY_RUN" == "true" ]]; then
-            candidate_sha="$(git ls-remote origin "refs/heads/$branch" | awk 'NR == 1 { print $1 }')"
-            if [[ -z "$candidate_sha" ]]; then echo "Missing pushed candidate branch $branch" >&2; exit 1; fi
-            git fetch --no-tags origin "refs/heads/$branch:refs/remotes/origin/$branch"
-            candidate_sha="$(git rev-parse "refs/remotes/origin/$branch")"
-            if ! git merge-base --is-ancestor "$release_sha" "$candidate_sha"; then
-              echo "Candidate $branch does not contain exact release commit $release_sha" >&2
-              exit 1
-            fi
-            echo "candidate_ref=$branch" >> "$GITHUB_OUTPUT"
-            echo 'dry_run=true' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           if git merge-base --is-ancestor "$release_sha" HEAD; then
             echo "$tag ($release_sha) is already in nova."
-            echo 'candidate_ref=' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          pending_branch="$(gh pr list --repo "$GITHUB_REPOSITORY" --base nova --state open --json headRefName --jq 'map(select(.headRefName | startswith("sync/upstream/"))) | .[0].headRefName // empty')"
-          if [[ -n "$pending_branch" && "$pending_branch" != "$branch" ]]; then
-            echo "Holding $tag while fork sync PR $pending_branch is open."
             echo 'candidate_ref=' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -103,6 +84,12 @@ jobs:
             candidate_sha="$(git rev-parse "refs/remotes/origin/$branch")"
             if ! git merge-base --is-ancestor "$release_sha" "$candidate_sha"; then
               echo "Existing candidate $branch does not contain pinned release $release_sha." >&2
+              exit 1
+            fi
+            git fetch --no-tags origin "refs/heads/nova:refs/remotes/origin/nova"
+            nova_sha="$(git rev-parse refs/remotes/origin/nova)"
+            if ! git merge-base --is-ancestor "$nova_sha" "$candidate_sha"; then
+              echo "Existing candidate $branch is stale against current nova; refusing to replace it." >&2
               exit 1
             fi
           fi
@@ -127,35 +114,8 @@ jobs:
             git push origin "HEAD:refs/heads/$branch"
           fi
           echo "candidate_ref=$branch" >> "$GITHUB_OUTPUT"
-      - name: Reuse or create a PR in this fork
-        id: fork-pr
-        if: ${{ steps.sync.outputs.candidate_ref != '' && steps.sync.outputs.dry_run != 'true' }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CANDIDATE_REF: ${{ steps.sync.outputs.candidate_ref }}
-          UPSTREAM_TAG: ${{ steps.sync.outputs.release_tag }}
-          RELEASE_SHA: ${{ steps.sync.outputs.release_sha }}
-        run: |
-          set -euo pipefail
-          head="$GITHUB_REPOSITORY_OWNER:$CANDIDATE_REF"
-          existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --base nova --head "$head" --state all --json number,state,mergedAt --jq 'map(select(.mergedAt == null)) | .[0].number // empty')"
-          if [[ -n "$existing" ]]; then
-            state="$(gh pr view "$existing" --repo "$GITHUB_REPOSITORY" --json state --jq .state)"
-            if [[ "$state" == CLOSED ]]; then gh pr reopen "$existing" --repo "$GITHUB_REPOSITORY"; fi
-            echo "pr_number=$existing" >> "$GITHUB_OUTPUT"
-          else
-            body="$RUNNER_TEMP/nova-sync-pr.md"
-            cat > "$body" <<EOF
-          Syncs the exact upstream release tag **$UPSTREAM_TAG** ($RELEASE_SHA) into hhuimie fork branch nova.
-
-          This is a fork-only candidate. Conflicts stop before pushing; the PR requires the installer workflow checks and a human merge.
-          EOF
-            created="$(gh pr create --repo "$GITHUB_REPOSITORY" --base nova --head "$head" --title "sync: upstream release $UPSTREAM_TAG" --body-file "$body")"
-            echo "pr_number=${created##*/}" >> "$GITHUB_OUTPUT"
-          fi
       - name: Dispatch installer checks for an untested candidate
-        if: ${{ steps.sync.outputs.candidate_ref != '' && steps.sync.outputs.dry_run != 'true' }}
+        if: ${{ steps.sync.outputs.candidate_ref != '' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -163,7 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           candidate_sha="$(git ls-remote origin "refs/heads/$CANDIDATE_REF" | awk 'NR == 1 { print $1 }')"
-          runs="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nova-installer.yml --branch "$CANDIDATE_REF" --event workflow_dispatch --limit 100 --json headSha | jq --arg sha "$candidate_sha" '[.[] | select(.headSha == $sha)] | length')"
+          runs="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nova-installer.yml --branch "$CANDIDATE_REF" --event workflow_dispatch --limit 100 --json headSha,status,conclusion | jq --arg sha "$candidate_sha" '[.[] | select(.headSha == $sha) | select(.status == "queued" or .status == "in_progress" or (.status == "completed" and .conclusion == "success"))] | length')"
           if [[ "$runs" == 0 ]]; then
             gh workflow run nova-installer.yml --repo "$GITHUB_REPOSITORY" --ref "$CANDIDATE_REF" -f sync_upstream=false
           fi
@@ -426,3 +386,44 @@ jobs:
             nova-build/nova-windows/output/archives/BUILD-SOURCES.json
           if-no-files-found: warn
           retention-days: 14
+
+  promote-to-nova:
+    if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream)) }}
+    needs: [source-tests, plugin-package, installer]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fast-forward fork nova after successful installer checks
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REPOSITORY" != "ayhfgkx/nova-windows" ]]; then
+            echo 'Refusing to promote outside the configured fork.' >&2
+            exit 1
+          fi
+          tag="${GITHUB_REF_NAME#sync/upstream/}"
+          candidate_sha="$(git rev-parse HEAD)"
+          git remote add upstream https://github.com/nova-ime/nova-windows.git
+          git fetch --no-tags upstream "refs/tags/$tag:refs/tags/$tag"
+          release_sha="$(git rev-parse "refs/tags/$tag^{commit}")"
+          if ! git merge-base --is-ancestor "$release_sha" "$candidate_sha"; then
+            echo "Candidate $GITHUB_REF_NAME lacks exact upstream release commit $release_sha." >&2
+            exit 1
+          fi
+          git fetch --no-tags origin "refs/heads/nova:refs/remotes/origin/nova"
+          nova_sha="$(git rev-parse refs/remotes/origin/nova)"
+          if git merge-base --is-ancestor "$candidate_sha" "$nova_sha"; then
+            echo "Candidate $candidate_sha is already promoted to nova."
+            exit 0
+          fi
+          if ! git merge-base --is-ancestor "$nova_sha" "$candidate_sha"; then
+            echo 'Fork nova advanced while checks ran; refusing non-fast-forward promotion.' >&2
+            exit 1
+          fi
+          git push origin "$candidate_sha:refs/heads/nova"
