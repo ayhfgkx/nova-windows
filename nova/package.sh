@@ -87,7 +87,7 @@ wget_() { scp -O -q -F "$SSHCFG" "$W:$1" "$2" || { echo "下载失败：$1"; exi
 if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
   echo "== 拷源码到 Windows"
   files=$( { git diff --name-only "$UPSTREAM_BASE"; git ls-files --others --exclude-standard; } \
-    | grep -E '\.(cpp|h|hpp|rc|vcxproj|filters|ico|bat|cmd|sln|manifest|nsi|template)$' | sort -u)
+    | grep -E '\.(cpp|h|hpp|rc|vcxproj|filters|ico|bat|cmd|sln|manifest|nsi|template|patch)$' | sort -u)
   existing=()
   while IFS= read -r f; do
     [ -f "$f" ] && existing+=("$f")

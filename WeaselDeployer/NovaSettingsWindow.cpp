@@ -6,6 +6,7 @@
 #include "NovaThemeUI.h"
 #include <WeaselIPC.h>
 #include <WeaselUtility.h>
+#include <NovaGpuBackend.h>
 #include <NovaOptions.h>
 #include <NovaSwitchKey.h>
 #include <atlbase.h>
@@ -56,6 +57,8 @@ enum : int {
       175,  // 中英切换键下拉框，选项顺序同 nova_switch_key::kPresets
   IDC_STYLE_INFO = 176,  // 176、177：整句输入风格的「说明」按钮
   IDC_OPEN_GITHUB = 184,
+  IDC_INFERENCE_BACKEND = 185,
+  IDC_BACKEND_RESTART = 186,
   IDC_FUZZY = 190,  // 190…200，顺序同 nova::kFuzzyPairs
   IDC_LAYOUT = 2000,  // 2000 起，每个打法一个单选（个数跟着插件变）
   // 3000…3007：「模糊音」里自定义规则插件的开关（跟着插件变）
@@ -155,6 +158,7 @@ struct Window {
   HWND help = NULL;
   HWND reload = NULL, reload_status = NULL;
   HWND export_status = NULL;
+  HWND backend_combo = NULL, backend_restart = NULL, backend_status = NULL;
   HWND phrase_hotkey_btn = NULL;
   bool recording_phrase_hotkey = false;
 
@@ -1251,6 +1255,120 @@ int open_phrases_editor(HWND parent, HFONT font, int dpi) {
   return st.saved_count;
 }
 
+struct BackendChoice {
+  const wchar_t* mode;
+  const wchar_t* device;
+  const wchar_t* label;
+};
+
+constexpr BackendChoice kBackendChoices[] = {
+    {L"cpu", L"igpu", L"CPU（默认，稳定低功耗）"},
+    {L"vulkan", L"igpu", L"Vulkan GPU（核显优先，异常自动回退 CPU）"},
+    {L"vulkan", L"dgpu", L"Vulkan GPU（独显优先，异常自动回退 CPU）"},
+    {L"auto", L"igpu", L"自动（大模型用 Vulkan 核显，小模型用 CPU）"},
+};
+
+std::filesystem::path deployer_dir() {
+  wchar_t exe[MAX_PATH * 2] = {};
+  DWORD n = GetModuleFileNameW(NULL, exe, (DWORD)std::size(exe));
+  if (n == 0 || n >= std::size(exe))
+    return {};
+  return std::filesystem::path(std::wstring(exe, n)).parent_path();
+}
+
+void sync_backend_ui(bool dirty_hint = false) {
+  if (!g->backend_combo || !g->backend_status)
+    return;
+  const std::wstring cur_mode = nova::inference_backend();
+  const std::wstring cur_dev = nova::gpu_device();
+  int sel = 0;
+  bool custom_dev = false;
+  for (size_t i = 0; i < std::size(kBackendChoices); ++i) {
+    if (cur_mode == kBackendChoices[i].mode &&
+        (cur_mode != L"vulkan" || cur_dev == kBackendChoices[i].device)) {
+      sel = (int)i;
+      break;
+    }
+  }
+  if (sel == 0 && cur_mode == L"vulkan") {
+    sel = 1;
+    custom_dev = true;
+  }
+  ComboBox_SetCurSel(g->backend_combo, sel);
+
+  const auto install_dir = deployer_dir();
+  const auto vk_dll = nova::gpu::FindVulkanBackendDll(install_dir);
+  std::wstring msg;
+  if (dirty_hint)
+    msg += L"已保存，点击「重启服务使生效」后切换。\r\n";
+  if (custom_dev)
+    msg += L"当前自定义设备策略：" + cur_dev + L"。\r\n";
+
+  wchar_t env_buf[64] = {};
+  if (GetEnvironmentVariableW(L"NOVA_BACKEND", env_buf, 64) > 0)
+    msg += L"注意：当前环境变量 NOVA_BACKEND=" + std::wstring(env_buf) +
+           L" 会覆盖此设置。\r\n";
+
+  if (vk_dll.empty()) {
+    msg +=
+        L"当前为仅 CPU 构建（未包含 backends\\vulkan\\ggml-vulkan.dll）；"
+        L"选择 GPU 将自动回退到 CPU。";
+  } else {
+    msg += L"已检测到 Vulkan 后端 DLL。\r\n";
+    if (cur_mode != L"cpu") {
+      std::string err;
+      auto devs = nova::gpu::ProbeVulkanDevices(&err);
+      if (devs.empty()) {
+        msg += L"未检测到可用 Vulkan GPU（将自动回退 CPU）。";
+      } else {
+        msg += L"检测到 GPU：";
+        for (size_t i = 0; i < devs.size(); ++i) {
+          if (i)
+            msg += L"、";
+          msg += u8tow(devs[i].name) + L" (" +
+                 nova::gpu::detail::DeviceTypeLabelZh(devs[i].device_type) +
+                 L")";
+        }
+      }
+    } else {
+      msg +=
+          L"当前为 CPU 模式，未加载 GPU 驱动；"
+          L"切到 Vulkan 模式后自动检测设备。";
+    }
+  }
+  SetWindowTextW(g->backend_status, msg.c_str());
+}
+
+void restart_nova_server() {
+  const auto dir = deployer_dir();
+  const auto exe = dir / L"NovaServer.exe";
+  if (!std::filesystem::is_regular_file(exe)) {
+    if (g->backend_status)
+      SetWindowTextW(g->backend_status, L"未找到 NovaServer.exe。");
+    return;
+  }
+  weasel::Client client;
+  if (client.Connect()) {
+    client.ShutdownServer();
+    for (int i = 0; i < 20 && client.Connect(); ++i)
+      Sleep(50);
+  }
+  HINSTANCE ret = ShellExecuteW(NULL, L"open", exe.c_str(), NULL, dir.c_str(),
+                                SW_SHOWNORMAL);
+  if (g->backend_status) {
+    const INT_PTR code = reinterpret_cast<INT_PTR>(ret);
+    if (code > 32) {
+      SetWindowTextW(g->backend_status,
+                     L"已重启 Nova 服务，新后端将在模型加载时生效。");
+    } else {
+      SetWindowTextW(
+          g->backend_status,
+          (L"启动 NovaServer.exe 失败（错误码 " + std::to_wstring(code) + L"）。")
+              .c_str());
+    }
+  }
+}
+
 void sync_options() {
   for (size_t i = 0; i < std::size(g->toggles); ++i)
     Button_SetCheck(g->toggles[i], nova::toggle(nova::kToggles[i])
@@ -1548,6 +1666,19 @@ void build() {
       top + 282, 160, 30, IDC_EXPORT_LOGS);
   g->export_status = label(kAdvancedPage, L"", x, top + 324, wd, 60);
 
+  divider(kAdvancedPage, x, top + 392, wd);
+  label(kAdvancedPage, L"推理后端（可选，默认 CPU）", x, top + 404, wd, 20,
+        true);
+  g->backend_combo = add(kAdvancedPage, WC_COMBOBOXW, L"",
+                         CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP,
+                         x, top + 430, 360, 200, IDC_INFERENCE_BACKEND);
+  for (const auto& c : kBackendChoices)
+    ComboBox_AddString(g->backend_combo, c.label);
+  g->backend_restart = add(kAdvancedPage, L"BUTTON", L"重启服务使生效",
+                           BS_PUSHBUTTON | WS_TABSTOP, x + 370, top + 428, 130,
+                           28, IDC_BACKEND_RESTART);
+  g->backend_status = mute(label(kAdvancedPage, L"", x, top + 464, wd, 64));
+
   // 关于
   label(kAboutPage, L"Nova 星语输入法", x, top, wd, 24, true);
   auto read_installed_version = []() -> std::wstring {
@@ -1589,6 +1720,7 @@ void build() {
       BS_PUSHBUTTON | WS_TABSTOP, x, top + 202, 180, 30, IDC_OPEN_GITHUB);
 
   sync_options();
+  sync_backend_ui();
   refresh_all();
   select_page(kLayoutPage);
 }
@@ -1755,6 +1887,17 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
       }
+      if (id == IDC_INFERENCE_BACKEND) {
+        if (HIWORD(wp) != CBN_SELCHANGE)
+          break;
+        const int sel = ComboBox_GetCurSel(g->backend_combo);
+        if (sel >= 0 && sel < (int)std::size(kBackendChoices)) {
+          nova::set_inference_backend(kBackendChoices[sel].mode);
+          nova::set_gpu_device(kBackendChoices[sel].device);
+          sync_backend_ui(true);
+        }
+        return 0;
+      }
       if (id == IDC_AUX) {
         if (HIWORD(wp) != CBN_SELCHANGE)
           break;
@@ -1854,6 +1997,8 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowTextW(g->export_status, nova_log_export::Message(r).c_str());
         if (r.ok)
           nova_log_export::Reveal(r.zip);
+      } else if (id == IDC_BACKEND_RESTART) {
+        restart_nova_server();
       } else if (id == IDC_OPEN_HELP) {
         ShellExecuteW(NULL, L"open", help_path().c_str(), NULL, NULL,
                       SW_SHOWNORMAL);

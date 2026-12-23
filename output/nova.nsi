@@ -405,6 +405,12 @@ Section "Nova"
   !insertmacro SafeFile "ggml-base.dll"
   Delete "$INSTDIR\ggml-cpu-*.dll"
   File /nonfatal "ggml-cpu-*.dll"
+  Delete "$INSTDIR\backends\vulkan\ggml-vulkan.dll"
+  !if /FileExists "backends\vulkan\ggml-vulkan.dll"
+    SetOutPath $INSTDIR\backends\vulkan
+    File "backends\vulkan\ggml-vulkan.dll"
+    SetOutPath $INSTDIR
+  !endif
   Delete "$INSTDIR\WinSparkle.dll"  ; 1.0.2 起不再自动更新
 
   SetOutPath $INSTDIR\data

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "WeaselServerApp.h"
 #include <filesystem>
+#include <NovaGpuBackend.h>
 #include <NovaOptions.h>
 
 namespace {
@@ -74,6 +75,7 @@ int WeaselServerApp::Run() {
   LOG(INFO) << "candidate UI created";
 
   LOG(INFO) << "initializing Rime handler";
+  nova::gpu::ConfigureProcessBackend();
   m_handler->Initialize();
   LOG(INFO) << "Rime handler initialized";
   m_handler->OnUpdateUI([this]() { tray_icon.RequestRefresh(); });
