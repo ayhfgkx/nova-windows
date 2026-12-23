@@ -4,6 +4,23 @@ on:
   push:
     branches:
       - nova
+      - 'sync/upstream/**'
+  pull_request:
+    branches:
+      - nova
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      sync_upstream:
+        description: 'Poll and create a fork-only upstream sync PR'
+        required: false
+        type: boolean
+        default: false
+      upstream_tag:
+        description: 'Optional exact upstream release tag for manual sync'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -17,7 +34,150 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  upstream-sync:
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sync_upstream) || (github.event_name == 'push' && startsWith(github.ref_name, 'sync/upstream/')) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: nova
+          fetch-depth: 0
+      - name: Find a published upstream release and prepare a fork candidate
+        id: sync
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
+          SYNC_DRY_RUN: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'sync/upstream/') }}
+        run: |
+          set -euo pipefail
+          tag="$UPSTREAM_TAG"
+          if [[ "$SYNC_DRY_RUN" == "true" ]]; then
+            tag="${GITHUB_REF_NAME#sync/upstream/}"
+          elif [[ -z "$tag" ]]; then
+            tag="$(gh api 'repos/nova-ime/nova-windows/releases?per_page=100' --jq 'map(select(.draft == false)) | sort_by(.published_at) | last | .tag_name // empty')"
+          fi
+          if [[ -z "$tag" ]]; then
+            echo 'No published upstream release found.'
+            echo 'candidate_ref=' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          branch="sync/upstream/$tag"
+          git check-ref-format "refs/heads/$branch"
+          git remote add upstream https://github.com/nova-ime/nova-windows.git
+          git fetch --no-tags upstream "refs/tags/$tag:refs/tags/$tag"
+          release_sha="$(git rev-parse "refs/tags/$tag^{commit}")"
+          echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
+          if [[ "$SYNC_DRY_RUN" == "true" ]]; then
+            candidate_sha="$(git ls-remote origin "refs/heads/$branch" | awk 'NR == 1 { print $1 }')"
+            if [[ -z "$candidate_sha" ]]; then echo "Missing pushed candidate branch $branch" >&2; exit 1; fi
+            git fetch --no-tags origin "refs/heads/$branch:refs/remotes/origin/$branch"
+            candidate_sha="$(git rev-parse "refs/remotes/origin/$branch")"
+            if ! git merge-base --is-ancestor "$release_sha" "$candidate_sha"; then
+              echo "Candidate $branch does not contain exact release commit $release_sha" >&2
+              exit 1
+            fi
+            echo "candidate_ref=$branch" >> "$GITHUB_OUTPUT"
+            echo 'dry_run=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git merge-base --is-ancestor "$release_sha" HEAD; then
+            echo "$tag ($release_sha) is already in nova."
+            echo 'candidate_ref=' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pending_branch="$(gh pr list --repo "$GITHUB_REPOSITORY" --base nova --state open --json headRefName --jq 'map(select(.headRefName | startswith("sync/upstream/"))) | .[0].headRefName // empty')"
+          if [[ -n "$pending_branch" && "$pending_branch" != "$branch" ]]; then
+            echo "Holding $tag while fork sync PR $pending_branch is open."
+            echo 'candidate_ref=' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          remote_sha="$(git ls-remote origin "refs/heads/$branch" | awk 'NR == 1 { print $1 }')"
+          if [[ -n "$remote_sha" ]]; then
+            git fetch --no-tags origin "refs/heads/$branch:refs/remotes/origin/$branch"
+            candidate_sha="$(git rev-parse "refs/remotes/origin/$branch")"
+            if ! git merge-base --is-ancestor "$release_sha" "$candidate_sha"; then
+              echo "Existing candidate $branch does not contain pinned release $release_sha." >&2
+              exit 1
+            fi
+          fi
+          if [[ -z "$remote_sha" ]]; then
+            git switch -c "$branch" HEAD
+            if ! git merge --no-commit --no-ff "$release_sha"; then
+              report="$RUNNER_TEMP/nova-sync-conflict.txt"
+              {
+                echo "Upstream tag: $tag"
+                echo "Tag commit: $release_sha"
+                echo 'Conflicting paths:'
+                git diff --name-only --diff-filter=U
+                echo
+                git diff --cc
+              } > "$report"
+              echo "conflict_report=$report" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "sync: upstream release $tag"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          echo "candidate_ref=$branch" >> "$GITHUB_OUTPUT"
+      - name: Reuse or create a PR in this fork
+        id: fork-pr
+        if: ${{ steps.sync.outputs.candidate_ref != '' && steps.sync.outputs.dry_run != 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_REF: ${{ steps.sync.outputs.candidate_ref }}
+          UPSTREAM_TAG: ${{ steps.sync.outputs.release_tag }}
+          RELEASE_SHA: ${{ steps.sync.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          head="$GITHUB_REPOSITORY_OWNER:$CANDIDATE_REF"
+          existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --base nova --head "$head" --state all --json number,state,mergedAt --jq 'map(select(.mergedAt == null)) | .[0].number // empty')"
+          if [[ -n "$existing" ]]; then
+            state="$(gh pr view "$existing" --repo "$GITHUB_REPOSITORY" --json state --jq .state)"
+            if [[ "$state" == CLOSED ]]; then gh pr reopen "$existing" --repo "$GITHUB_REPOSITORY"; fi
+            echo "pr_number=$existing" >> "$GITHUB_OUTPUT"
+          else
+            body="$RUNNER_TEMP/nova-sync-pr.md"
+            cat > "$body" <<EOF
+          Syncs the exact upstream release tag **$UPSTREAM_TAG** ($RELEASE_SHA) into hhuimie fork branch nova.
+
+          This is a fork-only candidate. Conflicts stop before pushing; the PR requires the installer workflow checks and a human merge.
+          EOF
+            created="$(gh pr create --repo "$GITHUB_REPOSITORY" --base nova --head "$head" --title "sync: upstream release $UPSTREAM_TAG" --body-file "$body")"
+            echo "pr_number=${created##*/}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Dispatch installer checks for an untested candidate
+        if: ${{ steps.sync.outputs.candidate_ref != '' && steps.sync.outputs.dry_run != 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_REF: ${{ steps.sync.outputs.candidate_ref }}
+        run: |
+          set -euo pipefail
+          candidate_sha="$(git ls-remote origin "refs/heads/$CANDIDATE_REF" | awk 'NR == 1 { print $1 }')"
+          runs="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nova-installer.yml --branch "$CANDIDATE_REF" --event workflow_dispatch --limit 100 --json headSha | jq --arg sha "$candidate_sha" '[.[] | select(.headSha == $sha)] | length')"
+          if [[ "$runs" == 0 ]]; then
+            gh workflow run nova-installer.yml --repo "$GITHUB_REPOSITORY" --ref "$CANDIDATE_REF" -f sync_upstream=false
+          fi
+      - name: Upload merge conflict report
+        if: ${{ always() && steps.sync.outputs.conflict_report != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-upstream-conflict-${{ github.run_id }}
+          path: ${{ steps.sync.outputs.conflict_report }}
+          if-no-files-found: error
+          retention-days: 30
+
   source-tests:
+    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.sync_upstream) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +196,7 @@ jobs:
           python3 -B -I nova/tests/run_key_hook_decision_test.py --self-test
 
   plugin-package:
+    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.sync_upstream) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +245,7 @@ jobs:
 
   installer:
     needs: [source-tests, plugin-package]
+    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.sync_upstream) }}
     runs-on: windows-2022
     timeout-minutes: 180
     defaults:
@@ -95,7 +257,7 @@ jobs:
       NOVA_VERSION: 1.0.6.4-letter-cursor
       NOVA_VI_VERSION: 1.0.6.4
       NOVA_APP_VERSION: 1.0.6.4
-      NOVA_MACOS_COMMIT: 1fd649233ccd855f848877092db58dd09ff3b230
+      NOVA_MACOS_COMMIT: 4db9c8bb7bb32410750386d2eba2432471b1bcea
     steps:
       - name: Keep build checkouts byte-stable
         working-directory: ${{ github.workspace }}

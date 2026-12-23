@@ -65,6 +65,10 @@ void ContextUpdater::Store(Deserializer::KeyType const& k,
       nova.has_map = true;
     } else if (k[2] == L"pending_prefix") {
       nova.pending_prefix = v;
+    } else if (k[2] == L"alt_label_start") {
+      nova.alt_label_start = v;
+    } else if (k[2] == L"annotations") {
+      nova.annotations = v;
     } else if (k[2] == L"qp_caret") {
       nova.qp_caret = v;
       nova.has_caret = true;

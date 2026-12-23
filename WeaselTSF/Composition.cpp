@@ -384,11 +384,28 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
            r.top >= wr.top - kMargin && r.top <= wr.bottom + kMargin;
   };
   auto is_corner_point = [&](const RECT& r) -> bool {
-    if (!hasWr || r.bottom > r.top || r.right > r.left)
+    // 排版还没好的宿主会返回 S_OK 加一个占位点：
+    // 0 高、0 或 1 像素宽，落在窗口或显示器（工作区）的角上。
+    // WPS 在 1920x1080、任务栏 40 像素的屏上给的是
+    // (1919,1039,1920,1039)：工作区右下角，不是窗口的角。
+    if (r.bottom > r.top || r.right - r.left > 1)
       return false;
-    return (std::abs(r.left - wr.left) <= 2 && std::abs(r.top - wr.top) <= 2) ||
-           (std::abs(r.left - wr.right) <= 2 &&
-            std::abs(r.top - wr.bottom) <= 2);
+    auto near_corner = [&](const RECT& a) -> bool {
+      const bool atLeft = std::abs(r.left - a.left) <= 2;
+      const bool atTop = std::abs(r.top - a.top) <= 2;
+      const bool atRight =
+          std::abs(r.left - a.right) <= 2 || std::abs(r.right - a.right) <= 2;
+      const bool atBottom = std::abs(r.top - a.bottom) <= 2;
+      return (atLeft && atTop) || (atRight && atBottom);
+    };
+    if (hasWr && near_corner(wr))
+      return true;
+    MONITORINFO mi = {};
+    mi.cbSize = sizeof(mi);
+    HMONITOR mon =
+        ::MonitorFromPoint(POINT{r.left, r.top}, MONITOR_DEFAULTTONULL);
+    return mon && ::GetMonitorInfoW(mon, &mi) &&
+           (near_corner(mi.rcWork) || near_corner(mi.rcMonitor));
   };
 
   com_ptr<ITfRange> pRange;
@@ -402,6 +419,9 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
   bool gotRect = false;
   bool zeroHeightTsf = false;
   RECT zeroHeightRc = {};
+  // 宿主说 S_OK 但给的是占位角点：
+  // 和 TS_E_NOLAYOUT 一样当作排版还没好。
+  bool layoutPending = false;
   if (pRange) {
     hrExt = pContextView->GetTextExt(ec, pRange, &rc, &fClipped);
     if (hrExt == S_OK && in_window(rc) && !is_corner_point(rc)) {
@@ -411,6 +431,8 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
         zeroHeightTsf = true;
         zeroHeightRc = rc;
       }
+    } else if (hrExt == S_OK && is_corner_point(rc)) {
+      layoutPending = true;
     }
   }
 
@@ -430,6 +452,8 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
         gotRect = true;
       } else if (hrFull == TS_E_NOLAYOUT) {
         hrExt = hrFull;
+      } else if (hrFull == S_OK && is_corner_point(rcFull)) {
+        layoutPending = true;
       }
     }
   }
@@ -459,7 +483,7 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
     return true;
   }
 
-  if (hrExt == TS_E_NOLAYOUT && needAsyncRetry)
+  if ((hrExt == TS_E_NOLAYOUT || layoutPending) && needAsyncRetry)
     *needAsyncRetry = true;
 
   // 自绘输入框（如 WPS、搜索栏、微信、游戏窗口）GetTextExt 可能失败、返回 0
@@ -517,11 +541,15 @@ bool WeaselTSF::_QueryCompositionPositionSync(TfEditCookie ec,
 
   nova_diag::LogIfChanged(
       "tsf.pos", src,
-      nova_diag::Format("hr=0x%08lx ext=(%ld,%ld,%ld,%ld) fb=(%ld,%ld,%ld,%ld)",
-                        static_cast<unsigned long>(hrExt), rc.left, rc.top,
-                        rc.right, rc.bottom, fallback.left, fallback.top,
-                        fallback.right, fallback.bottom));
-  if (haveCaret && fixed && hrExt != TS_E_NOLAYOUT) {
+      nova_diag::Format(
+          "hr=0x%08lx ext=(%ld,%ld,%ld,%ld) fb=(%ld,%ld,%ld,%ld) pending=%d",
+          static_cast<unsigned long>(hrExt), rc.left, rc.top, rc.right,
+          rc.bottom, fallback.left, fallback.top, fallback.right,
+          fallback.bottom, layoutPending ? 1 : 0));
+  // 宿主排版没好（TS_E_NOLAYOUT 或占位角点）时，
+  // Win32 光标常是假的（WPS 每次都是同一个 (24,180)），不锁；
+  // 下一次查询（异步重试、下一个键）拿到真实坐标再锁。
+  if (haveCaret && fixed && hrExt != TS_E_NOLAYOUT && !layoutPending) {
     _inputRc = fallback;
     _inputRcSet = true;
   }

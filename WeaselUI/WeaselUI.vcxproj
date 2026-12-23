@@ -297,6 +297,9 @@
     <ClCompile Include="..\nova-ui\src\theme.cc">
       <ObjectFileName>$(IntDir)nova_ui_theme.obj</ObjectFileName>
     </ClCompile>
+    <ClCompile Include="..\nova-ui\src\skin_plan.cc">
+      <ObjectFileName>$(IntDir)nova_ui_skin_plan.obj</ObjectFileName>
+    </ClCompile>
     <ClCompile Include="FullScreenLayout.cpp" />
     <ClCompile Include="HorizontalLayout.cpp" />
     <ClCompile Include="Layout.cpp" />

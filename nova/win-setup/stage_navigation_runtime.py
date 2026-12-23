@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 
-SHARED_BASE = "1fd649233ccd855f848877092db58dd09ff3b230"
+SHARED_BASE = "4db9c8bb7bb32410750386d2eba2432471b1bcea"
 BUILD_REPO = Path(__file__).resolve().parents[2]
 LUA_PATH = "nova-schema/lua"
 
@@ -116,8 +116,8 @@ def stage(shared, data, patch):
             raise ValueError("Shared runtime must contain regular non-executable Lua files")
         changed = git(shared, "diff", "--cached", "--name-only", SHARED_BASE, index=index).stdout.splitlines()
         if (not changed or any(name not in expected_lua for name in changed)
-                or not base_lua <= expected_lua or f"{LUA_PATH}/nova_navigation.lua" not in changed):
-            raise ValueError("Patch must contain the navigation module and only add/change runtime Lua")
+                or not base_lua <= expected_lua or f"{LUA_PATH}/nova_capture.lua" not in changed):
+            raise ValueError("Patch must contain the Windows hook extension and only add/change runtime Lua")
         existing = files_in(data / "lua")
         if any(f"{LUA_PATH}/{name}" not in expected_lua for name in existing):
             raise ValueError("Unexpected carrier Lua; refusing to overwrite this data tree")

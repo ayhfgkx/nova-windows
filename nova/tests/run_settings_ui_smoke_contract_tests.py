@@ -53,9 +53,9 @@ class SettingsSmokeContracts(unittest.TestCase):
 
     def test_import_uses_installed_cli_then_waits_before_settings(self):
         self.assertIn('L"--import"', MAIN)
-        self.assertIn("nova_plugins_app::RunApp(import_path)", MAIN)
+        self.assertIn("nova_plugins_app::RunApp(args.import_path, args.tab, args.category)", MAIN)
         self.assertIn("start_local_import(initial_import_path)", APP)
-        self.assertIn("nova_store::import_plugin(fs::path(path))", APP)
+        self.assertIn("nova_store::import_plugin(fs::path(path), preview.manifest_sha256)", APP)
         self.assertIn("finish_local_import(reinterpret_cast<nova_store::ImportOutcome*>(lp))", APP)
         self.assertIn("np::install_folder(\n      root, user_dir()", STORE)
         self.assertIn("('--import \"' + $PluginPackage + '\"')", SOURCE)

@@ -28,9 +28,10 @@ class RuntimeStagingTests(unittest.TestCase):
         for path in (self.shared / "nova-schema/lua", self.data / "lua", self.data / "plugins",
                      self.patch.parent):
             path.mkdir(parents=True, exist_ok=True)
-        self.lua = self.shared / "nova-schema/lua/nova_quanpin.lua"
+        self.lua = self.shared / "nova-schema/lua/nova_capture.lua"
         self.original = b'local version = "official"\nreturn version\n'
         self.lua.write_bytes(self.original)
+        (self.shared / "nova-schema/lua/nova_quanpin.lua").write_bytes(self.original)
         (self.shared / "nova-schema/lua/nova_hooks.lua").write_bytes(b"return {}\n")
         for checkout in (self.shared, self.repo):
             self.git(checkout, "init", "-q")
@@ -44,12 +45,10 @@ class RuntimeStagingTests(unittest.TestCase):
             patcher = mock.patch.object(runtime, key, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.lua.write_bytes(b'local navigation = require("nova_navigation")\nreturn navigation\n')
+        self.lua.write_bytes(b'local version = "hook-extension"\nreturn version\n')
         delta = self.git(self.shared, "diff", "--binary", "HEAD")
         self.lua.write_bytes(self.original)
-        delta += ("diff --git a/nova-schema/lua/nova_navigation.lua b/nova-schema/lua/nova_navigation.lua\n"
-                  "new file mode 100644\n--- /dev/null\n+++ b/nova-schema/lua/nova_navigation.lua\n"
-                  "@@ -0,0 +1 @@\n+return { version = 2 }\n")
+
         self.patch.write_bytes(delta.encode())
         (self.data / "lua/nova_quanpin.lua").write_bytes(self.original)
         (self.data / "lua/nova_hooks.lua").write_bytes(b"return {}\n")
@@ -86,7 +85,7 @@ class RuntimeStagingTests(unittest.TestCase):
         record = self.stage()
         self.assertEqual(record["shared"]["commit"], runtime.SHARED_BASE)
         self.assertEqual(record["shared"]["patch_sha256"], runtime.digest(self.patch.read_bytes()))
-        self.assertTrue(any("nova_navigation.lua" in row for row in record["shared"]["changes"]))
+        self.assertTrue(any("nova_capture.lua" in row for row in record["shared"]["changes"]))
         for name, content in runtime.files_in(self.shared / "nova-schema/lua").items():
             self.assertEqual(content, (self.data / "lua" / name).read_bytes())
             self.assertEqual(runtime.digest(content), record["lua"][f"lua/{name}"])
@@ -119,7 +118,7 @@ class RuntimeStagingTests(unittest.TestCase):
     def test_already_applied_patch_without_receipt_is_accepted(self):
         self.git(self.shared, "apply", str(self.patch))
         self.stage()
-        self.assertTrue((self.data / "lua/nova_navigation.lua").is_file())
+        self.assertTrue((self.data / "lua/nova_capture.lua").is_file())
 
     def test_unverified_plugin_source_is_ignored_without_reading_or_copying_it(self):
         source = self.repo / "nova/plugins/keymap-letter-cursor"
@@ -148,7 +147,7 @@ class RuntimeStagingTests(unittest.TestCase):
             runtime.main()
         record = json.loads(output.getvalue())
         self.assertNotIn("plugin", record)
-        self.assertTrue((self.data / "lua/nova_navigation.lua").is_file())
+        self.assertTrue((self.data / "lua/nova_capture.lua").is_file())
         self.assertFalse((self.data / "plugins/keymap-letter-cursor").exists())
 
     def test_cli_rejects_removed_plugin_option_before_staging(self):
@@ -233,7 +232,7 @@ class RuntimeStagingTests(unittest.TestCase):
 
     def test_changed_staged_runtime_is_not_silently_overwritten(self):
         self.stage()
-        path = self.data / "lua/nova_navigation.lua"
+        path = self.data / "lua/nova_capture.lua"
         path.write_bytes(b"changed after staging")
         with self.assertRaisesRegex(ValueError, "Staged runtime/source changed"):
             self.stage()

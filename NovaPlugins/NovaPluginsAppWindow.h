@@ -7,6 +7,8 @@
 
 namespace nova_plugins_app {
 
-int RunApp(const std::wstring& initial_import_path = L"");
+int RunApp(const std::wstring& initial_import_path = L"",
+           const std::string& initial_tab = "",
+           const std::string& initial_category = "");
 
 }  // namespace nova_plugins_app

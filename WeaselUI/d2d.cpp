@@ -34,10 +34,8 @@ bool ProbeGraphicsDlls(const char** missing_name) {
     const wchar_t* wide;
     const char* ascii;
   } kRequired[] = {
-      {L"d3d11.dll", "d3d11.dll"},
-      {L"dxgi.dll", "dxgi.dll"},
-      {L"d2d1.dll", "d2d1.dll"},
-      {L"dcomp.dll", "dcomp.dll"},
+      {L"d3d11.dll", "d3d11.dll"},   {L"dxgi.dll", "dxgi.dll"},
+      {L"d2d1.dll", "d2d1.dll"},     {L"dcomp.dll", "dcomp.dll"},
       {L"dwrite.dll", "dwrite.dll"},
   };
   for (const auto& dll : kRequired) {
@@ -792,8 +790,8 @@ void D2D::UpdateDpiForMonitor(HMONITOR mon) {
   if (!mon || !IsWindows8Point1OrGreater())
     return;
   UINT x = 0, y = 0;
-  if (FAILED(nova_win::GetDpiForMonitorCompat(mon, MDT_EFFECTIVE_DPI, &x,
-                                              &y)) ||
+  if (FAILED(
+          nova_win::GetDpiForMonitorCompat(mon, MDT_EFFECTIVE_DPI, &x, &y)) ||
       y == 0)
     return;
   const auto oldDpiScaleFontPoint = m_dpiScaleFontPoint;

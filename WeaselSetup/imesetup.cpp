@@ -185,8 +185,8 @@ static bool install_tip_via_input_dll(const std::wstring& title,
   if (fn) {
     ok = fn(title.c_str(), uninstall ? kIlotUninstall : 0) != FALSE;
     log_setup_line(std::string("InstallLayoutOrTip(") +
-                   (uninstall ? "uninstall" : "install") +
-                   ") -> " + (ok ? "ok" : "failed"));
+                   (uninstall ? "uninstall" : "install") + ") -> " +
+                   (ok ? "ok" : "failed"));
   } else {
     log_setup_line("input.dll missing InstallLayoutOrTip export");
   }
@@ -241,9 +241,9 @@ static user_language_profile_result update_user_language_profile(
                      std::to_string(exit_code) +
                      ", falling back to InstallLayoutOrTip");
     } else {
-      log_setup_line("powershell.exe unavailable (err=" +
-                     std::to_string(GetLastError()) +
-                     "), falling back to InstallLayoutOrTip");
+      log_setup_line(
+          "powershell.exe unavailable (err=" + std::to_string(GetLastError()) +
+          "), falling back to InstallLayoutOrTip");
     }
   }
 

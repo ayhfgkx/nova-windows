@@ -1,4 +1,4 @@
-﻿#include "stdafx.h"
+#include "stdafx.h"
 #include <RimeWithWeasel.h>
 #include <StringAlgorithm.hpp>
 #include <WeaselConstants.h>
@@ -15,6 +15,8 @@
 #include <NovaOptions.h>
 #include <NovaPlugins.h>
 #include <NovaWireCodec.h>
+#include <dwrite_2.h>
+#include <wrl/client.h>
 
 #define TRANSPARENT_COLOR 0x00000000
 
@@ -36,6 +38,39 @@ static bool NovaProperty(RimeSessionId session_id,
     return false;
   out = string_to_wstring(buffer.data(), CP_UTF8);
   return true;
+}
+
+// Nova 繁体输出（会话属性 nova_output，
+// 由 mode-switch 这类插件设置）：
+// 引擎上屏已在 librime 的 FormatText 里转换；
+// 界面显示的词块树、候选、预编辑和前端自己发的上屏在这里转。
+// 没设时原样返回。
+static std::string NovaOutputConfig(RimeSessionId session_id) {
+  char buffer[64] = {0};
+  if (!session_id ||
+      !rime_api->get_property(session_id, "nova_output", buffer,
+                              sizeof(buffer)) ||
+      buffer[sizeof(buffer) - 1] != 0)
+    return std::string();
+  return buffer;
+}
+
+static std::string NovaOutputU8(const std::string& config,
+                                const std::string& text) {
+  if (config.empty() || text.empty())
+    return text;
+  char* converted = RimeNovaOutputConvert(config.c_str(), text.c_str());
+  if (!converted)
+    return text;
+  std::string out = converted;
+  RimeNovaOutputFree(converted);
+  return out;
+}
+
+static void NovaOutputWide(const std::string& config, std::wstring& text) {
+  if (config.empty() || text.empty())
+    return;
+  text = string_to_wstring(NovaOutputU8(config, wtou8(text)).c_str(), CP_UTF8);
 }
 
 // Returns true (and fills `nova`) when the Nova schema is driving this session.
@@ -65,6 +100,7 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
   nova.has_raw = NovaProperty(session_id, "nova_qp_raw", 4096, nova.qp_raw);
   nova.has_map = NovaProperty(session_id, "nova_qp_map", 16384, nova.qp_map);
   nova.has_caret = NovaProperty(session_id, "nova_qp_caret", 64, nova.qp_caret);
+  NovaProperty(session_id, "nova_alt_label_start", 16, nova.alt_label_start);
   std::wstring idle_str;
   if (NovaProperty(session_id, "nova_idle_ms", 32, idle_str) &&
       !idle_str.empty())
@@ -83,6 +119,19 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
     nova.tree = tree_display;
     nova.has_tree = true;
   }
+  const std::string output = NovaOutputConfig(session_id);
+  if (nova.has_tree && NovaProperty(session_id, "nova_annotations", 1024, nova.annotations) &&
+      !nova.annotations.empty()) {
+    std::wstring source, generation, scheme;
+    NovaProperty(session_id, "nova_aux_scheme", 256, scheme);
+    NovaProperty(session_id, "nova_plugins_gen", 64, generation);
+    if (!NovaProperty(session_id, "nova_annotation_source", 16384, source) ||
+        source != nova.input + L"\n" + nova.cursor + L"\n" + generation + L"\n" + scheme + L"\n" + nova.tree)
+      nova.annotations.clear();
+  }
+  NovaOutputWide(output, nova.tree);
+  NovaOutputWide(output, nova.list);
+  NovaOutputWide(output, nova.pending_prefix);
   nova.on = true;
   return true;
 }
@@ -367,6 +416,19 @@ BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,
     _SetActiveSession(ipc_id);
     return TRUE;
   }
+  // TSF 通常已经送来小写字母。仅对本会话声明的 Ctrl/Alt 大写字母做归一化。
+  // 不注册系统热键，保留原有的按键返回值及释放事件。
+  if ((keyEvent.mask == ibus::CONTROL_MASK || keyEvent.mask == ibus::ALT_MASK) &&
+      keyEvent.keycode >= 'A' && keyEvent.keycode <= 'Z' &&
+      !rime_api->get_option(session_id, "ascii_mode")) {
+    const char* input = rime_api->get_input(session_id);
+    const auto letter = static_cast<wchar_t>(keyEvent.keycode - 'A' + 'a');
+    const std::wstring token = L":" + std::to_wstring(keyEvent.mask) + letter + L":";
+    std::wstring capture;
+    if (input && *input && NovaProperty(session_id, "nova_key_capture", 192, capture) &&
+        capture.find(token) != std::wstring::npos)
+      keyEvent.keycode = letter;
+  }
   Bool handled = rime_api->process_key(session_id, keyEvent.keycode,
                                        expand_ibus_modifier(keyEvent.mask));
   // vim_mode when keydown only
@@ -413,7 +475,8 @@ void RimeWithWeaselHandler::_NovaTakeTyped(RimeSessionId session_id) {
   }
   std::wstring pending;
   if (NovaProperty(session_id, "nova_pending_prefix", 4096, pending))
-    m_nova_pending_commit += wtou8(pending);
+    m_nova_pending_commit +=
+        NovaOutputU8(NovaOutputConfig(session_id), wtou8(pending));
   m_nova_pending_commit += text;
   rime_api->clear_composition(session_id);
 }
@@ -826,6 +889,18 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
   // set app specific options
   if (!app_name.empty()) {
     rime_api->set_property(session_id, "client_app", app_name.c_str());
+    // Nova: per-app learning (nova_learned_apps.txt,
+    // nova_lm/personal_memory_apps.tsv) keys on nova_lm_app, the exe name here
+    // (the macOS frontend sends the bundle ID). Password managers learn nothing
+    // (nova_learn_off).
+    rime_api->set_property(session_id, "nova_lm_app", app_name.c_str());
+    static const char* kLearnBlocked[] = {"1password.exe", "bitwarden.exe",
+                                          "keepassxc.exe", "keepass.exe"};
+    bool learn_off = false;
+    for (const char* blocked : kLearnBlocked)
+      if (app_name == blocked)
+        learn_off = true;
+    rime_api->set_property(session_id, "nova_learn_off", learn_off ? "1" : "");
 
     auto it = m_app_options.find(app_name);
     if (it != m_app_options.end()) {
@@ -844,12 +919,15 @@ void RimeWithWeaselHandler::_ReadClientInfo(WeaselSessionId ipc_id,
 }
 
 void RimeWithWeaselHandler::_GetCandidateInfo(CandidateInfo& cinfo,
-                                              RimeContext& ctx) {
+                                              RimeContext& ctx,
+                                              RimeSessionId session_id) {
+  const std::string output = NovaOutputConfig(session_id);
   cinfo.candies.resize(ctx.menu.num_candidates);
   cinfo.comments.resize(ctx.menu.num_candidates);
   cinfo.labels.resize(ctx.menu.num_candidates);
   for (int i = 0; i < ctx.menu.num_candidates; ++i) {
-    cinfo.candies[i].str = escape_string(u8tow(ctx.menu.candidates[i].text));
+    cinfo.candies[i].str = escape_string(
+        u8tow(NovaOutputU8(output, ctx.menu.candidates[i].text).c_str()));
     if (ctx.menu.candidates[i].comment) {
       cinfo.comments[i].str =
           escape_string(u8tow(ctx.menu.candidates[i].comment));
@@ -922,6 +1000,10 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
                          m_nova_keymap_dirs.c_str());
   rime_api->set_property(session_id, "nova_algebra_dirs",
                          m_nova_algebra_dirs.c_str());
+  rime_api->set_property(session_id, "nova_fuzzy",
+                         nova::fuzzy_property().c_str());
+  rime_api->set_property(session_id, "nova_missing_blocks",
+                         m_nova_missing_blocks.c_str());
   rime_api->set_property(session_id, "nova_punct_dirs",
                          m_nova_punct_dirs.c_str());
   rime_api->set_property(session_id, "nova_lm_model", m_nova_lm_model.c_str());
@@ -938,6 +1020,7 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
                          wtou8(nova::input_style()).c_str());
   rime_api->set_property(session_id, "nova_lm_auto_fix",
                          std::to_string(nova::auto_fix_chars()).c_str());
+  rime_api->set_property(session_id, "nova_aux_scheme", wtou8(nova::aux()).c_str());
   rime_api->set_property(session_id, "nova_plugins_gen",
                          std::to_string(nova::plugins_gen()).c_str());
   for (const auto& t : nova::kToggles)
@@ -955,6 +1038,183 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
 
 // lua 用 io.open 读插件，Windows
 // 上它按系统代码页解释路径：路径里有中文（用户名）时换成 8.3 短路径。
+// 探测本机 DirectWrite 是否缺少 CJK
+// 扩展区（A–I）字形，返回逗号分隔的缺失区号（如 "C,D,E,F,H,I"）。 通过动态加载
+// dwrite.dll 调用 IDWriteFactory2::GetSystemFontFallback，不增加额外链接依赖。
+struct NovaProbeTextSource : public IDWriteTextAnalysisSource {
+  std::wstring text;
+  explicit NovaProbeTextSource(std::wstring t) : text(std::move(t)) {}
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+    if (!ppv)
+      return E_POINTER;
+    if (riid == __uuidof(IUnknown) ||
+        riid == __uuidof(IDWriteTextAnalysisSource)) {
+      *ppv = static_cast<IDWriteTextAnalysisSource*>(this);
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return 1; }
+  ULONG STDMETHODCALLTYPE Release() override { return 1; }
+  HRESULT STDMETHODCALLTYPE GetTextAtPosition(UINT32 pos,
+                                              const WCHAR** out,
+                                              UINT32* len) override {
+    if (pos >= text.size()) {
+      *out = nullptr;
+      *len = 0;
+      return S_OK;
+    }
+    *out = text.c_str() + pos;
+    *len = static_cast<UINT32>(text.size() - pos);
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE GetTextBeforePosition(UINT32 pos,
+                                                  const WCHAR** out,
+                                                  UINT32* len) override {
+    if (pos == 0 || pos > text.size()) {
+      *out = nullptr;
+      *len = 0;
+      return S_OK;
+    }
+    *out = text.c_str();
+    *len = pos;
+    return S_OK;
+  }
+  DWRITE_READING_DIRECTION STDMETHODCALLTYPE
+  GetParagraphReadingDirection() override {
+    return DWRITE_READING_DIRECTION_LEFT_TO_RIGHT;
+  }
+  HRESULT STDMETHODCALLTYPE GetLocaleName(UINT32 pos,
+                                          UINT32* len,
+                                          const WCHAR** locale) override {
+    *len = static_cast<UINT32>(text.size() - pos);
+    *locale = L"zh-CN";
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE
+  GetNumberSubstitution(UINT32 pos,
+                        UINT32* len,
+                        IDWriteNumberSubstitution** sub) override {
+    *len = static_cast<UINT32>(text.size() - pos);
+    *sub = nullptr;
+    return S_OK;
+  }
+};
+
+static std::string ProbeMissingCJKBlocks() {
+  HMODULE mod = ::LoadLibraryW(L"dwrite.dll");
+  if (!mod)
+    return "";
+  using DWriteCreateFactoryFn =
+      HRESULT(WINAPI*)(DWRITE_FACTORY_TYPE, REFIID, IUnknown**);
+  auto create_fn = reinterpret_cast<DWriteCreateFactoryFn>(
+      ::GetProcAddress(mod, "DWriteCreateFactory"));
+  if (!create_fn) {
+    ::FreeLibrary(mod);
+    return "";
+  }
+  Microsoft::WRL::ComPtr<IDWriteFactory2> factory;
+  if (FAILED(create_fn(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory2),
+                       reinterpret_cast<IUnknown**>(factory.GetAddressOf()))) ||
+      !factory) {
+    ::FreeLibrary(mod);
+    return "";
+  }
+  Microsoft::WRL::ComPtr<IDWriteFontFallback> fallback;
+  Microsoft::WRL::ComPtr<IDWriteFontCollection> sys_fonts;
+  if (FAILED(factory->GetSystemFontFallback(&fallback)) || !fallback ||
+      FAILED(factory->GetSystemFontCollection(&sys_fonts)) || !sys_fonts) {
+    ::FreeLibrary(mod);
+    return "";
+  }
+  struct Probe {
+    const char* block;
+    uint32_t cp;
+  };
+  static constexpr Probe kProbes[] = {
+      {"A", 0x3400},  {"B", 0x20974}, {"C", 0x2A7F2},
+      {"D", 0x2B740}, {"E", 0x2B820}, {"F", 0x2CEB0},
+      {"I", 0x2EBF0}, {"G", 0x30000}, {"H", 0x31350},
+  };
+  std::string out;
+  for (const auto& p : kProbes) {
+    std::wstring s;
+    if (p.cp <= 0xFFFF) {
+      s.push_back(static_cast<wchar_t>(p.cp));
+    } else {
+      const uint32_t v = p.cp - 0x10000;
+      s.push_back(static_cast<wchar_t>(0xD800 + (v >> 10)));
+      s.push_back(static_cast<wchar_t>(0xDC00 + (v & 0x3FF)));
+    }
+    NovaProbeTextSource src(s);
+    UINT32 mapped_len = 0;
+    FLOAT scale = 1.0f;
+    Microsoft::WRL::ComPtr<IDWriteFont> font;
+    bool ok = false;
+    if (SUCCEEDED(fallback->MapCharacters(
+            &src, 0, static_cast<UINT32>(s.size()), sys_fonts.Get(),
+            L"Microsoft YaHei", DWRITE_FONT_WEIGHT_REGULAR,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, &mapped_len,
+            &font, &scale)) &&
+        font && mapped_len > 0) {
+      BOOL exists = FALSE;
+      if (SUCCEEDED(font->HasCharacter(p.cp, &exists)) && exists)
+        ok = true;
+    }
+    if (!ok) {
+      if (!out.empty())
+        out += ',';
+      out += p.block;
+    }
+  }
+  factory.Reset();
+  fallback.Reset();
+  sys_fonts.Reset();
+  ::FreeLibrary(mod);
+  return out;
+}
+
+static bool HasCodepointInMissingBlocks(const std::wstring& s,
+                                        const std::string& missing_blocks) {
+  if (missing_blocks.empty() || s.empty())
+    return false;
+  for (size_t i = 0; i < s.size(); ++i) {
+    uint32_t cp = s[i];
+    if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < s.size()) {
+      const uint32_t lo = s[i + 1];
+      if (lo >= 0xDC00 && lo <= 0xDFFF) {
+        cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
+        ++i;
+      }
+    }
+    char blk = 0;
+    if (cp >= 0x20000) {
+      if (cp <= 0x2A6DF)
+        blk = 'B';
+      else if (cp <= 0x2B73F)
+        blk = 'C';
+      else if (cp <= 0x2B81F)
+        blk = 'D';
+      else if (cp <= 0x2CEAF)
+        blk = 'E';
+      else if (cp <= 0x2EBEF)
+        blk = 'F';
+      else if (cp <= 0x2EE5F)
+        blk = 'I';
+      else if (cp >= 0x30000 && cp <= 0x3134F)
+        blk = 'G';
+      else if (cp >= 0x31350 && cp <= 0x323AF)
+        blk = 'H';
+    } else if (cp >= 0x3400 && cp <= 0x4DBF) {
+      blk = 'A';
+    }
+    if (blk && missing_blocks.find(blk) != std::string::npos)
+      return true;
+  }
+  return false;
+}
+
 static std::string NovaLuaPath(const std::filesystem::path& dir) {
   std::wstring w = dir.wstring();
   bool ascii = true;
@@ -985,6 +1245,7 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
   m_nova_keymap_dirs.clear();
   m_nova_algebra_dirs.clear();
   m_nova_punct_dirs.clear();
+  m_nova_missing_blocks = ProbeMissingCJKBlocks();
   m_nova_lm_model.clear();
   m_nova_lm_tau.clear();
   m_nova_lm_repick_tau.clear();
@@ -1006,6 +1267,11 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
   std::map<std::string, bool> enabled_map;
   for (const auto& kv : nova::plugin_choices())
     enabled_map[wtou8(kv.first)] = kv.second;
+  // 模糊音改成内置开关以后做一次：开着的 algebra 插件（市场的 fuzzy-mandarin
+  // 这些）每条规则都是内置的某一对时，打开这几对，把插件记为已被内置取代
+  // （插件保持开着，退回 1.0.6.2 时模糊音不丢；和 Mac 版
+  // NovaOptions.migrateFuzzyPlugins 一样）。
+  const bool migrate_fuzzy = !nova::reg_dword(L"NovaFuzzyMigrated", 0);
   for (const auto& p : nova_plugins::scan(builtin, user, &enabled_map)) {
     if (!p.usable() ||
         !nova_plugins::is_enabled(enabled_map, p.id, p.builtin, p.type))
@@ -1027,6 +1293,18 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
         m_nova_keymap_dirs += '\n';
       m_nova_keymap_dirs += NovaLuaPath(p.dir);
     } else if (p.type == "algebra") {
+      if (nova::fuzzy_superseded(p.id))
+        continue;
+      std::string rules;
+      std::vector<std::string> pairs;
+      if (migrate_fuzzy &&
+          nova_plugins::read_file(p.dir / L"rules.tsv", &rules) &&
+          nova::builtin_fuzzy_pairs(rules, &pairs)) {
+        for (const auto& id : pairs)
+          nova::set_fuzzy_pair(id.c_str(), true);
+        nova::add_fuzzy_superseded(p.id);
+        continue;
+      }
       if (!m_nova_algebra_dirs.empty())
         m_nova_algebra_dirs += '\n';
       m_nova_algebra_dirs += NovaLuaPath(p.dir);
@@ -1057,6 +1335,8 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
     }
   }
 
+  if (migrate_fuzzy)
+    nova::set_reg_dword(L"NovaFuzzyMigrated", 1);
   if (stored == L"zrm" || stored == L"quanpin")
     return;
   // 选着的插件没了、文件坏了：用自然码（和 Mac 版 NovaOptions.layout 一样）。
@@ -1315,6 +1595,22 @@ void RimeWithWeaselHandler::_UpdateUI(WeaselSessionId ipc_id) {
     if (session_status.oop_ui) {
       if (weasel_status.composing) {
         _GetContext(weasel_context, session_id);
+        if (!m_nova_missing_blocks.empty() && !nova::missing_glyph_notified()) {
+          bool hit = HasCodepointInMissingBlocks(weasel_context.nova.tree,
+                                                 m_nova_missing_blocks);
+          if (!hit) {
+            for (const auto& c : weasel_context.cinfo.candies) {
+              if (HasCodepointInMissingBlocks(c.str, m_nova_missing_blocks)) {
+                hit = true;
+                break;
+              }
+            }
+          }
+          if (hit) {
+            if (m_on_missing_glyph)
+              m_on_missing_glyph();
+          }
+        }
         ServerUiSnapshot snap;
         snap.ctx = std::move(weasel_context);
         snap.status = weasel_status;
@@ -1628,7 +1924,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     bool has_candidates = ctx.menu.num_candidates > 0;
     CandidateInfo cinfo;
     if (has_candidates) {
-      _GetCandidateInfo(cinfo, ctx);
+      _GetCandidateInfo(cinfo, ctx, session_id);
     }
     if (is_composing) {
       const auto& preedit = ctx.composition.preedit;
@@ -1642,7 +1938,16 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
       switch (session_status.style.preedit_type) {
         case UIStyle::PREVIEW: {
           if (ctx.commit_text_preview) {
-            const char* first_utf8 = ctx.commit_text_preview;
+            // 繁体输出：转换后长度不变才用（光标下标按字数算）。
+            const std::string preview_raw = ctx.commit_text_preview;
+            const std::string preview_out =
+                NovaOutputU8(NovaOutputConfig(session_id), preview_raw);
+            const char* first_utf8 =
+                utf8towcslen(preview_out.c_str(), (int)preview_out.size()) ==
+                        utf8towcslen(preview_raw.c_str(),
+                                     (int)preview_raw.size())
+                    ? preview_out.c_str()
+                    : ctx.commit_text_preview;
             const size_t first_len = std::strlen(first_utf8);
             const std::wstring first_w = escape_string(u8tow(first_utf8));
             const std::wstring tmp = u8towstring(first_utf8, (int)first_len);
@@ -1728,7 +2033,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
     if (is_composing) {
       // Capture is needed with either panel mode.
       std::wstring key_capture;
-      NovaProperty(session_id, "nova_key_capture", 64, key_capture);
+      NovaProperty(session_id, "nova_key_capture_hook", 64, key_capture);
       body.append(L"ctx.nova.key_capture=")
           .append(escape_string(key_capture))
           .append(L"\n");
@@ -1768,6 +2073,14 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         if (!nova.pending_prefix.empty())
           body.append(L"ctx.nova.pending_prefix=")
               .append(escape_string(nova.pending_prefix))
+              .append(L"\n");
+        if (!nova.annotations.empty())
+          body.append(L"ctx.nova.annotations=")
+              .append(escape_string(nova.annotations))
+              .append(L"\n");
+        if (!nova.alt_label_start.empty())
+          body.append(L"ctx.nova.alt_label_start=")
+              .append(escape_string(nova.alt_label_start))
               .append(L"\n");
         if (nova.has_caret)
           body.append(L"ctx.nova.qp_caret=")
@@ -2359,7 +2672,15 @@ void RimeWithWeaselHandler::_GetContext(Context& weasel_context,
   RIME_STRUCT(RimeContext, ctx);
   if (rime_api->get_context(session_id, &ctx)) {
     if (ctx.composition.length > 0) {
-      weasel_context.preedit.str = u8tow(ctx.composition.preedit);
+      // 繁体输出：转换后长度不变才用，高亮范围按原文的下标算。
+      const std::string preedit_out =
+          NovaOutputU8(NovaOutputConfig(session_id), ctx.composition.preedit);
+      weasel_context.preedit.str =
+          utf8towcslen(preedit_out.c_str(), (int)preedit_out.size()) ==
+                  utf8towcslen(ctx.composition.preedit,
+                               (int)std::strlen(ctx.composition.preedit))
+              ? u8tow(preedit_out.c_str())
+              : u8tow(ctx.composition.preedit);
       if (ctx.composition.sel_start < ctx.composition.sel_end) {
         TextAttribute attr;
         attr.type = HIGHLIGHTED;
@@ -2373,7 +2694,7 @@ void RimeWithWeaselHandler::_GetContext(Context& weasel_context,
     }
     if (ctx.menu.num_candidates) {
       CandidateInfo& cinfo(weasel_context.cinfo);
-      _GetCandidateInfo(cinfo, ctx);
+      _GetCandidateInfo(cinfo, ctx, session_id);
       for (auto& cand : cinfo.candies)
         cand.str = unescape_string(cand.str);
       for (auto& label : cinfo.labels)

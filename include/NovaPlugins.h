@@ -16,6 +16,7 @@
 //   clang++ -std=c++17 nova/tests/plugins/novaplugin_check.cpp -Iinclude
 // 字符串一律 UTF-8。
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -34,6 +35,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "NovaVersion.h"
 
 namespace nova_plugins {
 
@@ -41,7 +43,7 @@ namespace fs = std::filesystem;
 
 // min_nova 和它比。可通过编译宏 NOVA_APP_VERSION 覆盖，发版时与 novaplugin.py
 // 的 NOVA_VERSION 保持一致。
-inline constexpr const char* kFallbackNovaVersion = "1.0.6";
+inline constexpr const char* kFallbackNovaVersion = "1.0.6.3";
 
 inline constexpr bool is_valid_nova_version(const char* raw) {
   if (!raw || raw[0] == '\0')
@@ -776,6 +778,12 @@ inline const std::set<std::string>& model_only_extensions() {
   return v;
 }
 
+// 只有字体插件可以带这些扩展名。
+inline const std::set<std::string>& font_only_extensions() {
+  static const std::set<std::string> v = {"ttf", "otf", "ttc"};
+  return v;
+}
+
 // 打包工具顺手带进来的，忽略。
 inline bool ignored_name(const std::string& name) {
   return name == ".DS_Store" || name == "__MACOSX";
@@ -867,6 +875,20 @@ struct Check {
   std::vector<std::string> errors;
   std::vector<std::string> warnings;
 
+  static bool supports_type(const std::string& value) {
+    static const std::unordered_set<std::string> kTypes = {
+        "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
+        "phrase",    "hook", "algebra", "model", "punct", "font"};
+    return kTypes.count(value) != 0;
+  }
+
+  static bool supports_capability(const std::string& value) {
+    static const std::unordered_set<std::string> kCaps = {
+        "candidate_annotation", "navigation", "capture_keys", "clear_composition", "override_empty_tree", "toggle_mode",
+        "transform_text"};
+    return kCaps.count(value) != 0;
+  }
+
   static constexpr double kAuxCoverage = 0.99;
   static constexpr size_t kReadmeMaxBytes = 256 * 1024;
 
@@ -894,13 +916,10 @@ struct Check {
       errors.push_back(u8"文件夹名 " + *folder_name + u8" 和 id " + id +
                        u8" 不一致");
     const std::string type = m.str("type");
-    static const std::unordered_set<std::string> kTypes = {
-        "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
-        "phrase",    "hook", "algebra", "model", "punct"};
-    if (!kTypes.count(type)) {
+    if (!supports_type(type)) {
       errors.push_back(
           u8"type 只能是 shuangpin | aux | table | dict | theme | keymap | "
-          u8"phrase | hook | algebra | model | punct");
+          u8"phrase | hook | algebra | model | punct | font");
     } else {
       static const std::unordered_set<std::string> kCommonKeys = {
           "id",       "type",        "name",        "version",  "author",
@@ -922,6 +941,7 @@ struct Check {
                {"arch", "role", "tokenizer", "context", "tau", "repick_tau",
                 "reranker_weight", "eval", "charmap", "rare"}},
               {"punct", {}},
+              {"font", {"families"}},
           };
       const auto& extra = kTypeKeys.at(type);
       for (const auto& k : m.keys) {
@@ -999,11 +1019,12 @@ struct Check {
         if (m.maps.count("capabilities")) {
           errors.push_back(u8"capabilities 应为列表或逗号分隔字符串");
         } else {
-          static const std::unordered_set<std::string> kCaps = {
-              "clear_composition", "override_empty_tree", "navigation",
-              "capture_keys"};
-          for (const auto& item : collect_items("capabilities")) {
-            if (!kCaps.count(item))
+          const auto caps = collect_items("capabilities");
+          if (std::find(caps.begin(), caps.end(), "capture_keys") != caps.end() &&
+              std::find(caps.begin(), caps.end(), "navigation") == caps.end())
+            errors.push_back(u8"capture_keys 必须同时声明 navigation");
+          for (const auto& item : caps) {
+            if (!supports_capability(item))
               errors.push_back(u8"capabilities 含有未知能力：" + item);
           }
         }
@@ -1020,10 +1041,9 @@ struct Check {
         errors.push_back(u8"appearance 只能是 light 或 dark，现在是 " + av);
     }
     if (const auto* min_nova = m.get("min_nova")) {
-      const auto have = version_tuple(nova_version),
-                 need = version_tuple(*min_nova);
-      if (std::lexicographical_compare(have.begin(), have.end(), need.begin(),
-                                       need.end()))
+      // 规则见 NovaVersion.h（1.1.0-beta.N 早于 1.1.0）；
+      // 和 Python、Swift 校验器一致。
+      if (::nova_version::compare(nova_version, *min_nova) < 0)
         errors.push_back(u8"要 Nova " + *min_nova + u8" 以上");
     }
     for (const auto& kv : files) {
@@ -1061,7 +1081,7 @@ struct Check {
       else if (type == "dict")
         check_dict(it->second, syllables);
       else if (type == "theme")
-        check_theme(it->second);
+        check_theme(it->second, files);
       else if (type == "keymap")
         check_keymap(it->second);
       else if (type == "phrase")
@@ -1074,6 +1094,8 @@ struct Check {
         check_model(it->second);
       else if (type == "punct")
         check_punct(it->second);
+    } else if (type == "font") {
+      check_font(files);
     }
   }
 
@@ -1097,6 +1119,8 @@ struct Check {
         errors.push_back(name + u8"：插件只能带数据，不能带脚本或可执行文件");
       else if (model_only_extensions().count(ext) && type != "model")
         errors.push_back(name + u8"：只有模型插件可以带 ." + ext + u8" 文件");
+      else if (font_only_extensions().count(ext) && type != "font")
+        errors.push_back(name + u8"：只有字体插件可以带 ." + ext + u8" 文件");
       else if (hash != listed.end()) {
         std::string actual;
         if (precomputed_hashes) {
@@ -1469,24 +1493,389 @@ struct Check {
                          u8" 条含非标准音节，加载时会跳过");
   }
 
-  void check_theme(const std::string& data) {
+  static bool parse_png_size(const std::string& data,
+                             uint32_t* w_out,
+                             uint32_t* h_out) {
+    if (data.size() < 24)
+      return false;
+    static const unsigned char kSig[16] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A,
+                                           0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+                                           0x49, 0x48, 0x44, 0x52};
+    for (int i = 0; i < 16; ++i)
+      if (static_cast<unsigned char>(data[i]) != kSig[i])
+        return false;
+    auto u32 = [&](size_t off) -> uint32_t {
+      return (static_cast<uint32_t>(static_cast<unsigned char>(data[off]))
+              << 24) |
+             (static_cast<uint32_t>(static_cast<unsigned char>(data[off + 1]))
+              << 16) |
+             (static_cast<uint32_t>(static_cast<unsigned char>(data[off + 2]))
+              << 8) |
+             static_cast<uint32_t>(static_cast<unsigned char>(data[off + 3]));
+    };
+    const uint32_t w = u32(16), h = u32(20);
+    if (w == 0 || h == 0)
+      return false;
+    *w_out = w;
+    *h_out = h;
+    return true;
+  }
+
+  static bool parse_skin_int(const std::string& raw, int lo, int hi, int* out) {
+    const std::string s = detail::scalar(raw);
+    if (s.empty())
+      return false;
+    size_t i = 0;
+    if (s[0] == '-') {
+      if (lo >= 0 || s.size() == 1)
+        return false;
+      i = 1;
+    }
+    for (; i < s.size(); ++i)
+      if (s[i] < '0' || s[i] > '9')
+        return false;
+    long long v = 0;
+    try {
+      v = std::stoll(s);
+    } catch (...) {
+      return false;
+    }
+    if (v < lo || v > hi)
+      return false;
+    *out = static_cast<int>(v);
+    return true;
+  }
+
+  static bool parse_skin_insets(const std::string& raw,
+                                int hi,
+                                std::array<int, 4>* out) {
+    const std::string s = trim(raw);
+    if (s.size() < 2 || s.front() != '[' || s.back() != ']')
+      return false;
+    const auto parts = detail::split_flow_items(s.substr(1, s.size() - 2));
+    if (parts.size() != 4)
+      return false;
+    for (size_t i = 0; i < 4; ++i)
+      if (!parse_skin_int(parts[i], 0, hi, &(*out)[i]))
+        return false;
+    return true;
+  }
+
+  static bool parse_skin_inline_map(const std::string& raw,
+                                    std::map<std::string, std::string>* out) {
+    out->clear();
+    const std::string s = trim(raw);
+    if (s.size() < 2 || s.front() != '{' || s.back() != '}')
+      return false;
+    const std::string inner = trim(s.substr(1, s.size() - 2));
+    if (inner.empty())
+      return false;
+    for (const auto& part : detail::split_flow_items(inner)) {
+      const size_t colon = part.find(':');
+      if (colon == std::string::npos)
+        return false;
+      const std::string k = detail::scalar(part.substr(0, colon));
+      const std::string v = detail::scalar(part.substr(colon + 1));
+      if (k.empty() || out->count(k))
+        return false;
+      (*out)[k] = v;
+    }
+    return true;
+  }
+
+  static bool is_png_name(const std::string& name) {
+    return name.size() >= 5 && lower(name.substr(name.size() - 4)) == ".png";
+  }
+
+  std::set<std::string> check_skin(const std::string& data,
+                                   const Files& files) {
+    static constexpr size_t kSkinMaxBytes = 16384;
+    static constexpr uint32_t kSkinMaxEdge = 2048;
+    static constexpr size_t kSkinMaxPngBytes = 8 * 1024 * 1024;
+    static constexpr uint64_t kSkinMaxPngPixels = 4194304;
+    static constexpr size_t kSkinMaxDecorations = 16;
+    static const std::unordered_set<std::string> kDecoKeys = {
+        "image", "side",    "mode",    "layer", "width", "x",
+        "y",     "opacity", "spacing", "count", "avoid"};
+    static const std::unordered_set<std::string> kSides = {"left", "right",
+                                                           "top", "bottom"};
+    static const std::unordered_set<std::string> kModes = {
+        "start", "center", "end", "repeat", "space-between", "stretch"};
+    static const std::unordered_set<std::string> kSideModes = {"start",
+                                                               "center", "end"};
+    static const std::unordered_set<std::string> kAvoids = {
+        "none", "left", "right", "top", "bottom"};
+
+    std::set<std::string> referenced;
+    if (data.size() > kSkinMaxBytes) {
+      errors.push_back(u8"skin.yaml 太大（不能超过 16 KB）");
+      return referenced;
+    }
+    const size_t before = errors.size();
+    const auto lines = text_lines(data, "skin.yaml", &errors);
+    if (errors.size() > before)
+      return referenced;
+
+    bool in_decorations = false;
+    std::set<std::string> seen;
+    bool has_version = false;
+    std::string frame_name;
+    bool has_slice = false;
+    std::array<int, 4> slice_vals{};
+    std::vector<std::string> raw_decorations;
+    bool too_many_decos = false;
+    bool bad_deco_fmt = false;
+
+    for (const auto& line : lines) {
+      const std::string raw = detail::strip_comment(line);
+      const std::string s = trim(raw);
+      if (s.empty())
+        continue;
+      size_t indent = 0;
+      while (indent < raw.size() && (raw[indent] == ' ' || raw[indent] == '\t'))
+        ++indent;
+      if (indent > 0) {
+        if (!in_decorations || s[0] != '-') {
+          errors.push_back(u8"skin.yaml 含有不合法的缩进行");
+          continue;
+        }
+        const std::string item = trim(s.substr(1));
+        if (raw_decorations.size() >= kSkinMaxDecorations) {
+          if (!too_many_decos) {
+            errors.push_back(u8"skin.yaml 的 decorations 不能超过 16 层");
+            too_many_decos = true;
+          }
+          continue;
+        }
+        raw_decorations.push_back(item);
+        continue;
+      }
+      in_decorations = false;
+      const size_t colon = s.find(':');
+      if (colon == std::string::npos) {
+        errors.push_back(u8"skin.yaml 含有无法解析的行");
+        continue;
+      }
+      const std::string key = detail::scalar(s.substr(0, colon));
+      const std::string val = trim(s.substr(colon + 1));
+      const std::string canonical =
+          key == "padding" ? "frame_padding" : (key == "layout" ? "wrap" : key);
+      if (seen.count(canonical)) {
+        errors.push_back(u8"skin.yaml 含有重复字段：" + key);
+        continue;
+      }
+      seen.insert(canonical);
+      int iv = 0;
+      std::array<int, 4> ins{};
+      if (key == "version") {
+        if (!parse_skin_int(val, 1, 1, &iv))
+          errors.push_back(u8"skin.yaml 的 version 必须为 1");
+        else
+          has_version = true;
+      } else if (key == "wrap") {
+        const std::string sv = detail::scalar(val);
+        if (sv != "panel" && sv != "main_row")
+          errors.push_back(u8"skin.yaml 的 wrap 只能是 panel 或 main_row");
+      } else if (key == "layout") {
+        const std::string sv = detail::scalar(val);
+        if (sv != "classic" && sv != "layered")
+          errors.push_back(u8"skin.yaml 的 layout 只能是 classic 或 layered");
+      } else if (key == "frame") {
+        const std::string fn = detail::scalar(val);
+        if (!is_png_name(fn)) {
+          errors.push_back(u8"skin.yaml 的 frame 必须是 PNG 文件");
+        } else {
+          frame_name = fn;
+          referenced.insert(fn);
+        }
+      } else if (key == "slice") {
+        if (!parse_skin_insets(val, static_cast<int>(kSkinMaxEdge),
+                               &slice_vals))
+          errors.push_back(u8"skin.yaml 的 slice 应为 4 个 0 到 2048 的整数");
+        else
+          has_slice = true;
+      } else if (key == "frame_padding" || key == "padding") {
+        if (!parse_skin_insets(val, 256, &ins))
+          errors.push_back(
+              u8"skin.yaml 的 frame_padding 应为 4 个 0 到 256 的整数");
+      } else if (key == "min_width") {
+        if (!parse_skin_int(val, 0, static_cast<int>(kSkinMaxEdge), &iv))
+          errors.push_back(u8"skin.yaml 的 min_width 应为 0 到 2048 的整数");
+      } else if (key == "frame_height") {
+        if (!parse_skin_int(val, 0, static_cast<int>(kSkinMaxEdge), &iv))
+          errors.push_back(u8"skin.yaml 的 frame_height 应为 0 到 2048 的整数");
+      } else if (key == "decorations") {
+        if (val.empty())
+          in_decorations = true;
+        else if (val != "[]")
+          errors.push_back(u8"skin.yaml 的 decorations 格式不对");
+      } else {
+        errors.push_back(u8"skin.yaml 含有未知字段：" + key);
+      }
+    }
+
+    if (!has_version)
+      errors.push_back(u8"skin.yaml 缺少 version");
+    if (frame_name.empty())
+      errors.push_back(u8"skin.yaml 缺少 frame");
+    if (!has_slice)
+      errors.push_back(u8"skin.yaml 缺少 slice");
+
+    std::vector<std::pair<std::string, int>> deco_dims;
+    std::set<std::string> missing_reported;
+    bool deco_dim_err = false;
+    for (const auto& raw_item : raw_decorations) {
+      std::map<std::string, std::string> m;
+      if (!parse_skin_inline_map(raw_item, &m)) {
+        if (!bad_deco_fmt) {
+          errors.push_back(u8"skin.yaml 的 decorations 格式不对");
+          bad_deco_fmt = true;
+        }
+        continue;
+      }
+      for (const auto& kv : m)
+        if (!kDecoKeys.count(kv.first))
+          errors.push_back(u8"skin.yaml 的 decorations 含有未知字段：" +
+                           kv.first);
+      auto get = [&](const char* k, const char* def) -> std::string {
+        auto it = m.find(k);
+        return it == m.end() ? std::string(def) : it->second;
+      };
+      const std::string img = get("image", "");
+      if (!is_png_name(img)) {
+        errors.push_back(u8"skin.yaml 的 decorations 缺少合法 PNG 图片");
+      } else {
+        referenced.insert(img);
+        if (!files.count(img) && !missing_reported.count(img)) {
+          errors.push_back(u8"skin.yaml 引用的图片不在插件里：" + img);
+          missing_reported.insert(img);
+        }
+      }
+      const std::string side = get("side", "");
+      if (!kSides.count(side))
+        errors.push_back(u8"skin.yaml 的 decorations 的 side 无效");
+      const std::string mode = get("mode", "center");
+      if (!kModes.count(mode) ||
+          ((side == "left" || side == "right") && !kSideModes.count(mode)))
+        errors.push_back(u8"skin.yaml 的 decorations 的 mode 无效");
+      const std::string layer = get("layer", "foreground");
+      if (layer != "background" && layer != "foreground")
+        errors.push_back(u8"skin.yaml 的 decorations 的 layer 无效");
+      const std::string avoid = get("avoid", "none");
+      if (!kAvoids.count(avoid))
+        errors.push_back(u8"skin.yaml 的 decorations 的 avoid 无效");
+      int dw = 0, dummy = 0;
+      bool num_ok = true;
+      if (m.count("width") && !parse_skin_int(m["width"], 1, 512, &dw))
+        num_ok = false;
+      if (!parse_skin_int(get("x", "0"), -512, 512, &dummy) ||
+          !parse_skin_int(get("y", "0"), -512, 512, &dummy) ||
+          !parse_skin_int(get("opacity", "100"), 0, 100, &dummy) ||
+          !parse_skin_int(get("spacing", "64"), 4, 2048, &dummy) ||
+          !parse_skin_int(get("count", "3"), 2, 64, &dummy))
+        num_ok = false;
+      if (!num_ok)
+        errors.push_back(u8"skin.yaml 的 decorations 数值参数越界");
+      else if (is_png_name(img))
+        deco_dims.emplace_back(img, dw);
+    }
+
+    if (!frame_name.empty() && !files.count(frame_name) &&
+        !missing_reported.count(frame_name)) {
+      errors.push_back(u8"skin.yaml 引用的图片不在插件里：" + frame_name);
+      missing_reported.insert(frame_name);
+    }
+
+    std::map<std::string, std::pair<uint32_t, uint32_t>> png_sizes;
+    size_t total_bytes = 0;
+    uint64_t total_pixels = 0;
+    for (const auto& name : referenced) {
+      auto it = files.find(name);
+      if (it == files.end())
+        continue;
+      total_bytes += it->second.size();
+      uint32_t w = 0, h = 0;
+      if (!parse_png_size(it->second, &w, &h)) {
+        errors.push_back(name + u8" 不是合法的 PNG 图片");
+        continue;
+      }
+      if (w > kSkinMaxEdge || h > kSkinMaxEdge) {
+        errors.push_back(name + u8" 尺寸超出限制（单边不能超过 2048 像素）");
+        continue;
+      }
+      png_sizes[name] = {w, h};
+      total_pixels += static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
+    }
+
+    if (has_slice) {
+      auto fit = png_sizes.find(frame_name);
+      if (fit != png_sizes.end()) {
+        const uint64_t fw = fit->second.first, fh = fit->second.second;
+        if (static_cast<uint64_t>(slice_vals[0]) + slice_vals[2] >= fw ||
+            static_cast<uint64_t>(slice_vals[1]) + slice_vals[3] >= fh)
+          errors.push_back(u8"skin.yaml 的 slice 超出框体图片尺寸");
+      }
+    }
+
+    for (const auto& item : deco_dims) {
+      auto pit = png_sizes.find(item.first);
+      if (pit == png_sizes.end())
+        continue;
+      const uint64_t iw = pit->second.first, ih = pit->second.second;
+      const uint64_t eff_w = item.second > 0 ? item.second : iw;
+      if (eff_w > 512 || eff_w * ih > 512 * iw) {
+        if (!deco_dim_err) {
+          errors.push_back(
+              u8"skin.yaml 的 decorations 渲染尺寸不能超过 512 像素");
+          deco_dim_err = true;
+        }
+      }
+    }
+
+    if (total_bytes > kSkinMaxPngBytes)
+      errors.push_back(u8"skin.yaml 引用的图片总大小不能超过 8 MB");
+    if (total_pixels > kSkinMaxPngPixels)
+      errors.push_back(u8"skin.yaml 引用的图片总像素不能超过 4194304 像素");
+    return referenced;
+  }
+
+  void check_theme(const std::string& data, const Files& files) {
+    static constexpr size_t kThemeMaxBytes = 65536;
+    static constexpr size_t kPreviewMaxBytes = 2 * 1024 * 1024;
+    static constexpr uint32_t kPreviewMaxEdge = 2048;
+    static constexpr uint64_t kPreviewMaxPixels = 2097152;
+    if (data.size() > kThemeMaxBytes) {
+      errors.push_back(u8"theme.yaml 太大（不能超过 64 KB）");
+      return;
+    }
     const size_t before = errors.size();
     const auto lines = text_lines(data, "theme.yaml", &errors);
     if (errors.size() > before)
       return;
     static const std::unordered_set<std::string> kTop = {
-        "version", "name", "author", "appearance", "font", "shape", "colors"};
+        "version", "name",   "author", "appearance", "font",
+        "shape",   "layout", "style",  "colors"};
     static const std::unordered_map<std::string,
                                     std::unordered_set<std::string>>
         kSec = {
-            {"font", {"face", "mono", "size"}},
+            {"font", {"face", "latin", "mono", "size", "preedit_size"}},
             {"shape",
              {"card_radius", "chip_radius", "edge", "chip_padding",
-              "column_gap", "row_height", "chip_height"}},
+              "column_gap", "row_height", "chip_height", "selected_char",
+              "preview_alt"}},
+            {"layout",
+             {"mode", "backdrop", "preedit_position", "preedit_gap", "edge",
+              "column_gap", "row_height", "chip_height", "item_gap",
+              "candidate_direction"}},
+            {"style",
+             {"card_radius", "chip_radius", "chip_padding", "connector",
+              "branch", "divider", "syllable_separator", "selected_char",
+              "preview_alt", "candidate_container", "highlight",
+              "label_format"}},
             {"colors",
              {"blue", "purple", "orange", "green", "chip_text", "focus",
               "focus_text", "alt_fill", "alt_hover", "card", "text", "dim",
-              "share", "branch"}},
+              "share", "branch", "preedit", "divider", "connector"}},
         };
     bool has_content = false;
     bool has_name = false;
@@ -1540,6 +1929,74 @@ struct Check {
     if (bad_fields.size() > 5)
       errors.push_back(u8"theme.yaml 另有 " +
                        std::to_string(bad_fields.size() - 5) + u8" 个未知字段");
+
+    auto pit = files.find("preview.png");
+    if (pit != files.end()) {
+      if (pit->second.size() > kPreviewMaxBytes) {
+        errors.push_back(u8"preview.png 太大（不能超过 2 MB）");
+      } else {
+        uint32_t pw = 0, ph = 0;
+        if (!parse_png_size(pit->second, &pw, &ph))
+          errors.push_back(u8"preview.png 不是合法的 PNG 图片");
+        else if (pw > kPreviewMaxEdge || ph > kPreviewMaxEdge)
+          errors.push_back(
+              u8"preview.png 尺寸超出限制（单边不能超过 2048 像素）");
+        else if (static_cast<uint64_t>(pw) * static_cast<uint64_t>(ph) >
+                 kPreviewMaxPixels)
+          errors.push_back(
+              u8"preview.png 总像素超出限制（不能超过 2097152 像素）");
+      }
+    }
+
+    std::set<std::string> referenced;
+    auto sit = files.find("skin.yaml");
+    if (sit != files.end())
+      referenced = check_skin(sit->second, files);
+
+    for (const auto& kv : files) {
+      if (is_png_name(kv.first) && kv.first != "preview.png" &&
+          !referenced.count(kv.first))
+        errors.push_back(kv.first + u8" 未被 skin.yaml 引用");
+    }
+  }
+
+  void check_font(const Files& files) {
+    int font_count = 0;
+    for (const auto& kv : files) {
+      const std::string& name = kv.first;
+      const std::string& data = kv.second;
+      const std::string ext = lower(path_extension(name));
+      if (font_only_extensions().count(ext)) {
+        ++font_count;
+        if (data.empty()) {
+          errors.push_back(name + u8" 为空");
+        } else if (data.size() < 4) {
+          errors.push_back(name + u8" 不是有效的字体文件");
+        } else {
+          const unsigned char b0 = static_cast<unsigned char>(data[0]);
+          const unsigned char b1 = static_cast<unsigned char>(data[1]);
+          const unsigned char b2 = static_cast<unsigned char>(data[2]);
+          const unsigned char b3 = static_cast<unsigned char>(data[3]);
+          bool ok = false;
+          if (ext == "ttc") {
+            ok = (b0 == 't' && b1 == 't' && b2 == 'c' && b3 == 'f');
+          } else {
+            ok = (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) ||
+                 (b0 == 'O' && b1 == 'T' && b2 == 'T' && b3 == 'O') ||
+                 (b0 == 't' && b1 == 'r' && b2 == 'u' && b3 == 'e');
+          }
+          if (!ok)
+            errors.push_back(name + u8" 不是有效的字体文件");
+        }
+      } else if (name != "README.md" && name != "LICENSE" &&
+                 name != "LICENSE.txt") {
+        errors.push_back(name +
+                         u8"：font 插件只能包含字体文件（.ttf / .otf / "
+                         u8".ttc）、README.md 或 LICENSE");
+      }
+    }
+    if (font_count == 0)
+      errors.push_back(u8"font 插件至少要有一个字体文件（.ttf / .otf / .ttc）");
   }
 
   void check_punct(const std::string& data) {
@@ -2303,6 +2760,8 @@ struct Plugin {
   fs::path dir;
   bool builtin = false;
   bool overrides = false;  // 用户插件，id 和某个内置插件相同（盖住了它）
+  bool has_static_skin = false;  // 主题清单列出了 skin.yaml，供插件中心提示选装
+  std::string preview_sha256;  // 仅记录主题预览图的摘要，扫描时不缓存图片
   std::vector<std::string>
       problems;  // 不能用的原因。非空时不出现在输入方式、辅助码的选项里
 
@@ -2370,7 +2829,8 @@ inline Folder read_folder(const fs::path& dir) {
                            u8"：插件里只能有普通文件，不能有文件夹或链接");
       continue;
     }
-    if (name == "model.gguf") {
+    const std::string ext = lower(path_extension(name));
+    if (name == "model.gguf" || font_only_extensions().count(ext)) {
       std::error_code fec;
       const auto fsz = fs::file_size(e.second, fec);
       if (!fec && fsz > 1024 * 1024) {
@@ -2413,6 +2873,15 @@ inline Plugin make_plugin_from_manifest(
   Plugin p;
   p.id = folder;
   p.type = m.str("type");
+  if (p.type == "theme" && problems.empty()) {
+    const auto items = m.maps.find("files");
+    if (items != m.maps.end()) {
+      p.has_static_skin = items->second.count("skin.yaml") != 0;
+      auto preview = items->second.find("preview.png");
+      if (preview != items->second.end())
+        p.preview_sha256 = lower(preview->second);
+    }
+  }
   p.name = m.str("name", folder);
   p.version = m.str("version");
   p.author = m.str("author");
@@ -2440,6 +2909,26 @@ inline Plugin make_plugin_from_manifest(
     }
   }
   p.settings = parse_plugin_settings(m);
+  if (p.type == "dict" && m.str("lang") != "en") {
+    bool has_boost = false;
+    for (const auto& s : p.settings) {
+      if (s.key == "boost") {
+        has_boost = true;
+        break;
+      }
+    }
+    if (!has_boost) {
+      PluginSetting ps;
+      ps.key = "boost";
+      ps.type = "bool";
+      ps.label = "优先出词";
+      ps.default_value = "false";
+      ps.hint =
+          "默认仅作备选（不抢日常首选），手选一次即由当前 App "
+          "记忆提权；仅建议个人小词库或术语表开启。";
+      p.settings.push_back(std::move(ps));
+    }
+  }
   if (p.type == "model") {
     p.model_arch = m.str("arch", "gpt2");
     p.model_role = (m.str("role") == "reranker") ? "reranker" : "primary";
@@ -2523,6 +3012,11 @@ inline std::string folder_stamp(const fs::path& dir) {
 // 只记录已校验通过的目录指纹（key -> sha256(folder_stamp)），
 // 新进程冷启动（如打开插件中心）命中时只读 manifest.yaml + README.md + stat，
 // 跳过数百 MB 模型重复 SHA-256。文件大小/修改时间/增删或 Nova 版本变化即失效。
+// Include the validator revision: distinct betas can share a numeric version.
+inline std::string scan_contract_version() {
+  return std::string(resolve_nova_version(kRawNovaVersion)) + ":annotations-v1";
+}
+
 inline std::map<std::string, std::string> load_disk_scan_cache(
     const fs::path& cache_file) {
   std::map<std::string, std::string> out;
@@ -2531,7 +3025,7 @@ inline std::map<std::string, std::string> load_disk_scan_cache(
   std::string text;
   if (!read_file(cache_file, &text))
     return out;
-  const std::string ver = resolve_nova_version(kRawNovaVersion);
+  const std::string ver = scan_contract_version();
   size_t pos = 0;
   while (pos < text.size()) {
     size_t end = text.find('\n', pos);
@@ -2556,7 +3050,7 @@ inline void save_disk_scan_cache(
     const std::map<std::string, std::string>& entries) {
   if (cache_file.empty())
     return;
-  const std::string ver = resolve_nova_version(kRawNovaVersion);
+  const std::string ver = scan_contract_version();
   std::string body;
   for (const auto& kv : entries) {
     body += ver;
@@ -2841,12 +3335,19 @@ inline ImportResult install_folder(
     const std::vector<Plugin>& builtins,
     const Syllables* syllables,
     const std::function<std::optional<BaseChars>()>& base,
-    const std::string& nova_version = resolve_nova_version(kRawNovaVersion)) {
+    const std::string& nova_version = resolve_nova_version(kRawNovaVersion),
+    const std::string& confirmed_manifest = {}) {
   ImportResult r;
   Folder f = read_folder(root);
   if (!f.manifest) {
     r.problems = f.errors;
     r.problems.push_back(u8"没有 manifest.yaml");
+    return r;
+  }
+  // 用户确认后源包可能被替换。清单绑定了每个文件的摘要，下面照常校验全部内容。
+  if (!confirmed_manifest.empty() &&
+      sha256(*f.manifest) != confirmed_manifest) {
+    r.failure = u8"确认后插件内容发生变化，请重新导入。";
     return r;
   }
   std::vector<std::string> ignore;

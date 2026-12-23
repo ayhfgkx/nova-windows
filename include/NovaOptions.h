@@ -13,6 +13,7 @@
 // 这个头文件也给 WeaselTSF（输入法
 // DLL，在别的程序里跑）用，只读写注册表，不扫插件文件夹。
 #include <windows.h>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <string>
@@ -220,6 +221,14 @@ inline void bump_plugins_gen() {
   set_reg_dword(L"NovaPluginsGen", plugins_gen() + 1);
 }
 
+inline bool missing_glyph_notified() {
+  return reg_dword(L"NovaMissingGlyphNotified", 0) != 0;
+}
+
+inline void set_missing_glyph_notified() {
+  set_reg_dword(L"NovaMissingGlyphNotified", 1);
+}
+
 // 升级迁移（和 Mac 版 NovaPluginMigration
 // 一样），两步各做一次，做完各记一个标记：
 //   1. NovaAux 的 zrm flypy moqi 换成 aux-zrm aux-flypy
@@ -241,6 +250,143 @@ inline void migrate_plugins() {
     }
     set_reg_dword(L"NovaPluginsSwitchesMigrated", 1);
   }
+}
+
+// MARK: 内置模糊音（和 Mac 版 NovaOptions.fuzzyPairs 同名同序）
+// 11 对，各自一个开关，注册表 NovaFuzzy.<对>（DWORD），默认全关。
+// 打开的对用逗号连起来设给会话属性 nova_fuzzy
+// （lua/nova_quanpin.lua 的 fuzzy_groups），全拼、双拼都生效。
+// 旧的 fuzzy_zcs 这些 Rime 选项照旧固定下发关（见 is_core_toggle）。
+struct FuzzyPair {
+  const char* id;
+  const char* a;
+  const char* b;
+};
+
+inline const FuzzyPair kFuzzyPairs[] = {
+    {"z-zh", "z", "zh"},         {"c-ch", "c", "ch"},
+    {"s-sh", "s", "sh"},         {"an-ang", "an", "ang"},
+    {"en-eng", "en", "eng"},     {"in-ing", "in", "ing"},
+    {"ian-iang", "ian", "iang"}, {"uan-uang", "uan", "uang"},
+    {"n-l", "n", "l"},           {"f-h", "f", "h"},
+    {"r-l", "r", "l"},
+};
+
+inline std::wstring fuzzy_value_name(const char* id) {
+  std::wstring name = L"NovaFuzzy.";
+  for (const char* c = id; *c; ++c)
+    name += (wchar_t)*c;
+  return name;
+}
+
+inline bool fuzzy_pair(const char* id) {
+  return reg_dword(fuzzy_value_name(id).c_str(), 0) != 0;
+}
+
+inline void set_fuzzy_pair(const char* id, bool on) {
+  set_reg_dword(fuzzy_value_name(id).c_str(), on ? 1 : 0);
+}
+
+inline std::string fuzzy_property() {
+  std::string out;
+  for (const auto& p : kFuzzyPairs) {
+    if (!fuzzy_pair(p.id))
+      continue;
+    if (!out.empty())
+      out += ',';
+    out += p.id;
+  }
+  return out;
+}
+
+// 迁移时换成内置开关的模糊音插件 id
+// （逗号分隔，存在 NovaFuzzySuperseded）。插件保持开着，
+// 退回 1.0.6.2 时模糊音照旧有；这个版本不再加载它，
+// 设置里也不列出。和 Mac 版一样。
+inline bool fuzzy_superseded(const std::string& id) {
+  const std::wstring all = reg_string(L"NovaFuzzySuperseded");
+  std::string list;
+  for (wchar_t c : all)
+    list += (char)c;  // 插件 id 只有 ASCII
+  size_t from = 0;
+  while (from <= list.size()) {
+    size_t comma = list.find(',', from);
+    if (comma == std::string::npos)
+      comma = list.size();
+    if (list.compare(from, comma - from, id) == 0 && comma - from == id.size())
+      return true;
+    from = comma + 1;
+  }
+  return false;
+}
+
+inline void add_fuzzy_superseded(const std::string& id) {
+  if (fuzzy_superseded(id))
+    return;
+  std::wstring all = reg_string(L"NovaFuzzySuperseded");
+  if (!all.empty())
+    all += L',';
+  for (char c : id)
+    all += (wchar_t)(unsigned char)c;
+  set_reg_string(L"NovaFuzzySuperseded", all);
+}
+
+// 一个 algebra 插件的 rules.tsv 如果每条规则都是内置的某一对
+// （两边不分先后），把这些对写进 out 返回 true；
+// 有任何一条不是（syllable 规则、不在 11 对里的声母韵母、
+// 罚分不是 1）返回 false，插件照旧按自己的规则生效。
+// 和 Mac 版 NovaPluginMigration.builtinFuzzyPairs 一样。
+inline bool builtin_fuzzy_pairs(const std::string& rules,
+                                std::vector<std::string>* out) {
+  out->clear();
+  size_t start = 0;
+  while (start <= rules.size()) {
+    size_t end = rules.find('\n', start);
+    if (end == std::string::npos)
+      end = rules.size();
+    std::string line = rules.substr(start, end - start);
+    start = end + 1;
+    const char* ws = " \t\r";
+    const size_t first = line.find_first_not_of(ws);
+    if (first == std::string::npos)
+      continue;
+    line = line.substr(first, line.find_last_not_of(ws) - first + 1);
+    if (line[0] == '#')
+      continue;
+    std::vector<std::string> parts;
+    size_t from = 0;
+    for (;;) {
+      const size_t tab = line.find('\t', from);
+      parts.push_back(
+          line.substr(from, tab == std::string::npos ? tab : tab - from));
+      if (tab == std::string::npos)
+        break;
+      from = tab + 1;
+    }
+    if ((parts.size() != 3 && parts.size() != 4) ||
+        (parts[0] != "initial" && parts[0] != "final"))
+      return false;
+    // 第 4 列是罚分（没写是 1，内置的每对也是 1）；写了别的罚分算自己写的规则。
+    if (parts.size() == 4 && !parts[3].empty()) {
+      char* end = nullptr;
+      const double cost = strtod(parts[3].c_str(), &end);
+      if (end == parts[3].c_str() || *end != '\0' || cost != 1.0)
+        return false;
+    }
+    const FuzzyPair* hit = nullptr;
+    for (const auto& p : kFuzzyPairs)
+      if ((parts[1] == p.a && parts[2] == p.b) ||
+          (parts[1] == p.b && parts[2] == p.a))
+        hit = &p;
+    if (!hit)
+      return false;
+    bool seen = false;
+    for (const auto& id : *out)
+      seen = seen || id == hit->id;
+    if (!seen)
+      out->push_back(hit->id);
+  }
+  return !out->empty();
 }
 
 // MARK: 前端自己处理的开关（不是 Rime 选项）
@@ -343,7 +489,7 @@ struct HotkeyAction {
 inline const HotkeyPreset kArrowPresets[] = {{"plain", L"← →"},
                                              {"ctrl", L"Ctrl+← →"},
                                              {"shift", L"Shift+← →"}};
-inline const HotkeyPreset kFocusPresets[] = {{"tab", L"Tab / Shift+Tab"},
+inline const HotkeyPreset kFocusPresets[] = {{"tab", L"Tab（只往后）"},
                                              {"plain", L"→ / ←"},
                                              {"ctrl", L"Ctrl+→ / Ctrl+←"},
                                              {"shift", L"Shift+→ / Shift+←"}};

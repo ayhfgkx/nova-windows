@@ -5,8 +5,9 @@
 
 namespace nova {
 
-// Plugin session property: v1,<IBus modifier>,<scope>,<26-bit
-// mask>,<hook>,<legacy flag>. Validate the final flag for v1 compatibility.
+// Private Windows hook extension property nova_key_capture_hook: v1,<IBus
+// modifier>,<scope>,<26-bit mask>,<hook>,<legacy flag>. The official
+// nova_key_capture colon list remains separate for TSF-to-Rime key normalization.
 struct KeyCapture {
   bool valid = false;
   unsigned modifier = 0;

@@ -130,10 +130,20 @@ static void capture(RimeApi* api, RimeSessionId session, const std::string& mode
   const auto add = [&](char c) { if (c >= 'a' && c <= 'z') mask |= 1u << (c - 'a'); };
   if (mode == "any") for (char c : nav.raw) add(c);
   else for (const auto& segment : nav.segments) add(nav.raw.at(segment.first));
-  const std::string expected = "v1," + std::to_string(modifier) + "," + std::to_string(scope) + "," +
-      std::to_string(mask) + (hook ? ",1,0" : ",0,0");
-  require(property(api, session, "nova_key_capture") == expected,
-          "capture mismatch: " + property(api, session, "nova_key_capture") + " expected " + expected);
+  if (scope == 1) mask = (1u << 26) - 1;
+  std::string expected;
+  for (unsigned bit = 0; bit < 26; ++bit) {
+    if (mask & (1u << bit))
+      expected += ":" + std::to_string(modifier) + static_cast<char>('a' + bit);
+  }
+  if (!expected.empty()) expected += ":";
+  const std::string expected_hook = hook ?
+      "v1," + std::to_string(modifier) + "," + std::to_string(scope) + "," +
+          std::to_string(mask) + ",1,0" : "";
+  const std::string official = property(api, session, "nova_key_capture");
+  require(official == expected, "official capture mismatch: " + official + " expected " + expected);
+  const std::string hook_capture = property(api, session, "nova_key_capture_hook");
+  require(hook_capture == expected_hook, "private hook capture mismatch: " + hook_capture + " expected " + expected_hook);
 }
 static std::string tree_text(RimeApi* api, RimeSessionId session) {
   std::string result;
@@ -190,7 +200,7 @@ static void jump(RimeApi* api, RimeSessionId session, char letter, unsigned modi
 static void pass_key(RimeApi* api, RimeSessionId session, char letter, unsigned modifier,
                      const std::string& processor_result) {
   const char* names[] = {"nova_cursor", "nova_qp_caret", "nova_tree", "nova_qp_raw", "nova_qp_map",
-                         "nova_pins", "nova_jump_before", "nova_cycle", "nova_key_capture"};
+                         "nova_pins", "nova_jump_before", "nova_cycle", "nova_key_capture", "nova_key_capture_hook"};
   std::vector<std::string> saved;
   for (const char* name : names) saved.push_back(property(api, session, name));
   const std::string code = input(api, session), top = candidates(api, session);
@@ -208,7 +218,8 @@ static void space(RimeApi* api, RimeSessionId session, const std::string& top) {
   require(commit(api, session) == top, "Space did not commit current complete sentence");
   require(input(api, session).empty() && property(api, session, "nova_cursor").empty() &&
               property(api, session, "nova_tree").empty() && property(api, session, "nova_jump_before").empty() &&
-              property(api, session, "nova_key_capture").empty(), "Space left composition/capture state");
+              property(api, session, "nova_key_capture").empty() && property(api, session, "nova_key_capture_hook").empty(),
+          "Space left composition/capture state");
 }
 static std::vector<std::pair<std::string, std::string>> space_trace(RimeApi* api, RimeSessionId session) {
   std::vector<std::pair<std::string, std::string>> trace;
@@ -220,6 +231,7 @@ static std::vector<std::pair<std::string, std::string>> space_trace(RimeApi* api
   }
   require(input(api,session).empty(), "Space sequence did not finish composition");
   require(property(api,session,"nova_key_capture").empty(), "Space sequence retained capture");
+  require(property(api,session,"nova_key_capture_hook").empty(), "Space sequence retained private hook capture");
   return trace;
 }
 static void run_layout(RimeApi* api, const std::string& id) {
@@ -286,22 +298,26 @@ static void run_layout(RimeApi* api, const std::string& id) {
     capture(api, session, "after", 4);
     jump(api, session, 'n', 4, 2, "after", top);
     reload(api, session, "after", "ctrl", false);
-    require(property(api, session, "nova_key_capture").empty(), "plugin disable retained capture");
+    require(property(api, session, "nova_key_capture").empty() && property(api, session, "nova_key_capture_hook").empty(),
+            "plugin disable retained capture");
     pass_key(api, session, 'h', 4, "2");
     reload(api, session, "before", "ctrl");
     capture(api, session, "before", 4);
     jump(api, session, 'n', 4, 0, "before", top);
     reload(api, session, "before", "off");
-    require(property(api, session, "nova_key_capture").empty(), "modifier off retained capture");
+    require(property(api, session, "nova_key_capture").empty() && property(api, session, "nova_key_capture_hook").empty(),
+            "modifier off retained capture");
     pass_key(api, session, 'h', 4, "2");
     reload(api, session, "before", "alt", true, "all");
     capture(api, session, "before", 8, 1);
     reload(api, session, "before", "alt", true, "all", true);
     capture(api, session, "before", 8, 1, true);
     reload(api, session, "before", "off", true, "all", true);
-    require(property(api, session, "nova_key_capture").empty(), "modifier off retained capture");
+    require(property(api, session, "nova_key_capture").empty() && property(api, session, "nova_key_capture_hook").empty(),
+            "modifier off retained capture");
     reload(api, session, "before", "alt", false, "all", true);
-    require(property(api, session, "nova_key_capture").empty(), "plugin disable retained capture");
+    require(property(api, session, "nova_key_capture").empty() && property(api, session, "nova_key_capture_hook").empty(),
+            "plugin disable retained capture");
     reload(api, session, "before", "alt", true, "all", true);
     capture(api, session, "before", 8, 1, true);
     std::printf("PASS layout=%s hook off=>0 on=>1 modifier-off/disable=clear\n", id.c_str());
@@ -311,10 +327,11 @@ static void run_layout(RimeApi* api, const std::string& id) {
     space(api, session, top);
     std::printf("PASS layout=%s Alt8/reload/disable/reenable/off/capture/Space\n", id.c_str());
   } catch (...) {
-    std::fprintf(stderr, "STATE layout=%s input=%s raw=%s caret=%s cursor=%s capture=%s\nnav=%s\ntree=%s\nerrors=%s\n",
+    std::fprintf(stderr, "STATE layout=%s input=%s raw=%s caret=%s cursor=%s capture=%s hook=%s\nnav=%s\ntree=%s\nerrors=%s\n",
                  id.c_str(), input(api, session).c_str(), property(api, session, "nova_qp_raw").c_str(),
                  property(api, session, "nova_qp_caret").c_str(), property(api, session, "nova_cursor").c_str(),
-                 property(api, session, "nova_key_capture").c_str(), property(api, session, "test_navigation").c_str(),
+                 property(api, session, "nova_key_capture").c_str(), property(api, session, "nova_key_capture_hook").c_str(),
+                 property(api, session, "test_navigation").c_str(),
                  property(api, session, "nova_tree").c_str(), property(api, session, "test_errors").c_str());
     api->destroy_session(session);
     throw;

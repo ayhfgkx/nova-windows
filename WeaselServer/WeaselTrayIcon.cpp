@@ -64,13 +64,91 @@ void WeaselTrayIcon::RequestRefresh(const weasel::UIStyle& style,
   }
 }
 
+void WeaselTrayIcon::RequestFontNotice() {
+  std::lock_guard<std::mutex> lock(m_state_mutex);
+  if (!m_refresh_enabled || m_font_notice_pending)
+    return;
+  m_font_notice_pending = true;
+  if (!m_refresh_pending &&
+      !::PostMessage(GetTargetWnd(), WM_WEASEL_SERVICE_NOTIFY, 0, 0))
+    m_font_notice_pending = false;
+}
+
+namespace {
+constexpr wchar_t kFontOwner[] = L"Nova.FontNotice.Owner";
+constexpr UINT_PTR kFontTimer = 0x4e46;
+}  // namespace
+
+void CALLBACK WeaselTrayIcon::FontNoticeTimeout(HWND hwnd, UINT, UINT_PTR, DWORD) {
+  auto* owner = static_cast<WeaselTrayIcon*>(::GetPropW(hwnd, kFontOwner));
+  if (owner)
+    owner->EndFontNotice();
+}
+
+void WeaselTrayIcon::EndFontNotice() {
+  m_font_notice_active = false;
+  ::KillTimer(m_hWnd, kFontTimer);
+  ::RemovePropW(m_hWnd, kFontOwner);
+  if (m_font_icon_temporary) {
+    m_font_icon_temporary = false;
+    RemoveIcon();
+  }
+}
+
+void WeaselTrayIcon::ShowFontNotice() {
+  // A hidden tray is the default. Keep a shared icon alive only for this
+  // balloon. The shell may suppress notifications without a terminal event.
+  if (!Visible()) {
+    HICON icon = ::LoadIconW(::GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_ZH));
+    if (!icon || !SetIcon(icon) || !ShowIcon())
+      return;
+    m_font_icon_temporary = true;
+  }
+  if (!::SetPropW(m_hWnd, kFontOwner, this) ||
+      !::SetTimer(m_hWnd, kFontTimer, 30000, FontNoticeTimeout)) {
+    EndFontNotice();
+    return;
+  }
+  m_font_notice_active = true;
+  if (!ShowBalloon(L"本机缺少扩展区字体。点击打开插件中心的「扩展字体」分类，"
+                   L"安装合适的字体后再试。",
+                   L"Nova 星语：部分生僻字无法显示", NIIF_INFO))
+    EndFontNotice();
+}
+
+LRESULT WeaselTrayIcon::OnTrayNotification(WPARAM id, LPARAM event) {
+  if (id == m_tnd.uID && m_font_notice_active) {
+    switch (LOWORD(event)) {
+      case NIN_BALLOONSHOW:
+        nova::set_missing_glyph_notified();
+        return 0;
+      case NIN_BALLOONUSERCLICK:
+        EndFontNotice();
+        nova::set_missing_glyph_notified();
+        if (open_font_market)
+          open_font_market();
+        return 0;
+      case NIN_BALLOONHIDE:
+      case NIN_BALLOONTIMEOUT:
+        EndFontNotice();
+        return 0;
+    }
+  }
+  return CSystemTray::OnTrayNotification(id, event);
+}
+
 void WeaselTrayIcon::ApplyRefresh() {
+  bool refresh = false;
+  bool notify = false;
   WeaselTrayIconState state;
   {
     std::lock_guard<std::mutex> lock(m_state_mutex);
-    if (!m_refresh_pending || !m_refresh_enabled) {
+    if ((!m_refresh_pending && !m_font_notice_pending) || !m_refresh_enabled) {
       return;
     }
+    refresh = m_refresh_pending;
+    notify = m_font_notice_pending;
+    m_font_notice_pending = false;
     state = m_pending_state;
     m_refresh_pending = false;
     m_refresh_in_progress = true;
@@ -78,7 +156,11 @@ void WeaselTrayIcon::ApplyRefresh() {
   // Shell_NotifyIcon 同步等托盘宿主（资源管理器，或 MyDockFinder
   // 之类）处理。慢了记一笔（nova-windows#18）。
   const ULONGLONG started = ::GetTickCount64();
-  Refresh(state);
+  if (refresh)
+    Refresh(state);
+  if (notify && !m_disabled && !m_font_notice_active &&
+      !nova::missing_glyph_notified())
+    ShowFontNotice();
   const ULONGLONG took = ::GetTickCount64() - started;
   if (took > 500)
     nova_diag::Write(nova_diag::Format("tray: refresh took %llu ms", took));
@@ -94,6 +176,8 @@ void WeaselTrayIcon::DisableRefresh() {
   m_refresh_enabled = false;
   m_refresh_pending = false;
   m_state_cv.wait(lock, [this] { return !m_refresh_in_progress; });
+  lock.unlock();
+  EndFontNotice();
 }
 
 void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state) {
@@ -101,12 +185,15 @@ void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state) {
       !state.disabled)  // display notification when deploying
   {
     if (m_mode != INITIAL) {
+      EndFontNotice();
       RemoveIcon();
       m_mode = INITIAL;
     }
     m_disabled = false;
     return;
   }
+  // A regular or maintenance icon takes ownership of the tray slot.
+  m_font_icon_temporary = false;
   WeaselTrayMode mode = state.disabled     ? DISABLED
                         : state.ascii_mode ? ASCII
                         : state.full_shape ? FULL
@@ -141,6 +228,7 @@ void WeaselTrayIcon::Refresh(const WeaselTrayIconState& state) {
     if (mode_label[mode] && m_disabled == false) {
       CString info;
       info.LoadStringW(IDS_STR_UNDER_MAINTENANCE);
+      EndFontNotice();
       ShowBalloon(info, get_weasel_ime_name().c_str());
       m_disabled = true;
     }

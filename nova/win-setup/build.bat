@@ -22,6 +22,12 @@ set "BOOST_ROOT=%R%\deps\boost_%BOOST_VER%"
 set "LR=%R%\src\librime"
 set "W=%R%\nova-windows"
 set "M=%R%\nova-macos"
+for %%f in ("%W%\NovaSkinRenderer\build.cmd" "%M%\nova-ui\include\nova_skin.h" "%M%\nova-ui\src\skin_plan.cc") do (
+  if not exist "%%~f" (
+    echo [build] Missing static skin source: %%~f
+    exit /b 1
+  )
+)
 call :find_vs || exit /b 1
 
 echo [build] == ggml dynamic backends
@@ -67,7 +73,7 @@ call :weasel64 || goto fail
 echo [build] == weasel Win32
 call :weasel32 || goto fail
 
-for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe rime.dll ggml.dll ggml-base.dll) do (
+for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll WeaselSetup.exe rime.dll ggml.dll ggml-base.dll) do (
   if not exist "%W%\output\%%f" (echo [build] missing output\%%f & goto fail)
 )
 if not exist "%W%\output\ggml-cpu-*.dll" (echo [build] missing output\ggml-cpu-*.dll & goto fail)
@@ -123,7 +129,9 @@ call :resolve_sdk
 set "INCLUDE=%~dp0inc;%INCLUDE%"
 cd /d "%W%"
 cscript //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION NOVA_APP_VERSION || exit /b 1
-msbuild weasel.sln /m /t:Build /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel64.log" 2>&1 || (findstr /i "error" "%R%\build-weasel64.log" & exit /b 1)
+call NovaSkinRenderer\build.cmd || exit /b 1
+rem Rebuild all UI/IPC consumers together: tar preserves timestamps across branches.
+msbuild weasel.sln /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel64.log" 2>&1 || (findstr /i "error" "%R%\build-weasel64.log" & exit /b 1)
 endlocal
 exit /b 0
 
@@ -133,8 +141,8 @@ call "%VCVARS%" x86 >nul || exit /b 1
 call :resolve_sdk
 set "INCLUDE=%~dp0inc;%INCLUDE%"
 cd /d "%W%"
-msbuild WeaselTSF\WeaselTSF.vcxproj /m /t:Build /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
-msbuild WeaselSetup\WeaselSetup.vcxproj /m /t:Build /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal >> "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
+msbuild WeaselTSF\WeaselTSF.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
+msbuild WeaselSetup\WeaselSetup.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal >> "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
 endlocal
 exit /b 0
 

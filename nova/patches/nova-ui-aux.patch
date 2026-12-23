@@ -1,8 +1,8 @@
 diff --git a/nova-ui/include/nova_ui.h b/nova-ui/include/nova_ui.h
-index b043c84..5f7ad40 100644
+index 4889031..04402fd 100644
 --- a/nova-ui/include/nova_ui.h
 +++ b/nova-ui/include/nova_ui.h
-@@ -66,6 +66,7 @@ typedef struct {
+@@ -72,6 +72,7 @@ typedef struct {
    const char* text;
    int has_share; /* 词库里没有比例时为 0 */
    int share;     /* 在同一段候选里占的词频比例（0-100），不是真实概率 */
@@ -10,78 +10,122 @@ index b043c84..5f7ad40 100644
  } NovaUIChoice;
  
  typedef struct {
-@@ -192,6 +193,8 @@ typedef struct {
-   double font_size; /* 正文字号 */
-   int linear;       /* 普通列表横排 */
-   int show_share;   /* 在词和备选下面显示词频比例，对应 style/show_share */
+@@ -269,6 +270,8 @@ typedef struct {
+   double chip_height;  /* 词块高 / 字号（1.6） */
+   int selected_char_style; /* NovaUISelectedCharStyle，主题默认下划线，零初始化保留旧版反色 */
+   int preview_alt_style;   /* NovaUIPreviewAltStyle，默认 0（虚线） */
 +  double aux_font_size; /* 辅助码字号（逻辑像素，0=默认） */
-+  NovaUIColor aux_color; /* 辅助码颜色 */
-   /* 以下是主题里的形状，0 表示用默认值（括号里），只写前三项的旧代码不受影响。
-    * nova_ui_theme_style 会按主题填好。 */
-   double card_radius;  /* 普通列表底板的圆角（10） */
++  NovaUIColor aux_color; /* 辅助码颜色，aux_font_size 为 0 时回退 DIM */
+ } NovaUIStyle;
+ 
+ typedef struct {
+@@ -343,6 +346,8 @@ typedef struct {
+   double max_width;
+   int upward;        /* 面板位于光标上方 */
+   double font_scale; /* 字号（pt）到面板逻辑像素的换算系数；<= 0 表示 1.0（Windows DirectWrite 传 96.0/72.0） */
++  double aux_font_size; /* 辅助码字号（逻辑像素，0=默认） */
++  NovaUIColor aux_color; /* 辅助码颜色，aux_font_size 为 0 时回退 DIM */
+ } NovaUILayoutOptions;
+ 
+ /* 只读语义锚框：供皮肤几何计算、底板与分割线消费，避免反推 hits[]。 */
 diff --git a/nova-ui/src/layout.cc b/nova-ui/src/layout.cc
-index 0dee2d5..67200e5 100644
+index 4919f88..513b4f7 100644
 --- a/nova-ui/src/layout.cc
 +++ b/nova-ui/src/layout.cc
-@@ -55,6 +55,8 @@ struct Style {
-   bool linear, show_share;
-   // 主题里的形状，NovaUIStyle 里为 0 的取默认值（见 MakeStyle）。
-   double card_radius, chip_radius, edge, chip_padding, column_gap, row_height, chip_height;
-+  double aux_font_size;
-+  NovaUIColor aux_color;
+@@ -100,7 +100,8 @@ struct Style {
+   NovaUISyllableSeparator syllable_separator;
+   bool has_preedit_color;
+   bool has_connector_color;
+-
++  double aux_font_size = 0;
++  NovaUIColor aux_color = NOVA_COLOR_DIM;
    double RowHeight() const { return std::ceil(size * row_height); }
+   double PreeditRowHeight() const { return preedit_size > 0 ? std::ceil(preedit_size * row_height) : RowHeight(); }
    double ChipHeight() const { return std::ceil(size * chip_height); }
-   double AltHeight() const { return std::ceil(size * row_height); }
-@@ -67,7 +69,7 @@ Style MakeStyle(const NovaUIStyle& in) {
-   return {in.font_size, in.linear != 0, in.show_share != 0,
-           pick(in.card_radius, kCornerRadius), pick(in.chip_radius, kChipRadius), pick(in.edge, kEdge),
-           pick(in.chip_padding, kChipPadding), pick(in.column_gap, kColumnGap), pick(in.row_height, 1.5),
--          pick(in.chip_height, 1.6)};
-+          pick(in.chip_height, 1.6), in.aux_font_size, in.aux_color};
+@@ -139,6 +140,8 @@ Style MakeStyle(const NovaUIStyle& in) {
+   s.syllable_separator = NOVA_SYLLABLE_SPACE;
+   s.has_preedit_color = false;
+   s.has_connector_color = false;
++  s.aux_font_size = in.aux_font_size;
++  s.aux_color = in.aux_font_size > 0 ? in.aux_color : NOVA_COLOR_DIM;
+   return s;
+ }
+ 
+@@ -170,7 +173,10 @@ Style MakeStyleFromTheme(const NovaUITheme* theme, const NovaUILayoutOptions& op
+   s.syllable_separator = r.syllable_separator;
+   s.has_preedit_color = r.has_preedit_color;
+   s.has_connector_color = r.has_connector_color;
++  s.aux_font_size = options.aux_font_size;
++  s.aux_color = options.aux_font_size > 0 ? options.aux_color : NOVA_COLOR_DIM;
+   return s;
++
  }
  
  // 一排词块的竖向坐标。d 是离词块顶边的距离；往上长时整排上下翻转。
-@@ -81,9 +83,9 @@ struct Tier {
+@@ -184,11 +190,11 @@ struct Tier {
  };
  
  struct AltCell {
--  std::string label, text, share;
-+  std::string label, text, share, aux;
+-  std::string label, text, share, annotation;
++  std::string label, text, share, aux, annotation;
+   NovaUIColor annotation_color = NOVA_COLOR_DIM;
+   double annotation_size = 12;
    bool has_share;
 -  double label_width, text_width, width;
 +  double label_width, text_width, aux_width, width;
  };
  
  struct Column {
-@@ -144,6 +146,13 @@ class Layout {
- 
-   double Width(const std::string& text, NovaUIFont font) const { return measure_(text.c_str(), font, user_); }
-   double Size(NovaUIFont font) const { return nova_ui_font_size(font, s_.size); }
-+  double AuxSize() const { return s_.aux_font_size > 0 ? s_.aux_font_size : Size(NOVA_FONT_LABEL); }
-+  // 以实际辅助码字号居中，避免字号变化把字推向行底。
+@@ -217,10 +223,11 @@ double LegacyMeasureThunk(const char* text, NovaUIFont font, double, void* user)
+ class Layout {
+  public:
+   Layout(const NovaUIContent& content, const Style& style, NovaUIMeasureFnV2 measure, void* user, double max_width,
+-         bool upward)
++         bool upward, bool precise_measure)
+       : s_(style),
+         measure_(measure),
+         user_(user),
++        precise_measure_(precise_measure),
+         upward_(upward),
+         letters_at_bottom_(upward && style.preedit_position == NOVA_PREEDIT_AUTO),
+         tree_upward_(upward && style.preedit_position == NOVA_PREEDIT_AUTO),
+@@ -267,6 +274,7 @@ class Layout {
+   Style s_;
+   NovaUIMeasureFnV2 measure_;
+   void* user_;
++  bool precise_measure_;
+   bool upward_;
+   bool letters_at_bottom_;
+   bool tree_upward_;
+@@ -286,6 +294,16 @@ class Layout {
+   double WidthAt(const std::string& text, NovaUIFont font, double font_size) const {
+     return measure_(text.c_str(), font, font_size, user_);
+   }
++  double AuxSize() const {
++    const double size = s_.aux_font_size > 0 ? s_.aux_font_size : Size(NOVA_FONT_LABEL);
++    return std::min(size, s_.AltHeight());
++  }
 +  double AuxBaseline(const Rect& rect) const { return rect.MidY() + AuxSize() * 0.38; }
 +  double AuxWidth(const std::string& text) const {
 +    const double label = Size(NOVA_FONT_LABEL);
++    if (precise_measure_) return WidthAt(text, NOVA_FONT_LABEL, AuxSize());
 +    return label > 0 ? Width(text, NOVA_FONT_LABEL) * AuxSize() / label : Width(text, NOVA_FONT_LABEL);
 +  }
  
    // 汉字的字面中心约在基线上方 0.38 em，让它落在行的正中。
    double Baseline(const Rect& rect, NovaUIFont font) const { return rect.MidY() + Size(font) * 0.38; }
-@@ -155,6 +164,13 @@ class Layout {
-     runs_.push_back(std::move(store));
+@@ -303,6 +321,10 @@ class Layout {
+     AddRunAt(text, font, Size(font), color, x, baseline);
    }
  
 +  void AddCustomRun(const std::string& text, double size, NovaUIColor color, double x, double baseline) {
-+    RunStore store;
-+    store.text = text;
-+    store.run = {nullptr, NOVA_FONT_LABEL, size, color, -1, -1, color, x, baseline};
-+    runs_.push_back(std::move(store));
++    AddRunAt(text, NOVA_FONT_LABEL, size, color, x, baseline);
 +  }
 +
    void AddBox(std::vector<NovaUIBox>& to, const Rect& rect, double radius, NovaUIColor color) {
      to.push_back({rect.C(), radius, color});
    }
-@@ -402,9 +418,12 @@ class Layout {
+@@ -596,9 +618,12 @@ class Layout {
      cell.text = choice.text ? choice.text : "";
      cell.has_share = s_.show_share && choice.has_share;
      if (cell.has_share) cell.share = std::to_string(choice.share);
@@ -95,30 +139,64 @@ index 0dee2d5..67200e5 100644
      return cell;
    }
  
-@@ -491,6 +510,7 @@ class Layout {
+@@ -728,6 +753,7 @@ class Layout {
        AddRun(kRefinedBadge, NOVA_FONT_LABEL, chip_text_color,
               x + s_.chip_padding + column.chip_text_width + kBadgeGap, Baseline(rect, NOVA_FONT_LABEL));
      }
 +
      if (column.has_share) {
        const Rect row = tier.R(x, s_.ChipHeight(), column.chip_width, s_.ShareHeight());
-       AddRun(column.share, NOVA_FONT_SHARE, NOVA_COLOR_SHARE,
-@@ -532,6 +552,10 @@ class Layout {
+       chips_bounds_.Add(row);
+@@ -804,9 +830,14 @@ class Layout {
        AddRun(cell.label, NOVA_FONT_LABEL, NOVA_COLOR_DIM, cursor, line);
        cursor += std::ceil(cell.label_width) + kLabelGap;
        AddRun(cell.text, NOVA_FONT_BODY, NOVA_COLOR_PRIMARY, cursor, line);
 +      cursor += std::ceil(cell.text_width) + kLabelGap;
 +      if (!cell.aux.empty()) {
 +        AddCustomRun(cell.aux, AuxSize(), s_.aux_color, cursor, AuxBaseline(rect));
++        cursor += std::ceil(cell.aux_width);
 +      }
+       if (!cell.annotation.empty())
+         AddRunAt(cell.annotation, NOVA_FONT_LABEL, cell.annotation_size, cell.annotation_color,
+-                 cursor + std::ceil(cell.text_width) + 3, BaselineAt(rect, cell.annotation_size));
++                 cursor + 3, BaselineAt(rect, cell.annotation_size));
        if (cell.has_share) {
          const Rect share_rect = tier.R(cell_x, distance + s_.AltHeight(), width, s_.ShareHeight());
-         AddRun(cell.share, NOVA_FONT_SHARE, NOVA_COLOR_SHARE,
+         candidates_bounds_.Add(share_rect);
+@@ -990,9 +1021,9 @@ struct NovaUILayout {
+ namespace {
+ 
+ NovaUILayout* BuildLayout(const NovaUIContent* content, const Style& style, NovaUIMeasureFnV2 measure, void* user,
+-                          double max_width, bool upward) {
++                          double max_width, bool upward, bool precise_measure) {
+   auto* out = new NovaUILayout();
+-  out->layout.reset(new Layout(*content, style, measure, user, max_width, upward));
++  out->layout.reset(new Layout(*content, style, measure, user, max_width, upward, precise_measure));
+   Layout& l = *out->layout;
+   for (auto& store : l.runs_) {
+     store.run.text = store.text.c_str();
+@@ -1021,14 +1052,14 @@ NovaUILayout* nova_ui_layout_create(const NovaUIContent* content, const NovaUISt
+                                     void* user, double max_width, int upward) {
+   LegacyMeasureAdapter adapter{measure, user};
+   const Style s = MakeStyle(*style);
+-  return BuildLayout(content, s, LegacyMeasureThunk, &adapter, max_width, upward != 0);
++  return BuildLayout(content, s, LegacyMeasureThunk, &adapter, max_width, upward != 0, false);
+ }
+ 
+ NovaUILayout* nova_ui_layout_create_v2(const NovaUIContent* content, const NovaUITheme* theme,
+                                        const NovaUILayoutOptions* options, NovaUIMeasureFnV2 measure, void* user) {
+   const NovaUILayoutOptions opt = options ? *options : NovaUILayoutOptions{};
+   const Style s = MakeStyleFromTheme(theme, opt);
+-  return BuildLayout(content, s, measure, user, opt.max_width, opt.upward != 0);
++  return BuildLayout(content, s, measure, user, opt.max_width, opt.upward != 0, true);
+ }
+ 
+ const NovaUILayoutView* nova_ui_layout_view(const NovaUILayout* layout) { return &layout->view; }
 diff --git a/nova-ui/src/model.cc b/nova-ui/src/model.cc
-index ec82382..70f53f6 100644
+index b206f17..b9c32ce 100644
 --- a/nova-ui/src/model.cc
 +++ b/nova-ui/src/model.cc
-@@ -50,9 +50,16 @@ static std::vector<std::string> Split(const std::string& s, char sep, bool omit_
+@@ -50,9 +50,17 @@ static std::vector<std::string> Split(const std::string& s, char sep, bool omit_
    return parts;
  }
  
@@ -131,12 +209,13 @@ index ec82382..70f53f6 100644
 +    const std::string& last = parts.back();
 +    if (!last.empty() && last[0] == '\x1E') {
 +      *aux_storage = last.substr(1);
++    }
 +  }
 +  choice->aux = nullptr;
    choice->has_share = 0;
    choice->share = 0;
    int share = 0;
-@@ -120,11 +130,12 @@ NovaUITree* nova_ui_tree_parse(const char* tree_text) {
+@@ -120,11 +128,12 @@ NovaUITree* nova_ui_tree_parse(const char* tree_text) {
      b.uncertain = nova::Contains(flags, 'u');
      b.overview = nova::Contains(flags, 'o');
      b.refined = nova::Contains(flags, 'r');
@@ -151,7 +230,7 @@ index ec82382..70f53f6 100644
      }
      store.page = nova::FindPage(flags);
      int current = 0;
-@@ -136,7 +147,11 @@ NovaUITree* nova_ui_tree_parse(const char* tree_text) {
+@@ -138,7 +147,11 @@ NovaUITree* nova_ui_tree_parse(const char* tree_text) {
    tree->blocks.reserve(tree->stores.size());
    for (BlockStore& s : tree->stores) {
      s.block.word.text = s.word.c_str();
@@ -165,7 +244,7 @@ index ec82382..70f53f6 100644
      s.block.alt_count = static_cast<int>(s.alts.size());
      s.block.page = s.page.c_str();
 diff --git a/nova-ui/src/model.h b/nova-ui/src/model.h
-index d49debf..0e8d080 100644
+index ef68dc8..03781d5 100644
 --- a/nova-ui/src/model.h
 +++ b/nova-ui/src/model.h
 @@ -17,8 +17,8 @@ bool ParseInt(const std::string& s, int* out);

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <string>
 #include <vector>
@@ -125,9 +125,10 @@ struct NovaData {
   bool has_tree = false, has_list = false, has_cursor = false, has_raw = false,
        has_map = false, has_caret = false;
   int idle_ms = 0;
+  // Private Windows hook spec; the official key list is consumed on the Rime side.
   std::wstring key_capture;
   std::wstring input, tree, list, cursor, qp_raw, qp_map, qp_caret,
-      pending_prefix, tree_aux_style, aux_scheme;
+      pending_prefix, alt_label_start, annotations, tree_aux_style, aux_scheme;
   void clear() { *this = NovaData(); }
   bool operator==(const NovaData& o) const {
     // Capture changes only affect TSF routing, not the candidate panel.
@@ -138,8 +139,9 @@ struct NovaData {
            idle_ms == o.idle_ms && input == o.input && tree == o.tree &&
            list == o.list && cursor == o.cursor && qp_raw == o.qp_raw &&
            qp_map == o.qp_map && qp_caret == o.qp_caret &&
-           pending_prefix == o.pending_prefix && tree_aux_style == o.tree_aux_style &&
-           aux_scheme == o.aux_scheme;
+           pending_prefix == o.pending_prefix &&
+           alt_label_start == o.alt_label_start && annotations == o.annotations &&
+           tree_aux_style == o.tree_aux_style && aux_scheme == o.aux_scheme;
   }
 };
 

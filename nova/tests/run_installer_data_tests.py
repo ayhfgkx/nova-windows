@@ -121,11 +121,12 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn(f"if ($sharedCommit -ne '{pins[0]}')", package)
         self.assertIn(f'NOVA_MACOS_COMMIT: {pins[0]}', workflow)
         repo = SOURCE.parents[2]
+        self.assertEqual((repo / 'nova/shared-macos.sha').read_text(encoding='ascii').strip(), pins[0])
         release = (repo / '.github/workflows/release.yml').read_text(encoding='utf-8')
-        self.assertIn(f'NOVA_MACOS_COMMIT: {pins[0]}', release)
-        self.assertIn('ref: ${{ inputs.macos_ref || env.NOVA_MACOS_COMMIT }}', release)
-        self.assertIn('(git -C nova-macos rev-parse HEAD) -ne $env:NOVA_MACOS_COMMIT', release)
-        self.assertIn('ref: ${{ env.NOVA_MACOS_COMMIT }}', release.split('  package-installer:', 1)[1])
+        self.assertIn('nova/shared-macos.sha', release)
+        self.assertIn('ref: ${{ inputs.macos_ref || steps.shared.outputs.sha }}', release)
+        self.assertIn('ref: ${{ needs.build-binaries.outputs.macos_sha }}', release.split('  package-installer:', 1)[1])
+        self.assertNotIn('NOVA_MACOS_COMMIT:', release)
         local = (repo / 'nova/package.sh').read_text(encoding='utf-8')
         self.assertIn(f'checkout -q --detach {pins[0]}', local)
 

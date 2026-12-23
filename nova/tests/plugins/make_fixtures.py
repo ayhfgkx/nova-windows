@@ -225,6 +225,15 @@ make("punct-empty", base_m("punct-empty", "punct"), {"symbols.yaml": "# empty\n"
 make("punct-bad-key", base_m("punct-bad-key", "punct"), {"symbols.yaml": "name: bad\npen: 'x'\n"})
 make("punct-ou-bad", base_m("punct-ou-bad", "punct"), {"symbols.yaml": "'/open': 'x'\n'/uu': 'y'\n"})
 
+# font (valid otf/ttf/ttc, bad magic, empty, no font files, extra bad file, font in non-font plugin)
+make("font-ok", base_m("font-ok", "font", "families: [PlangothicP1-Regular, PlangothicP2-Regular]\n"),
+     {"PlangothicP1.otf": b"OTTO\x00\x0c\x00\x00", "PlangothicP2.ttf": b"\x00\x01\x00\x00\x00\x0c", "Pack.ttc": b"ttcf\x00\x01\x00\x00", "README.md": "# Font\n"})
+make("font-bad-magic", base_m("font-bad-magic", "font"), {"Fake.otf": b"NOTAFONT"})
+make("font-empty", base_m("font-empty", "font"), {"Empty.ttf": b""})
+make("font-no-files", base_m("font-no-files", "font"), {"README.md": "# Only readme\n"})
+make("font-bad-ext", base_m("font-bad-ext", "font"), {"Good.otf": b"OTTO\x00\x00", "extra.txt": "nope\n"})
+make("non-font-with-otf", base_m("non-font-with-otf", "phrase"), {"phrases.tsv": "星语\txy\n", "Sneaky.otf": b"OTTO\x00\x00"})
+
 # Cross-validator edge cases (api_version, priority, whitespace, capabilities, lang)
 make("edge-api-leading-zero", hk("edge-api-leading-zero", "api_version: 01\n"), {"hook.lua": "return {}\n"})
 make("edge-priority-huge", hk("edge-priority-huge", "priority: 99999999999999999999\n"), {"hook.lua": "return {}\n"})
@@ -238,8 +247,19 @@ make("edge-lang-list", base_m("edge-lang-list", "dict", "lang: [en]\n"), {"words
 
 # hook static scan & new manifest fields (priority, hook_point, capabilities, api_version)
 make("hook-meta-ok",
-     hk("hook-meta-ok", "api_version: 2\npriority: 50\nhook_point: key, filter\ncapabilities: clear_composition, override_empty_tree\n"),
+     hk("hook-meta-ok", "api_version: 2\npriority: 50\nhook_point: key, filter\ncapabilities: clear_composition, override_empty_tree, navigation\n"),
      {"hook.lua": "-- os.execute('safe in comment')\nlocal s = 'io.open'\nreturn {}\n"})
+make("hook-caps-annotation",
+     hk("hook-caps-annotation", "api_version: 2\nhook_point: filter\ncapabilities: [candidate_annotation]\n"),
+     {"hook.lua": "return {on_annotate=function(items) return {} end}\n"})
+make("hook-capture", hk("hook-capture", "capabilities: [navigation, capture_keys]\n"), {"hook.lua": "return {}\n"})
+make("hook-capture-alone", hk("hook-capture-alone", "capabilities: capture_keys\n"), {"hook.lua": "return {}\n"})
+make("hook-caps-transform",
+     hk("hook-caps-transform", "api_version: 2\nhook_point: key, filter\ncapabilities: [toggle_mode, transform_text]\n"),
+     {"hook.lua": "return {}\n"})
+make("hook-caps-mixed-bad",
+     hk("hook-caps-mixed-bad", "capabilities: toggle_mode, transform_texts\n"),
+     {"hook.lua": "return {}\n"})
 make("hook-meta-bad",
      hk("hook-meta-bad", "api_version: 9\npriority: high\nhook_point: bogus\ncapabilities: god_mode\n"),
      {"hook.lua": "return {}\n"})
@@ -252,5 +272,92 @@ make("model-reranker-ok", mdl("model-reranker-ok", "role: reranker\nreranker_wei
 make("model-reranker-bad", mdl("model-reranker-bad", "role: scorer\nreranker_weight: 9.5\n"),
      {"model.gguf": b"GGUF\x03\x00\x00\x00"})
 make("manifest-unknown-key", sp("manifest-unknown-key", "mystery_field: 123\n"), {"keys.tsv": FLYPY})
+
+
+# theme v1 + static skin.yaml + preview.png + PNG 预算对拍
+def fake_png(w, h):
+    return b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" + w.to_bytes(4, "big") + h.to_bytes(4, "big") + b"\x08\x06\x00\x00\x00"
+
+
+THEME_V1 = (
+    "version: 1\nname: 星语新风\nappearance: light\n"
+    "font:\n  face: 'PingFang SC'\n  latin: 'SF Pro'\n  mono: 'SF Mono'\n  size: 15\n  preedit_size: 14\n"
+    "layout:\n  mode: segmented\n  backdrop: main_row\n  preedit_position: top\n  preedit_gap: 8\n"
+    "style:\n  connector: line\n  branch: square\n  divider: line\n  syllable_separator: dot\n"
+    "  selected_char: underline\n  preview_alt: solid\n"
+    "colors:\n  preedit: '#333333'\n  divider: '#cccccc'\n  connector: '#999999'\n"
+)
+make("theme-v1-ok", base_m("theme-v1-ok", "theme"), {"theme.yaml": THEME_V1, "preview.png": fake_png(640, 320)})
+make("theme-skin-ok", base_m("theme-skin-ok", "theme"), {
+    "theme.yaml": THEME_V1,
+    "preview.png": fake_png(640, 320),
+    "frame.png": fake_png(120, 80),
+    "deco.png": fake_png(64, 32),
+    "skin.yaml": (
+        "version: 1\nwrap: main_row\nframe: frame.png\nslice: [20, 16, 20, 16]\n"
+        "frame_padding: [12, 8, 12, 8]\nmin_width: 180\nframe_height: 96\n"
+        "decorations:\n"
+        "  - {image: deco.png, side: top, mode: end, width: 48, x: 4, y: -8, layer: foreground, opacity: 90, avoid: right}\n"
+        "  - {image: deco.png, side: left, mode: center, layer: background, avoid: left}\n"
+    ),
+})
+make("theme-skin-legacy-ok", base_m("theme-skin-legacy-ok", "theme"), {
+    "theme.yaml": "version: 1\nname: 兼容皮肤\n",
+    "frame.png": fake_png(100, 100),
+    "skin.yaml": "version: 1\nlayout: layered\nframe: frame.png\nslice: [10, 10, 10, 10]\npadding: [4, 4, 4, 4]\ndecorations: []\n",
+})
+make("theme-skin-bad-fields", base_m("theme-skin-bad-fields", "theme"), {
+    "theme.yaml": "version: 1\nname: 坏皮肤字段\n",
+    "frame.png": fake_png(100, 100),
+    "deco.png": fake_png(32, 32),
+    "skin.yaml": (
+        "version: 2\nwrap: bogus\nframe: frame.png\nslice: [10, 10]\n"
+        "padding: [1, 1, 1, 1]\nframe_padding: [2, 2, 2, 2]\nmystery: 1\n"
+        "decorations:\n"
+        "  - {image: deco.png, side: left, mode: repeat, layer: mid, avoid: diagonal, badk: 1, opacity: 200}\n"
+    ),
+})
+make("theme-skin-too-many-decos", base_m("theme-skin-too-many-decos", "theme"), {
+    "theme.yaml": "version: 1\nname: 超层皮肤\n",
+    "frame.png": fake_png(100, 100),
+    "deco.png": fake_png(32, 32),
+    "skin.yaml": (
+        "version: 1\nframe: frame.png\nslice: [10, 10, 10, 10]\ndecorations:\n"
+        + "".join("  - {image: deco.png, side: top, mode: center}\n" for _ in range(17))
+    ),
+})
+make("theme-skin-bad-png", base_m("theme-skin-bad-png", "theme"), {
+    "theme.yaml": "version: 1\nname: 坏图片\n",
+    "frame.png": fake_png(40, 40),
+    "broken.png": b"not-a-png",
+    "tall.png": fake_png(100, 600),
+    "orphan.png": fake_png(16, 16),
+    "skin.yaml": (
+        "version: 1\nframe: frame.png\nslice: [20, 10, 20, 10]\ndecorations:\n"
+        "  - {image: broken.png, side: top}\n"
+        "  - {image: tall.png, side: bottom}\n"
+        "  - {image: missing.png, side: right}\n"
+    ),
+})
+make("theme-skin-over-budget", base_m("theme-skin-over-budget", "theme"), {
+    "theme.yaml": "version: 1\nname: 超像素预算\n",
+    "frame.png": fake_png(2000, 2000),
+    "big.png": fake_png(500, 500),
+    "wide.png": fake_png(2049, 100),
+    "skin.yaml": (
+        "version: 1\nframe: frame.png\nslice: [10, 10, 10, 10]\ndecorations:\n"
+        "  - {image: big.png, side: top, width: 100}\n"
+        "  - {image: wide.png, side: bottom, width: 100}\n"
+    ),
+})
+make("theme-preview-bad", base_m("theme-preview-bad", "theme"), {
+    "theme.yaml": "version: 1\nname: 坏预览\n",
+    "preview.png": fake_png(2000, 2000),
+    "stray.png": fake_png(16, 16),
+})
+make("theme-preview-corrupt", base_m("theme-preview-corrupt", "theme"), {
+    "theme.yaml": "version: 1\nname: 损坏预览\n",
+    "preview.png": b"JPEG-FAKE",
+})
 
 print(f"{len(list(OUT.iterdir()))} 个插件文件夹：{OUT}")

@@ -17,7 +17,6 @@
 #include <sstream>
 #include <vector>
 
-
 namespace fs = std::filesystem;
 
 namespace nova_log_export {

@@ -15,6 +15,7 @@
 #include <windowsx.h>
 #include "resource.h"
 #include <shellapi.h>
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -55,7 +56,10 @@ enum : int {
       175,  // 中英切换键下拉框，选项顺序同 nova_switch_key::kPresets
   IDC_STYLE_INFO = 176,  // 176、177：整句输入风格的「说明」按钮
   IDC_OPEN_GITHUB = 184,
+  IDC_FUZZY = 190,  // 190…200，顺序同 nova::kFuzzyPairs
   IDC_LAYOUT = 2000,  // 2000 起，每个打法一个单选（个数跟着插件变）
+  // 3000…3007：「模糊音」里自定义规则插件的开关（跟着插件变）
+  IDC_ALGEBRA = 3000,
 };
 
 enum Page {
@@ -125,6 +129,16 @@ struct Window {
   HWND manage = NULL, manage_hint = NULL;
 
   HWND toggles[3] = {};
+  HWND fuzzy[11] = {};
+  // 拼写规则插件（type: algebra，用户自己写的模糊音规则）：最多列 8
+  // 个（两行），多的在插件中心开关。 不放进 pages：个数跟着插件变，显示由
+  // show_page 管（同 layout_radios）。
+  HWND algebra_boxes[8] = {};
+  HWND algebra_hint = NULL;
+  int algebra_y = 0;  // 第一行开关的 y（dip）
+  // 现在显示着开关的插件，顺序同 algebra_boxes
+  std::vector<std::string> algebra_ids;
+  bool algebra_more = false;  // 超过 8 个：只列前 4 个，第二行是提示
   HWND inline_candidate = NULL, caps_shift = NULL;
   HWND switch_key = NULL, switch_key_status = NULL;
   HWND input_style[2] = {};
@@ -297,8 +311,7 @@ void ensure_window_height_dip(int needed_h_dip) {
   if (cur_h_dip >= target_h_dip)
     return;
   RECT wr = {0, 0, g->px(kBaseW), g->px(target_h_dip)};
-  const DWORD style =
-      static_cast<DWORD>(GetWindowLongPtrW(g->hwnd, GWL_STYLE));
+  const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(g->hwnd, GWL_STYLE));
   AdjustWindowRectEx(&wr, style, FALSE, 0);
   SetWindowPos(g->hwnd, NULL, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -368,6 +381,17 @@ void show_page(int page) {
       ShowWindow(c, p == page ? SW_SHOW : SW_HIDE);
   for (HWND r : g->layout_radios)
     ShowWindow(r, page == kLayoutPage ? SW_SHOW : SW_HIDE);
+  for (size_t i = 0; i < std::size(g->algebra_boxes); ++i)
+    if (g->algebra_boxes[i])
+      ShowWindow(g->algebra_boxes[i],
+                 page == kOptionsPage && i < g->algebra_ids.size() ? SW_SHOW
+                                                                   : SW_HIDE);
+  if (g->algebra_hint)
+    ShowWindow(
+        g->algebra_hint,
+        page == kOptionsPage && (g->algebra_ids.empty() || g->algebra_more)
+            ? SW_SHOW
+            : SW_HIDE);
   if (page == kLayoutPage && !g->showing_progress) {
     ShowWindow(g->progress, SW_HIDE);
     for (HWND s : g->stages)
@@ -507,6 +531,42 @@ void rebuild_aux() {
   ComboBox_SetCurSel(g->aux, selected);
 }
 
+// 「模糊音」下面的自定义规则插件开关：名字、开没开；没装时一句提示，超过 8
+// 个时提示其余的去插件中心开关。
+void sync_algebra() {
+  auto list = nova_store::usable(g->plugins, "algebra");
+  // 升级时已换成内置开关的模糊音插件不列出（见 nova::fuzzy_superseded）。
+  list.erase(std::remove_if(
+                 list.begin(), list.end(),
+                 [](const auto& p) { return nova::fuzzy_superseded(p.id); }),
+             list.end());
+  g->algebra_ids.clear();
+  g->algebra_more = list.size() > std::size(g->algebra_boxes);
+  const size_t shown = g->algebra_more ? 4 : list.size();
+  for (size_t i = 0; i < std::size(g->algebra_boxes); ++i) {
+    HWND b = g->algebra_boxes[i];
+    if (!b)
+      continue;
+    if (i < shown) {
+      SetWindowTextW(b, w(list[i].name).c_str());
+      Button_SetCheck(
+          b, nova_store::is_enabled(list[i]) ? BST_CHECKED : BST_UNCHECKED);
+      g->algebra_ids.push_back(list[i].id);
+    }
+  }
+  if (g->algebra_hint) {
+    std::wstring hint =
+        L"内置之外的规则（某地口音、个人习惯）可以写成「拼写规则」插件，"
+        L"装好后会在这里出现开关";
+    if (g->algebra_more)
+      hint = L"还有 " + std::to_wstring(list.size() - shown) +
+             L" 个拼写规则插件，在插件中心开关";
+    SetWindowTextW(g->algebra_hint, hint.c_str());
+    move(g->algebra_hint, kX, g->algebra_y + (g->algebra_more ? 28 : 2), kW,
+         20);
+  }
+}
+
 void set_busy(bool busy) {
   EnableWindow(g->aux, !busy);
   EnableWindow(g->reload, !busy);
@@ -526,6 +586,7 @@ void refresh_all() {
   g->plugins = nova_store::scan();
   rebuild_layouts();
   rebuild_aux();
+  sync_algebra();
   place_layout_page();
   show_page(g->page);
 }
@@ -1195,6 +1256,10 @@ void sync_options() {
     Button_SetCheck(g->toggles[i], nova::toggle(nova::kToggles[i])
                                        ? BST_CHECKED
                                        : BST_UNCHECKED);
+  for (size_t i = 0; i < std::size(g->fuzzy); ++i)
+    Button_SetCheck(g->fuzzy[i], nova::fuzzy_pair(nova::kFuzzyPairs[i].id)
+                                     ? BST_CHECKED
+                                     : BST_UNCHECKED);
   // 内嵌候选没设过时按安装包的 weasel.yaml（style/inline_preedit:
   // false）显示成关。
   Button_SetCheck(g->inline_candidate,
@@ -1272,7 +1337,7 @@ void build() {
   g->layout_div_manage = divider(kLayoutPage, x, top, wd);
   g->manage_hint = mute(
       label(kLayoutPage,
-            L"双拼简拼、邻键/顺序纠错、模糊音、五笔/"
+            L"双拼简拼、邻键/顺序纠错、自定义拼写规则、五笔/"
             L"小众双拼、更多辅助码与键位均可在「Nova 插件中心」在线一键安装",
             x, top, wd, 40));
   // 主操作按钮：蓝色自绘（draw_accent_button）。
@@ -1296,8 +1361,46 @@ void build() {
     y += 26;
   }
   y += 12;
+  // 模糊音：11 对，四列（nova::kFuzzyPairs，和 Mac 版设置页同名同序）。
+  label(kOptionsPage, L"模糊音", x, y, wd, 20, true);
+  y += 24;
   mute(label(kOptionsPage,
-             L"双拼简拼、邻键/顺序纠错、模糊音、五笔/"
+             L"全拼、双拼都生效；只开自己分不清的几对，开得越多越容易出别的字",
+             x, y, wd, 20));
+  y += 24;
+  {
+    const wchar_t* fuzzy_names[] = {L"z ↔ zh",     L"c ↔ ch",     L"s ↔ sh",
+                                    L"an ↔ ang",   L"en ↔ eng",   L"in ↔ ing",
+                                    L"ian ↔ iang", L"uan ↔ uang", L"n ↔ l",
+                                    L"f ↔ h",      L"r ↔ l"};
+    static_assert(std::size(fuzzy_names) == std::size(nova::kFuzzyPairs));
+    static_assert(std::size(fuzzy_names) == std::size(g->fuzzy));
+    const int col = wd / 4;
+    for (size_t i = 0; i < std::size(fuzzy_names); ++i) {
+      g->fuzzy[i] = add(kOptionsPage, L"BUTTON", fuzzy_names[i],
+                        BS_AUTOCHECKBOX | WS_TABSTOP, x + col * (int)(i % 4), y,
+                        col - 8, 24, IDC_FUZZY + (int)i);
+      if (i % 4 == 3 || i + 1 == std::size(fuzzy_names))
+        y += 26;
+    }
+  }
+  // 自定义规则插件：两行、每行 4 个，位置固定（个数变时不挪下面的控件）。
+  mute(label(kOptionsPage, L"自定义规则（插件）", x, y + 2, wd, 20));
+  y += 24;
+  {
+    const int col = wd / 4;
+    for (size_t i = 0; i < std::size(g->algebra_boxes); ++i)
+      g->algebra_boxes[i] = create(
+          L"BUTTON", L"", BS_AUTOCHECKBOX | WS_TABSTOP, x + col * (int)(i % 4),
+          y + 26 * (int)(i / 4), col - 8, 24, IDC_ALGEBRA + (int)i);
+    // 提示的位置由 sync_algebra 摆：没装插件时在第一行，超过 8 个时在第二行。
+    g->algebra_hint = mute(create(L"STATIC", L"", SS_LEFT, x, y + 2, wd, 20));
+    g->algebra_y = y;
+  }
+  y += 52;
+  y += 12;
+  mute(label(kOptionsPage,
+             L"双拼简拼、邻键/顺序纠错、自定义拼写规则、五笔/"
              L"小众双拼、更多辅助码与键位均可在「Nova 插件中心」在线一键安装",
              x, y, wd, 40));
   y += 44;
@@ -1380,6 +1483,21 @@ void build() {
   std::vector<HWND> theme_hints;
   nova_theme_ui::BuildPage(g->hwnd, fonts, x, top, wd,
                            &g->pages[kAppearancePage], &theme_hints);
+  // Include the separately constructed theme controls in WM_DPICHANGED.
+  for (HWND c : g->pages[kAppearancePage]) {
+    RECT rect{};
+    GetWindowRect(c, &rect);
+    MapWindowPoints(nullptr, g->hwnd, reinterpret_cast<POINT*>(&rect), 2);
+    auto dip = [](int value) { return MulDiv(value, 96, g->dpi); };
+    wchar_t cls[32]{};
+    GetClassNameW(c, cls, 32);
+    const bool combo = _wcsicmp(cls, WC_COMBOBOXW) == 0;
+    g->ctrl_rects[c] = {dip(rect.left), dip(rect.top),
+                        dip(rect.right - rect.left),
+                        combo ? 300 : dip(rect.bottom - rect.top)};
+    if ((HFONT)SendMessageW(c, WM_GETFONT, 0, 0) == fonts.bold)
+      g->bold_ctrls.insert(c);
+  }
   for (HWND h : theme_hints)
     mute(h);
 
@@ -1452,8 +1570,12 @@ void build() {
     }
     return w(np::kNovaVersion);
   };
-  const std::wstring ver =
-      L"版本 " + read_installed_version() + L"（Windows x64）";
+  // 测试版的 DisplayVersion 带后缀（1.1.0-beta.2，见 nova/package.sh）。
+  const std::wstring installed_ver = read_installed_version();
+  const std::wstring ver = L"版本 " + installed_ver +
+                           (installed_ver.find(L'-') != std::wstring::npos
+                                ? L"（测试版，Windows x64）"
+                                : L"（Windows x64）");
   mute(label(kAboutPage, ver.c_str(), x, top + 28, wd, 20));
   label(kAboutPage,
         L"整句盲打，一次打对；偶尔打错，按一两个键就能改。\n"
@@ -1653,6 +1775,19 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         const auto& t = nova::kToggles[id - IDC_TOGGLE];
         nova::set_toggle(t, Button_GetCheck((HWND)lp) == BST_CHECKED);
         notify_server();
+      } else if (id >= IDC_ALGEBRA &&
+                 id < IDC_ALGEBRA + (int)g->algebra_ids.size()) {
+        const auto* p = nova_store::find(
+            g->plugins, g->algebra_ids[id - IDC_ALGEBRA], "algebra");
+        if (p && nova_store::set_enabled(
+                     *p, Button_GetCheck((HWND)lp) == BST_CHECKED, g->plugins))
+          g->last_plugins_gen = nova::plugins_gen();
+        sync_algebra();
+        notify_server();
+      } else if (id >= IDC_FUZZY && id < IDC_FUZZY + (int)std::size(g->fuzzy)) {
+        nova::set_fuzzy_pair(nova::kFuzzyPairs[id - IDC_FUZZY].id,
+                             Button_GetCheck((HWND)lp) == BST_CHECKED);
+        notify_server();
       } else if (id == IDC_INLINE) {
         nova::set_inline_candidate(Button_GetCheck((HWND)lp) == BST_CHECKED);
         notify_server();
@@ -1772,9 +1907,9 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           for (const auto& [c, r] : g->ctrl_rects) {
             if (!IsWindow(c))
               continue;
-            SendMessageW(
-                c, WM_SETFONT,
-                (WPARAM)(g->bold_ctrls.count(c) ? g->bold : g->font), FALSE);
+            SendMessageW(c, WM_SETFONT,
+                         (WPARAM)(g->bold_ctrls.count(c) ? g->bold : g->font),
+                         FALSE);
           }
           if (old_font)
             DeleteObject(old_font);

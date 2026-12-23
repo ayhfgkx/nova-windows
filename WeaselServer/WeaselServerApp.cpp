@@ -46,6 +46,10 @@ WeaselServerApp::WeaselServerApp()
   // m_handler.reset(new RimeWithWeaselHandler(&m_ui));
   LOG(INFO) << "WeaselServerApp constructed";
   m_server.SetRequestHandler(m_handler.get());
+  tray_icon.open_font_market = [] {
+    execute(install_dir() / L"NovaPlugins.exe", L"--tab market --category font");
+  };
+  m_handler->SetMissingGlyphCallback([this] { tray_icon.RequestFontNotice(); });
   SetupMenuHandlers();
 }
 

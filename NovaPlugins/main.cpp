@@ -19,31 +19,49 @@ void EnableBestDpiAwareness() {
   }
 }
 
-std::wstring ParseImportArgument() {
+struct LaunchArgs {
+  std::wstring import_path;
+  std::string tab;
+  std::string category;
+};
+
+LaunchArgs ParseLaunchArguments() {
+  LaunchArgs out;
   int argc = 0;
   LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (!argv)
-    return L"";
-  std::wstring import_path;
+    return out;
   for (int i = 1; i < argc; ++i) {
     const std::wstring arg = argv[i];
     if (_wcsicmp(arg.c_str(), L"/plugins") == 0 ||
         _wcsicmp(arg.c_str(), L"--plugins") == 0) {
       continue;
     }
+    if ((_wcsicmp(arg.c_str(), L"/tab") == 0 ||
+         _wcsicmp(arg.c_str(), L"--tab") == 0) &&
+        i + 1 < argc) {
+      out.tab = wtou8(argv[++i]);
+      continue;
+    }
+    if ((_wcsicmp(arg.c_str(), L"/category") == 0 ||
+         _wcsicmp(arg.c_str(), L"--category") == 0) &&
+        i + 1 < argc) {
+      out.category = wtou8(argv[++i]);
+      continue;
+    }
     if ((_wcsicmp(arg.c_str(), L"/importplugin") == 0 ||
          _wcsicmp(arg.c_str(), L"--import") == 0) &&
         i + 1 < argc) {
-      import_path = argv[++i];
+      out.import_path = argv[++i];
       break;
     }
     if (!arg.empty() && arg[0] != L'/' && arg[0] != L'-') {
-      import_path = arg;
+      out.import_path = arg;
       break;
     }
   }
   LocalFree(argv);
-  return import_path;
+  return out;
 }
 
 }  // namespace
@@ -59,8 +77,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   CreateDirectoryW(WeaselUserDataPath().c_str(), NULL);
   nova::migrate_plugins();
 
-  const std::wstring import_path = ParseImportArgument();
-  const int ret = nova_plugins_app::RunApp(import_path);
+  const LaunchArgs args = ParseLaunchArguments();
+  const int ret = nova_plugins_app::RunApp(args.import_path, args.tab, args.category);
 
   if (SUCCEEDED(hr))
     CoUninitialize();
