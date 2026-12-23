@@ -141,9 +141,13 @@ static void capture(RimeApi* api, RimeSessionId session, const std::string& mode
   const bool supported = capture_supported(api, session);
   unsigned mask = 0;
   const auto add = [&](char c) { if (c >= 'a' && c <= 'z') mask |= 1u << (c - 'a'); };
-  if (supported) {
-    if (mode == "any") for (char c : nav.raw) add(c);
-    else for (const auto& segment : nav.segments) add(nav.raw.at(segment.first));
+  if (supported && mode == "any") {
+    for (char c : nav.raw) add(c);
+  } else if (supported) {
+    for (const auto& segment : nav.segments) {
+      const size_t position = mode == "after" ? segment.second : segment.first;
+      if (position < nav.raw.size()) add(nav.raw[position]);
+    }
   }
   if (scope == 1) mask = (1u << 26) - 1;
   if (!supported) mask = 0;

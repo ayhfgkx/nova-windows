@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       sync_upstream:
-        description: 'Poll and create a fork-only upstream sync PR'
+        description: 'Poll upstream and fast-forward fork nova after installer checks'
         required: false
         type: boolean
         default: false
@@ -59,6 +59,7 @@ jobs:
           fi
           tag="$UPSTREAM_TAG"
           if [[ -z "$tag" ]]; then
+            # Include published pre-releases for beta channels.
             tag="$(gh api 'repos/nova-ime/nova-windows/releases?per_page=100' --jq 'map(select(.draft == false)) | sort_by(.published_at) | last | .tag_name // empty')"
           fi
           if [[ -z "$tag" ]]; then
