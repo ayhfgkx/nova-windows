@@ -243,7 +243,7 @@ def main():
         raise RuntimeError("Installed runtime/data changed during the test")
     paths_file = user / "lua-load-paths.tsv"
     paths = dict(line.split("\t", 1) for line in paths_file.read_text(encoding="utf-8").splitlines()) if paths_file.is_file() else {}
-    for name in ("nova_navigation", "nova_navigation_session", "nova_hooks", "nova_quanpin", "nova_tree_keys", "nova_sentences"):
+    for name in ("nova_navigation", "nova_navigation_session", "nova_hooks", "nova_capture", "nova_quanpin", "nova_tree_keys", "nova_sentences"):
         actual = Path(paths.get(name, "missing")).resolve()
         expected = (user / "lua" / f"{name}.lua").resolve()
         if actual != expected:

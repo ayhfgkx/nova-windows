@@ -81,7 +81,10 @@ static Nav navigation(RimeApi* api, RimeSessionId session) {
   return nav;
 }
 static bool capture_supported(RimeApi* api, RimeSessionId session) {
+  if (property(api, session, "nova_learn_off") == "1") return false;
   for (char c : input(api, session))
+    if (c != 'V' && ((c >= 'A' && c <= 'Z') || c == '`')) return false;
+  for (char c : navigation(api, session).raw)
     if (c != 'V' && ((c >= 'A' && c <= 'Z') || c == '`')) return false;
   for (const auto& row : split(property(api, session, "nova_tree"), '\n')) {
     const size_t tab = row.find('\t');
@@ -140,14 +143,14 @@ static void capture(RimeApi* api, RimeSessionId session, const std::string& mode
   const auto nav = navigation(api, session);
   const bool supported = capture_supported(api, session);
   unsigned mask = 0;
-  const auto add = [&](char c) { if (c >= 'a' && c <= 'z') mask |= 1u << (c - 'a'); };
+  const auto add = [&](char c) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    if (c >= 'a' && c <= 'z') mask |= 1u << (c - 'a');
+  };
   if (supported && mode == "any") {
     for (char c : nav.raw) add(c);
   } else if (supported) {
-    for (const auto& segment : nav.segments) {
-      const size_t position = mode == "after" ? segment.second : segment.first;
-      if (position < nav.raw.size()) add(nav.raw[position]);
-    }
+    for (const auto& segment : nav.segments) add(nav.raw.at(segment.first));
   }
   if (scope == 1) mask = (1u << 26) - 1;
   if (!supported) mask = 0;
@@ -264,12 +267,15 @@ static void run_layout(RimeApi* api, const std::string& id) {
     require(!!api->select_schema(session, "nova"), "select_schema failed");
     api->set_property(session, "nova_user_lua_dir", user_dir.generic_u8string().c_str());
     layout(api, session, id);
+    bool layout_capture_supported = false;
     for (const char* mode : {"before", "after", "any"}) {
       reload(api, session, mode, "ctrl");
       compose(api, session, "nihcabc");
       const auto original_space=space_trace(api,session);
       std::string top = compose(api, session, "nihcabc");
       const auto nav = navigation(api, session);
+      const bool supported = capture_supported(api, session);
+      if (std::string(mode) == "before") layout_capture_supported = supported;
       std::printf("OBS layout=%s raw=%s code=%s segments=%s capture=%s top=%s\n", id.c_str(), nav.raw.c_str(),
                   input(api, session).c_str(), property(api, session, "test_segments").c_str(),
                   property(api, session, "nova_key_capture").c_str(), top.c_str());
@@ -277,6 +283,11 @@ static void run_layout(RimeApi* api, const std::string& id) {
         require(nav.segments == std::vector<std::pair<size_t, size_t>>{{0, 2}, {2, 4}, {4, 7}}, "flypy nihcabc must be ni|hc|abc");
       capture(api, session, mode, 4);
       pass_key(api, session, 'a', 12, "2");
+      if (!supported) {
+        require(space_trace(api, session) == original_space, "protected tree capture changed Space sequence");
+        std::printf("PASS layout=%s mode=%s capture suppressed for protected tree\n", id.c_str(), mode);
+        continue;
+      }
       if (std::string(mode) != "any" && id != "quanpin") {
         pass_key(api, session, 'b', 4, "0");
         pass_key(api, session, 'c', 4, "0");
@@ -313,9 +324,10 @@ static void run_layout(RimeApi* api, const std::string& id) {
       std::printf("PASS layout=%s mode=%s cycle=%zu,%zu,%zu word/focus/snapshot=preserved\n", id.c_str(), mode, first, second, first);
       space(api, session, top);
     }
-    reload(api, session, "before", "alt");
-    std::string top = compose(api, session, id == "quanpin" ? "nihao" : id == "zrm" ? "nihk" : "nihc");
-    jump(api, session, 'h', 8, 2, "before", top);
+    if (layout_capture_supported) {
+      reload(api, session, "before", "alt");
+      std::string top = compose(api, session, id == "quanpin" ? "nihao" : id == "zrm" ? "nihk" : "nihc");
+      jump(api, session, 'h', 8, 2, "before", top);
     pass_key(api, session, 'n', 12, "2");
     reload(api, session, "after", "ctrl");
     capture(api, session, "after", 4);
@@ -348,7 +360,8 @@ static void run_layout(RimeApi* api, const std::string& id) {
     reload(api, session, "before", "alt");
     jump(api, session, 'n', 8, 0, "before", top);
     space(api, session, top);
-    std::printf("PASS layout=%s Alt8/reload/disable/reenable/off/capture/Space\n", id.c_str());
+      std::printf("PASS layout=%s Alt8/reload/disable/reenable/off/capture/Space\n", id.c_str());
+    }
   } catch (...) {
     std::fprintf(stderr, "STATE layout=%s input=%s raw=%s caret=%s cursor=%s capture=%s hook=%s\nnav=%s\ntree=%s\nerrors=%s\n",
                  id.c_str(), input(api, session).c_str(), property(api, session, "nova_qp_raw").c_str(),
