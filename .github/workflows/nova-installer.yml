@@ -377,6 +377,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      workflows: write
     steps:
       - name: Download verified installer artifact
         uses: actions/download-artifact@v4
