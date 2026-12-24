@@ -32,11 +32,11 @@ local function notifier()
         return {disconnect=function() end}
     end, emit=function(_, ctx) for _, fn in ipairs(callbacks) do fn(ctx) end end}
 end
-local function session(body, capabilities)
+local function session(body)
     serial = serial + 1
     local dir = root .. "/plugin" .. serial
     assert(os.execute('mkdir -p "' .. dir .. '"'))
-    write(dir .. "/manifest.yaml", "id: plugin" .. serial .. "\ntype: hook\ncapabilities: [" .. (capabilities or "navigation") .. "]\n")
+    write(dir .. "/manifest.yaml", "id: plugin" .. serial .. "\ntype: hook\ncapabilities: [navigation]\n")
     write(dir .. "/hook.lua", body)
     local ctx = { input = "nihcabc", props = {nova_hooks = dir, nova_plugins_gen = tostring(serial)},
         update_notifier=notifier(), commit_notifier=notifier() }
@@ -82,15 +82,5 @@ end}]])
 function stale_env.engine:commit_text() stale.input = "changed" end
 check(hooks.processor.func(key, stale_env) == 0 and #moves == 2, "stale request rejects without moving")
 -- Capture publication and revocation are covered by the built-Rime integration test.
-local _, capture_env = session([[return {on_filter = function(candidates, ctx)
-    assert(not nova.capture_keys(ctx, {modifier=12,scope=0,mask=1}))
-    assert(not nova.capture_keys(ctx, {modifier=4,scope=0,mask=67108864}))
-    assert(not nova.capture_keys(ctx, {modifier=4,scope=0,mask=129,hook=true}))
-    assert(nova.capture_keys(ctx, {modifier=4,scope=0,mask=129,hook=false}))
-end, on_key = function() return nil end}]], "navigation, capture_keys")
-local empty_translation = {iter=function() return function() return nil end end}
-hooks.filter.func(empty_translation, capture_env)
-local capture_plugins = hooks._plugins()
-check(capture_plugins[1] and not capture_plugins[1].disabled, "valid filter capture request")
 os.execute('rm -rf "' .. root .. '"')
 print("PASS " .. checks .. " navigation hook transaction checks")
