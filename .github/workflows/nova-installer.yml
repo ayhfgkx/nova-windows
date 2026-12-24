@@ -377,7 +377,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      workflows: write
     steps:
       - name: Download verified installer artifact
         uses: actions/download-artifact@v4
@@ -387,10 +386,14 @@ jobs:
       - name: Publish GitHub Release at promoted fork commit
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.NOVA_RELEASE_TOKEN }}
           PLUGINS_SHA: ${{ env.NOVA_PLUGINS_COMMIT }}
         run: |
           set -euo pipefail
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo 'Configure the NOVA_RELEASE_TOKEN Actions secret with contents:write and workflows:write.' >&2
+            exit 1
+          fi
           tag="${GITHUB_REF_NAME#sync/upstream/}"
           if [[ "$tag" == "$GITHUB_REF_NAME" ]]; then
             echo 'Expected a sync/upstream/<tag> branch.' >&2
