@@ -414,17 +414,19 @@ jobs:
             [[ -s "$file" ]] || { echo "Missing release asset: $file" >&2; exit 1; }
           done
           tag_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)"
-          if [[ -n "$tag_ref" ]]; then
+          if [[ -z "$tag_ref" ]]; then
+            tag_commit="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$candidate_sha" --jq '.object.sha')"
+          else
             object_type="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.type')"
             if [[ "$object_type" == 'tag' ]]; then
               tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_ref" --jq '.object.sha')"
             else
               tag_commit="$tag_ref"
             fi
-            if [[ "$tag_commit" != "$candidate_sha" ]]; then
-              echo "Fork tag $tag points to $tag_commit, not the tested candidate $candidate_sha." >&2
-              exit 1
-            fi
+          fi
+          if [[ "$tag_commit" != "$candidate_sha" ]]; then
+            echo "Fork tag $tag points to $tag_commit, not the tested candidate $candidate_sha." >&2
+            exit 1
           fi
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             existing="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
