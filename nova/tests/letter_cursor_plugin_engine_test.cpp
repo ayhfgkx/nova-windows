@@ -205,13 +205,13 @@ static void jump(RimeApi* api, RimeSessionId session, char letter, unsigned modi
   require(input(api, session) == code && property(api, session, "nova_qp_raw") == raw &&
               property(api, session, "nova_qp_map") == map && property(api, session, "nova_pins") == pins,
           "navigation mutated input/raw/map/pins");
+  const std::string cursor = property(api, session, "nova_cursor");
   if (mode == "before") {
     require(got_top == expected_top, "before focus changed the candidate list");
     require(api->get_caret_pos(session) == code.size(), "before focus moved the Rime insertion caret");
   } else {
-    require(api->get_caret_pos(session) == nav.cursor, "after-target jump did not move the Rime insertion caret");
+    require(property(api, session, "nova_char_at") == cursor + ":" + code, "after-target jump did not mark the selected character");
   }
-  const std::string cursor = property(api, session, "nova_cursor");
   require(property(api, session, "nova_jump_before") == (mode == "before" ? code + "|" + cursor : ""),
           "before focus marker stale or missing");
   if (!raw.empty())
@@ -395,23 +395,29 @@ static void retranslation_and_aux_regression(RimeApi* api) {
       }
     }
     require(found_hr && target == 8, "flypy navigation did not expose hr ending at input position 8");
-    size_t caret = api->get_caret_pos(arrow);
-    for (size_t i = 0; i < code.size() * 2 && caret != target; ++i) {
-      const int key = caret > target ? 0xff51 : 0xff53;
-      require(!!api->process_key(arrow, key, 0), "Arrow key rejected during reference move");
-      candidates(api, arrow);
-      caret = api->get_caret_pos(arrow);
-    }
-    require(caret == target, "Arrow keys did not reach the hr boundary");
-    const std::string arrow_top = candidates(api, arrow);
     capture(api, jumped, "after", 4);
     jump(api, jumped, 'h', 4, target, "after", jumped_top);
-    require(jumped_top == arrow_top, "letter jump candidates differ from Left-arrow candidates at hr");
     const char aux_marker = static_cast<char>(0x1e);
     const std::string display = property(api, jumped, "nova_tree_display");
     require(display.find(aux_marker) != std::string::npos, "aux-code-hint did not annotate the current hr tree");
-    require(input(api, jumped) == code && api->get_caret_pos(jumped) == target, "letter jump did not preserve input and move caret to hr");
-    std::printf("PASS flypy Ctrl+H caret/candidates match Left-arrow at hr; aux tree marker present\n");
+    require(input(api, jumped) == code && property(api, jumped, "nova_cursor") == std::to_string(target), "letter jump did not preserve input and place cursor at hr");
+    std::printf("OBS flypy Ctrl+H cursor=%s top=%s aux-marked\n", property(api, jumped, "nova_cursor").c_str(), jumped_top.c_str());
+    auto reference = navigation(api, arrow);
+    size_t cursor = reference.cursor;
+    std::string arrow_path = std::to_string(cursor);
+    for (size_t i = 0; i < code.size() * 2 && cursor != target; ++i) {
+      const int key = cursor > target ? 0xff51 : 0xff53;
+      require(!!api->process_key(arrow, key, 0), "Arrow key rejected during reference move");
+      candidates(api, arrow);
+      reference = navigation(api, arrow);
+      cursor = reference.cursor;
+      arrow_path += "->";
+      arrow_path += std::to_string(cursor);
+    }
+    require(reference.focused && cursor == target, "Arrow keys did not reach hr boundary; path=" + arrow_path);
+    const std::string arrow_top = candidates(api, arrow);
+    require(jumped_top == arrow_top, "letter jump candidates differ from arrow-key candidates at hr");
+    std::printf("PASS flypy Ctrl+H cursor/candidates match arrow keys at hr; aux tree marker present\n");
   } catch (...) {
     if (arrow) api->destroy_session(arrow);
     if (jumped) api->destroy_session(jumped);

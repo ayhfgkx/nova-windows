@@ -253,7 +253,7 @@ index 3c03340..f85c9cb 100644
      alt_gates = {}
      services = {}
 diff --git a/nova-schema/lua/nova_navigation.lua b/nova-schema/lua/nova_navigation.lua
-index 22ba3d8..b60d0eb 100644
+index 22ba3d8..85b5b19 100644
 --- a/nova-schema/lua/nova_navigation.lua
 +++ b/nova-schema/lua/nova_navigation.lua
 @@ -166,8 +166,17 @@ function M.move(ctx, position, before)
@@ -266,8 +266,8 @@ index 22ba3d8..b60d0eb 100644
 +        return false
 +    end
 +    if not before then
-+        -- After-target jumps should retranslate the menu at the destination syllable.
-+        ctx.caret_pos = caret
++        -- Match arrow-key selection before refreshing the menu.
++        tree_keys.mark_char(ctx)
 +    end
      ctx:set_property("nova_jump_before", before and (state.input .. "|" .. cursor) or "")
 -    -- 轮选中的整段拆音词仍由原来的列表确认；只迁移光标签名，不改写输入。
