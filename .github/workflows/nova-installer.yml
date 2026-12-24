@@ -124,7 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           candidate_sha="$(git ls-remote origin "refs/heads/$CANDIDATE_REF" | awk 'NR == 1 { print $1 }')"
-          runs="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nova-installer.yml --branch "$CANDIDATE_REF" --event workflow_dispatch --limit 100 --json headSha,status,conclusion | jq --arg sha "$candidate_sha" '[.[] | select(.headSha == $sha) | select(.status == "queued" or .status == "in_progress" or (.status == "completed" and .conclusion == "success"))] | length')"
+          runs="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nova-installer.yml --branch "$CANDIDATE_REF" --limit 100 --json headSha,status,conclusion | jq --arg sha "$candidate_sha" '[.[] | select(.headSha == $sha) | select(.status == "queued" or .status == "in_progress" or (.status == "completed" and .conclusion == "success"))] | length')"
           if [[ "$runs" == 0 ]]; then
             gh workflow run nova-installer.yml --repo "$GITHUB_REPOSITORY" --ref "$CANDIDATE_REF" -f sync_upstream=false
           fi

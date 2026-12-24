@@ -23,6 +23,7 @@ package.loaded.nova_navigation = {
     end,
 }
 local hooks = require("nova_hooks")
+local navigation_sessions = require("nova_navigation_session")
 local function check(value, label) checks = checks + 1; assert(value, label) end
 local serial = 0
 local function notifier()
@@ -32,11 +33,11 @@ local function notifier()
         return {disconnect=function() end}
     end, emit=function(_, ctx) for _, fn in ipairs(callbacks) do fn(ctx) end end}
 end
-local function session(body)
+local function session(body, capabilities)
     serial = serial + 1
     local dir = root .. "/plugin" .. serial
     assert(os.execute('mkdir -p "' .. dir .. '"'))
-    write(dir .. "/manifest.yaml", "id: plugin" .. serial .. "\ntype: hook\ncapabilities: [navigation, capture_keys]\n")
+    write(dir .. "/manifest.yaml", "id: plugin" .. serial .. "\ntype: hook\ncapabilities: [" .. (capabilities or "navigation") .. "]\n")
     write(dir .. "/hook.lua", body)
     local ctx = { input = "nihcabc", props = {nova_hooks = dir, nova_plugins_gen = tostring(serial)},
         update_notifier=notifier(), commit_notifier=notifier() }
@@ -44,6 +45,8 @@ local function session(body)
     function ctx:get_property(k) return self.props[k] or "" end
     function ctx:set_property(k, v) self.props[k] = v end
     function ctx:get_option(k) return self.ascii == true end
+    ctx.test_tree_owner = {}
+    navigation_sessions.attach(ctx, "tree", ctx.test_tree_owner)
     local env = {engine = {context = ctx}}
     hooks.processor.init(env)
     return ctx, env
@@ -81,36 +84,41 @@ local stale, stale_env = session([[return {on_key = function(key, ctx)
 end}]])
 function stale_env.engine:commit_text() stale.input = "changed" end
 check(hooks.processor.func(key, stale_env) == 0 and #moves == 2, "stale request rejects without moving")
-local capture, capture_env = session([[return {on_key = function(key, ctx)
+local capture, capture_env = session([[return {on_filter = function(candidates, ctx)
+    if ctx.input == "" or ctx:get_option("ascii_mode") then
+        assert(not nova.capture_keys(ctx, {modifier=4,scope=0,mask=129,hook=false}))
+        return nil
+    end
     assert(not nova.capture_keys(ctx, {modifier=12,scope=0,mask=1}))
     assert(not nova.capture_keys(ctx, {modifier=4,scope=0,mask=67108864}))
+    assert(not nova.capture_keys(ctx, {modifier=4,scope=0,mask=129,hook=true}))
     assert(nova.capture_keys(ctx, {modifier=4,scope=0,mask=129,hook=false}))
-    return 1
-end}]])
-check(hooks.processor.func(key, capture_env) == 1, "capture callback")
-check(capture.props.nova_key_capture == "v1,4,0,129,0,0", "capture protocol")
-capture.input = "changed"
-capture.update_notifier:emit(capture)
-check(capture.props.nova_key_capture == "", "input update revokes capture immediately")
+end, on_key = function() return nil end}]], "navigation, capture_keys")
+local empty_translation = {iter=function() return function() return nil end end}
+hooks.filter.func(empty_translation, capture_env)
+check(capture.props.nova_key_capture == ":4a:4h:", "capture protocol: " .. tostring(capture.props.nova_key_capture))
+capture.input = ""
+hooks.filter.func(empty_translation, capture_env)
+check(capture.props.nova_key_capture == "", "empty-input filter revokes capture")
 capture.input = "nihcabc"
-hooks.processor.func(key, capture_env)
+hooks.filter.func(empty_translation, capture_env)
 capture.commit_notifier:emit(capture)
 check(capture.props.nova_key_capture == "", "commit revokes capture before next key")
 capture.input = "nihcabc"
-hooks.processor.func(key, capture_env)
+hooks.filter.func(empty_translation, capture_env)
 capture.ascii = true
-hooks.sync(capture)
+hooks.filter.func(empty_translation, capture_env)
 check(capture.props.nova_key_capture == "", "ascii mode revokes capture")
 capture.ascii = false
-hooks.processor.func(key, capture_env)
+hooks.filter.func(empty_translation, capture_env)
 capture.props.nova_hooks = ""
 hooks.sync(capture)
 check(capture.props.nova_key_capture == "", "plugin unload revokes capture")
-local broken, broken_env = session([[return {on_key=function(key, ctx)
-    nova.capture_keys(ctx,{modifier=8,scope=1,mask=1,hook=true})
+local broken, broken_env = session([[return {on_filter=function(candidates, ctx)
+    assert(nova.capture_keys(ctx,{modifier=8,scope=1,mask=1,hook=false}))
     error("disable plugin")
-end}]])
-hooks.processor.func(key, broken_env)
-check(broken.props.nova_key_capture == "", "plugin failure revokes capture")
+end, on_key = function() return nil end}]], "navigation, capture_keys")
+hooks.filter.func(empty_translation, broken_env)
+check(broken:get_property("nova_key_capture") == "", "plugin failure revokes capture")
 os.execute('rm -rf "' .. root .. '"')
 print("PASS " .. checks .. " navigation hook transaction checks")
