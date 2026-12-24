@@ -3,7 +3,6 @@ name: Nova mainline locator installer
 on:
   push:
     branches:
-      - nova
       - 'sync/upstream/**'
   pull_request:
     branches:
