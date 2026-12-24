@@ -400,7 +400,8 @@ static void retranslation_and_aux_regression(RimeApi* api) {
     const char aux_marker = static_cast<char>(0x1e);
     const std::string display = property(api, jumped, "nova_tree_display");
     require(display.find(aux_marker) != std::string::npos, "aux-code-hint did not annotate the current hr tree");
-    require(input(api, jumped) == code && property(api, jumped, "nova_cursor") == std::to_string(target), "letter jump did not preserve input and place cursor at hr");
+    const auto jumped_nav = navigation(api, jumped);
+    require(input(api, jumped) == code && jumped_nav.focused && jumped_nav.cursor == target, "letter jump did not preserve input and place logical cursor at hr");
     std::printf("OBS flypy Ctrl+H cursor=%s top=%s aux-marked\n", property(api, jumped, "nova_cursor").c_str(), jumped_top.c_str());
     auto reference = navigation(api, arrow);
     size_t cursor = reference.cursor;
