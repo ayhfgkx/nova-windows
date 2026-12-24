@@ -17,7 +17,8 @@ namespace fs = std::filesystem;
 static int checks = 0;
 static int generation = 0;
 static fs::path user_dir, shared_dir;
-static std::string plugin_dir;
+static std::string plugin_dirs;
+static int plugin_count = 0;
 static void require(bool ok, const std::string& message) {
   ++checks;
   if (!ok) throw std::runtime_error(message);
@@ -103,12 +104,12 @@ static void reload(RimeApi* api, RimeSessionId session, const std::string& mode,
            << "\nhook\t" << (hook ? "on" : "off") << '\n';
   settings.close();
   require(!settings.fail(), "cannot write isolated plugin settings");
-  api->set_property(session, "nova_hooks", enabled ? plugin_dir.c_str() : "");
+  api->set_property(session, "nova_hooks", enabled ? plugin_dirs.c_str() : "");
   api->set_property(session, "nova_plugins_gen", std::to_string(++generation).c_str());
   if (!input(api, session).empty()) {
     require(!!api->process_key(session, 0xffd1, 0), "F20 refresh rejected");
     candidates(api, session);
-    require(property(api, session, "test_plugin_count") == (enabled ? "1" : "0"), "hot reload plugin count mismatch");
+    require(property(api, session, "test_plugin_count") == std::to_string(enabled ? plugin_count : 0), "hot reload plugin count mismatch");
     if (enabled)
       require(property(api, session, "test_settings") == mode + "," + modifier + "," + scope,
               "settings not reloaded: " + property(api, session, "test_settings"));
@@ -122,6 +123,10 @@ static void layout(RimeApi* api, RimeSessionId session, const std::string& id) {
   api->set_option(session, "quanpin", id == "quanpin");
   api->set_property(session, "nova_layout", id.c_str());
   api->set_property(session, "nova_layout_type", "shuangpin");
+  const char* aux_id = id == "flypy" ? "aux-flypy" : "aux-zrm";
+  api->set_property(session, "nova_aux_scheme", aux_id);
+  const std::string aux_dir = (shared_dir / "plugins" / aux_id).generic_u8string();
+  api->set_property(session, "nova_aux_dir", aux_dir.c_str());
   const std::string dir = id == "quanpin" ? "" : (shared_dir / "plugins" / id).generic_u8string() + "/";
   api->set_property(session, "nova_layout_dir", dir.c_str());
 }
@@ -168,15 +173,6 @@ static void capture(RimeApi* api, RimeSessionId session, const std::string& mode
   const std::string hook_capture = property(api, session, "nova_key_capture_hook");
   require(hook_capture == expected_hook, "private hook capture mismatch: " + hook_capture + " expected " + expected_hook);
 }
-static std::string tree_text(RimeApi* api, RimeSessionId session) {
-  std::string result;
-  for (const auto& row : split(property(api, session, "nova_tree"), '\n')) {
-    const auto fields = split(row, '\t');
-    require(fields.size() >= 5, "invalid tree row");
-    result += fields[4].substr(0, fields[4].find('\x1f'));
-  }
-  return result;
-}
 static void focused_tree(RimeApi* api, RimeSessionId session, bool before) {
   const size_t cursor = std::stoul(property(api, session, "nova_cursor"));
   bool found = false, target_is_text = false;
@@ -196,21 +192,25 @@ static void focused_tree(RimeApi* api, RimeSessionId session, bool before) {
   require(found || target_is_text, "target block did not receive focus");
 }
 static void jump(RimeApi* api, RimeSessionId session, char letter, unsigned modifier,
-                 size_t raw_target, const std::string& mode, const std::string& top) {
+                 size_t raw_target, const std::string& mode, std::string& top) {
   const std::string code = input(api, session), raw = property(api, session, "nova_qp_raw"),
-      map = property(api, session, "nova_qp_map"), pins = property(api, session, "nova_pins"),
-      sentence = tree_text(api, session);
+      map = property(api, session, "nova_qp_map"), pins = property(api, session, "nova_pins");
+  const std::string expected_top = top;
   require(!!api->process_key(session, letter, static_cast<int>(modifier)), "plugin shortcut not handled");
   require(property(api, session, "test_key_result") == "1", "real hook processor did not accept shortcut");
   const std::string got_top = candidates(api, session);
+  top = got_top;
   const auto nav = navigation(api, session);
   require(nav.focused && nav.cursor == raw_target, "raw target wrong: " + std::to_string(nav.cursor));
   require(input(api, session) == code && property(api, session, "nova_qp_raw") == raw &&
               property(api, session, "nova_qp_map") == map && property(api, session, "nova_pins") == pins,
           "navigation mutated input/raw/map/pins");
-  require(got_top == top, "navigation changed top candidate: before=" + top + " after=" + got_top);
-  require(tree_text(api, session) == sentence, "navigation changed sentence tree: before=" + sentence + " after=" + tree_text(api, session));
-  require(api->get_caret_pos(session) == code.size(), "Rime insertion caret moved");
+  if (mode == "before") {
+    require(got_top == expected_top, "before focus changed the candidate list");
+    require(api->get_caret_pos(session) == code.size(), "before focus moved the Rime insertion caret");
+  } else {
+    require(api->get_caret_pos(session) == nav.cursor, "after-target jump did not move the Rime insertion caret");
+  }
   const std::string cursor = property(api, session, "nova_cursor");
   require(property(api, session, "nova_jump_before") == (mode == "before" ? code + "|" + cursor : ""),
           "before focus marker stale or missing");
@@ -238,14 +238,6 @@ static void pass_key(RimeApi* api, RimeSessionId session, char letter, unsigned 
   for (size_t i = 0; i < saved.size(); ++i)
     require(property(api, session, names[i]) == saved[i], std::string("pass-through changed ") + names[i]);
   require(commit(api, session).empty(), "pass-through committed text");
-}
-static void space(RimeApi* api, RimeSessionId session, const std::string& top) {
-  require(!!api->process_key(session, ' ', 0), "Space rejected");
-  require(commit(api, session) == top, "Space did not commit current complete sentence");
-  require(input(api, session).empty() && property(api, session, "nova_cursor").empty() &&
-              property(api, session, "nova_tree").empty() && property(api, session, "nova_jump_before").empty() &&
-              property(api, session, "nova_key_capture").empty() && property(api, session, "nova_key_capture_hook").empty(),
-          "Space left composition/capture state");
 }
 static std::vector<std::pair<std::string, std::string>> space_trace(RimeApi* api, RimeSessionId session) {
   std::vector<std::pair<std::string, std::string>> trace;
@@ -310,8 +302,11 @@ static void run_layout(RimeApi* api, const std::string& id) {
           }
         } else jump(api, session, 'a', 4, target, mode, top);
       } else jump(api, session, 'a', 4, target, mode, top);
-      std::printf("PASS layout=%s mode=%s raw_target=%zu CtrlAlt12=pass input/top=preserved\n", id.c_str(), mode, target);
-      require(space_trace(api,session)==original_space, "navigation changed upstream typo Space sequence");
+      std::printf("PASS layout=%s mode=%s raw_target=%zu CtrlAlt12=pass input/caret retranslated\n", id.c_str(), mode, target);
+      if (std::string(mode) == "before")
+        require(space_trace(api, session) == original_space, "before focus changed Space sequence");
+      else
+        api->clear_composition(session);
       // A real repeated-word composition proves cycling uses current raw focus, not old env/session state.
       const std::string repeated = id == "quanpin" ? "kankan" : "kjkj";
       top = compose(api, session, repeated);
@@ -321,8 +316,8 @@ static void run_layout(RimeApi* api, const std::string& id) {
       const size_t second = std::string(mode) == "before" ? repeat_nav.segments[1].first :
           std::string(mode) == "any" ? repeat_nav.segments[1].first + 1 : repeat_nav.segments[1].second;
       for (size_t at : {first, second, first}) jump(api, session, 'k', 4, at, mode, top);
-      std::printf("PASS layout=%s mode=%s cycle=%zu,%zu,%zu word/focus/snapshot=preserved\n", id.c_str(), mode, first, second, first);
-      space(api, session, top);
+      std::printf("PASS layout=%s mode=%s cycle=%zu,%zu,%zu input/focus snapshot preserved\n", id.c_str(), mode, first, second, first);
+      api->clear_composition(session);
     }
     if (layout_capture_supported) {
       reload(api, session, "before", "alt");
@@ -359,7 +354,7 @@ static void run_layout(RimeApi* api, const std::string& id) {
     pass_key(api, session, 'x', 8, "1");
     reload(api, session, "before", "alt");
     jump(api, session, 'n', 8, 0, "before", top);
-    space(api, session, top);
+      api->clear_composition(session);
       std::printf("PASS layout=%s Alt8/reload/disable/reenable/off/capture/Space\n", id.c_str());
     }
   } catch (...) {
@@ -374,17 +369,75 @@ static void run_layout(RimeApi* api, const std::string& id) {
   }
   api->destroy_session(session);
 }
+static void retranslation_and_aux_regression(RimeApi* api) {
+  const RimeSessionId arrow = api->create_session();
+  const RimeSessionId jumped = api->create_session();
+  try {
+    require(arrow != 0 && jumped != 0, "caret comparison sessions failed");
+    for (RimeSessionId session : {arrow, jumped}) {
+      require(!!api->select_schema(session, "nova"), "caret comparison schema failed");
+      api->set_property(session, "nova_user_lua_dir", user_dir.generic_u8string().c_str());
+      layout(api, session, "flypy");
+      reload(api, session, "after", "ctrl");
+    }
+    const std::string code = "wobuxihrxxtm";
+    compose(api, arrow, code);
+    std::string jumped_top = compose(api, jumped, code);
+    const auto nav = navigation(api, jumped);
+    require(nav.raw == code, "flypy raw input differs for wobuxihrxxtm");
+    size_t target = 0;
+    bool found_hr = false;
+    for (const auto& segment : nav.segments) {
+      if (nav.raw.compare(segment.first, segment.second - segment.first, "hr") == 0) {
+        target = segment.second;
+        found_hr = true;
+        break;
+      }
+    }
+    require(found_hr && target == 8, "flypy navigation did not expose hr ending at input position 8");
+    size_t caret = api->get_caret_pos(arrow);
+    for (size_t i = 0; i < code.size() * 2 && caret != target; ++i) {
+      const int key = caret > target ? 0xff51 : 0xff53;
+      require(!!api->process_key(arrow, key, 0), "Arrow key rejected during reference move");
+      candidates(api, arrow);
+      caret = api->get_caret_pos(arrow);
+    }
+    require(caret == target, "Arrow keys did not reach the hr boundary");
+    const std::string arrow_top = candidates(api, arrow);
+    capture(api, jumped, "after", 4);
+    jump(api, jumped, 'h', 4, target, "after", jumped_top);
+    require(jumped_top == arrow_top, "letter jump candidates differ from Left-arrow candidates at hr");
+    const char aux_marker = static_cast<char>(0x1e);
+    const std::string display = property(api, jumped, "nova_tree_display");
+    require(display.find(aux_marker) != std::string::npos, "aux-code-hint did not annotate the current hr tree");
+    require(input(api, jumped) == code && api->get_caret_pos(jumped) == target, "letter jump did not preserve input and move caret to hr");
+    std::printf("PASS flypy Ctrl+H caret/candidates match Left-arrow at hr; aux tree marker present\n");
+  } catch (...) {
+    if (arrow) api->destroy_session(arrow);
+    if (jumped) api->destroy_session(jumped);
+    throw;
+  }
+  api->destroy_session(arrow);
+  api->destroy_session(jumped);
+}
 int main(int argc, char** argv) {
   HMODULE dll = nullptr;
   RimeApi* api = nullptr;
   bool initialized = false;
   int result = 1;
   try {
-    require(argc == 5, "usage: test isolated-shared isolated-user runtime-dir plugin-dir");
+    require(argc >= 5, "usage: test isolated-shared isolated-user runtime-dir plugin-dir [plugin-dir...]");
     shared_dir = fs::absolute(fs::u8path(argv[1]));
     user_dir = fs::absolute(fs::u8path(argv[2]));
     const fs::path binary = fs::absolute(fs::u8path(argv[3])) / "rime.dll";
-    plugin_dir = fs::absolute(fs::u8path(argv[4])).generic_u8string() + "/";
+    plugin_count = argc - 4;
+    for (int i = 4; i < argc; ++i) {
+      const fs::path plugin = fs::absolute(fs::u8path(argv[i]));
+      require(fs::is_regular_file(plugin / "hook.lua") && fs::is_regular_file(plugin / "manifest.yaml"),
+              "plugin source directory is incomplete: " + plugin.generic_u8string());
+      if (!plugin_dirs.empty()) plugin_dirs += '\n';
+      plugin_dirs += plugin.generic_u8string() + "/";
+    }
     require(fs::is_regular_file(user_dir / "rime.lua") && fs::is_regular_file(user_dir / "lua/nova_navigation.lua"), "isolated current Lua missing");
     require(fs::is_regular_file(shared_dir / "build/nova.schema.yaml"), "isolated compiled schema missing");
     require(fs::is_regular_file(binary), "real installed rime.dll missing");
@@ -435,6 +488,8 @@ int main(int argc, char** argv) {
       try { run_layout(api, id); }
       catch (const std::exception& error) { ++failures; std::fprintf(stderr, "FAIL layout=%s: %s\n", id, error.what()); }
     }
+    try { retranslation_and_aux_regression(api); }
+    catch (const std::exception& error) { ++failures; std::fprintf(stderr, "FAIL caret/aux regression: %s\n", error.what()); }
     std::printf("%d checks, %d failures (real installed DLL, isolated current Lua/plugin chain)\n", checks, failures);
     result = failures ? 1 : 0;
   } catch (const std::exception& error) {

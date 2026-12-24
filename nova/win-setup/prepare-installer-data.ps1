@@ -18,7 +18,7 @@ foreach ($path in @($root, $repo, (Join-Path $repo 'output'), (Join-Path $root '
     }
 }
 $shared = Join-Path $root 'nova-macos'
-$patch = Join-Path $repo 'nova/patches/shared-navigation.patch'
+$patch = Join-Path $repo 'nova/patches/shared-windows-runtime.patch'
 foreach ($path in @($patch)) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing navigation runtime input: $path" }
 }
@@ -98,7 +98,7 @@ try {
         normalization_script_sha256 = (Get-FileHash -LiteralPath "$PSScriptRoot/normalize_data.py" -Algorithm SHA256).Hash.ToLowerInvariant()
         help_sha256 = (Get-FileHash -LiteralPath "$data/help.html" -Algorithm SHA256).Hash.ToLowerInvariant()
         weasel_config_sha256 = $weaselConfigHash
-        modifications = @('Win32 AUX filename normalization', 'runtime Lua from pinned shared checkout plus navigation patch', 'letter-cursor plugin excluded; install its independent package separately', 'help.html and weasel.yaml from current build checkout')
+        modifications = @('Win32 AUX filename normalization', 'runtime Lua from pinned shared checkout plus Windows navigation/aux patch', 'bundled plugin source trees are copied and hashed by package-installer.ps1', 'help.html and weasel.yaml from current build checkout')
     } | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 "$logs/data-source.json"
     Write-Host 'Static Nova data prepared from verified v1.0.6 carrier; runtime overrides and hashes recorded in data-source.json.'
 } finally {

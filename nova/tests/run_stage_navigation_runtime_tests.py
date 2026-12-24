@@ -177,7 +177,7 @@ class RuntimeStagingTests(unittest.TestCase):
 
     def test_empty_patch_is_fail_closed(self):
         self.patch.write_bytes(b"")
-        self.assert_refused_without_writes("Missing/empty shared navigation patch")
+        self.assert_refused_without_writes("Missing/empty shared runtime patch")
 
     def test_wrong_shared_commit_is_rejected(self):
         with mock.patch.object(runtime, "SHARED_BASE", "0" * 40):

@@ -34,7 +34,7 @@ try {
     $sourceCommit = Get-Commit $repo
     if ($env:GITHUB_SHA -and $sourceCommit -ne $env:GITHUB_SHA) { throw 'Build source does not match selected workflow revision' }
     if (!(Test-Path -LiteralPath "$output/navigation-runtime-source.json" -PathType Leaf)) { throw 'Prepare the verified navigation runtime first' }
-    $runtimeSource = & python -B -I "$PSScriptRoot/stage_navigation_runtime.py" --shared "$root/nova-macos" --data "$output/nova-data" --patch "$repo/nova/patches/shared-navigation.patch"
+    $runtimeSource = & python -B -I "$PSScriptRoot/stage_navigation_runtime.py" --shared "$root/nova-macos" --data "$output/nova-data" --patch "$repo/nova/patches/shared-windows-runtime.patch"
     if ($LASTEXITCODE -ne 0) { throw 'Navigation runtime no longer matches its build inputs' }
     $runtimeSource = $runtimeSource | ConvertFrom-Json
     $dataSource = Get-Content -LiteralPath "$logs/data-source.json" -Raw | ConvertFrom-Json
@@ -44,6 +44,28 @@ try {
     $weaselConfig = Join-Path $output 'nova-data/weasel.yaml'
     if ($dataSource.weasel_config_sha256 -cne (Get-Digest $weaselConfig)) {
         throw 'Staged weasel.yaml differs from its recorded build source'
+    }
+    $pluginSourceRepo = Join-Path $root 'nova-plugins'
+    $pluginSourceCommit = Get-Commit $pluginSourceRepo
+    if ($env:NOVA_PLUGINS_COMMIT -and $pluginSourceCommit -cne $env:NOVA_PLUGINS_COMMIT) { throw 'Bundled plugin checkout does not match its pinned source commit' }
+    $pluginSourceRoot = Join-Path $pluginSourceRepo 'plugins'
+    $pluginDestRoot = Join-Path $output 'nova-data/plugins'
+    if (!(Test-Path -LiteralPath $pluginDestRoot -PathType Container)) { throw 'Static plugin directory is missing' }
+    $bundledPluginIds = @('keymap-letter-cursor', 'aux-code-hint')
+    foreach ($id in $bundledPluginIds) {
+        $pluginSource = Join-Path $pluginSourceRoot $id
+        $pluginDest = Join-Path $pluginDestRoot $id
+        if (!(Test-Path -LiteralPath $pluginSource -PathType Container)) { throw "Missing pinned bundled plugin source: $id" }
+        if (Test-Path -LiteralPath $pluginDest) { throw "Static data already contains plugin source: $id" }
+        foreach ($entry in Get-ChildItem -LiteralPath $pluginSource -Recurse -Force) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Bundled plugin source contains a link: $($entry.FullName)" }
+        }
+        $manifest = Get-Content -LiteralPath (Join-Path $pluginSource 'manifest.yaml') -Raw -Encoding utf8
+        if ($manifest -notmatch "(?m)^id:\s*$([regex]::Escape($id))\s*$") { throw "Bundled plugin manifest ID mismatch: $id" }
+        New-Item -ItemType Directory -Path $pluginDest | Out-Null
+        foreach ($entry in Get-ChildItem -LiteralPath $pluginSource -Force) {
+            Copy-Item -LiteralPath $entry.FullName -Destination $pluginDest -Recurse
+        }
     }
     Copy-Item -LiteralPath "$root/src/librime/dist/bin/rime_deployer.exe" -Destination "$output/rime_deployer.exe" -Force
     Copy-Item -LiteralPath "$repo/LICENSE.txt" -Destination "$output/LICENSE.txt" -Force
@@ -119,7 +141,6 @@ try {
     foreach ($name in @('ggml', 'librime', 'librime-lua', 'librime-lua/thirdparty', 'librime-octagram')) {
         $dependencies[$name] = Get-Commit "$root/src/$name"
     }
-    if (Test-Path -LiteralPath "$output/nova-data/plugins/keymap-letter-cursor") { throw 'Host installer must not bundle the independently distributed letter-cursor plugin' }
     $dataFiles = @(Get-ChildItem -LiteralPath "$output/nova-data" -File -Recurse | Sort-Object FullName | ForEach-Object {
         [ordered]@{
             path = [IO.Path]::GetRelativePath("$output/nova-data", $_.FullName).Replace('\', '/')
@@ -135,7 +156,7 @@ try {
         if ($line -match '^set "([^=]+)=(.*)"$') { $versions[$Matches[1]] = $Matches[2] }
     }
     $sources = [ordered]@{
-        product = 'Nova mainline letter-locator acceptance build'
+        product = 'Nova fork installer with letter-jump and aux-code-hint'
         version = $Version
         windows_vi_version = $ViVersion
         repository = $env:GITHUB_REPOSITORY
@@ -150,12 +171,16 @@ try {
         packaging_script_sha256 = Get-Digest $PSCommandPath
         nsis_script_sha256 = Get-Digest "$output/nova.nsi"
         nsis_compiler = (Get-Item -LiteralPath $MakeNsis).VersionInfo.FileVersion
-        letter_cursor_plugin_bundled = $false
-        plugin_distribution = 'independent .novaplugin; not an installer input'
+        plugin_source_repository = $env:NOVA_PLUGINS_REPOSITORY
+        plugin_source_commit = $pluginSourceCommit
+        bundled_plugin_ids = $bundledPluginIds
+        letter_cursor_plugin_bundled = $true
+        aux_code_hint_plugin_bundled = $true
+        plugin_distribution = 'plugin source trees bundled in installer data/plugins; no separate release assets'
         native_binaries = $binaryFiles
         data_files = $dataFiles
         installer = [ordered]@{ filename = (Split-Path $installer -Leaf); sha256 = Get-Digest $installer }
-        validation = @('letter navigation C++ regression', 'installer data Python regression', 'real Rime full-pinyin and double-pinyin letter-jump integration regression', 'four-part installer PE version checked', 'raw NSIS data paths contain no reserved Win32 device names', 'all packed data files match staged SHA256 values')
+        validation = @('letter navigation C++ regression', 'installer data Python regression', 'real Rime letter-jump and aux-code-hint integration regression', 'four-part installer PE version checked', 'raw NSIS data paths contain no reserved Win32 device names', 'all bundled plugin and static data files match staged SHA256 values')
         built_at_utc = [DateTime]::UtcNow.ToString('o')
     }
     $manifest = Join-Path $archives 'BUILD-SOURCES.json'

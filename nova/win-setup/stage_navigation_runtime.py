@@ -1,4 +1,4 @@
-"""Stage only pinned shared Lua and its navigation bridge into build output, never installed data."""
+"""Stage pinned shared Lua and a verified host runtime patch into build output."""
 import argparse
 import hashlib
 import json
@@ -76,11 +76,14 @@ def stage(shared, data, patch):
     data = safe_path(data, directory=True)
     patch = safe_path(patch)
     expected_paths = ((shared, repo.parent / "nova-macos"),
-                      (data, repo / "output/nova-data"),
-                      (patch, repo / "nova/patches/shared-navigation.patch"))
+                      (data, repo / "output/nova-data"))
     for actual, expected in expected_paths:
         if actual != expected:
             raise ValueError(f"Only build checkout paths are allowed: {expected} (got {actual})")
+    allowed_patches = {repo / "nova/patches/shared-navigation.patch",
+                       repo / "nova/patches/shared-windows-runtime.patch"}
+    if patch not in allowed_patches:
+        raise ValueError(f"Only pinned runtime patches are allowed: {sorted(map(str, allowed_patches))}")
     safe_path(data / "lua", directory=True)
     safe_path(data / "plugins", directory=True)
     safe_path(shared / LUA_PATH, directory=True)
@@ -93,7 +96,7 @@ def stage(shared, data, patch):
     build_commit = git(repo, "rev-parse", "HEAD").stdout.strip()
     patch_content = patch.read_bytes()
     if not patch_content:
-        raise ValueError("Missing/empty shared navigation patch")
+        raise ValueError("Missing/empty shared runtime patch")
     for path in (data / "plugins").iterdir():
         if path.name.casefold().rstrip(" .") == "keymap-letter-cursor":
             raise ValueError(f"Independent keymap-letter-cursor plugin must not be bundled in host data: {path}")

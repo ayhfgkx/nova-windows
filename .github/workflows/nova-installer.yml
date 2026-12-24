@@ -27,7 +27,7 @@ permissions:
 
 env:
   NOVA_PLUGINS_REPOSITORY: ayhfgkx/nova-plugins
-  NOVA_PLUGINS_COMMIT: d1cdd81a1a89ebc13824e0681b4909d6c5af44b8
+  NOVA_PLUGINS_COMMIT: 1fd3fa52c7cbac2e99347e8278377dcb4c4ed44c
 
 concurrency:
   group: nova-installer-${{ github.ref }}
@@ -156,56 +156,8 @@ jobs:
           python3 -B -I nova/tests/run_d2d_lifetime_test.py --self-test
           python3 -B -I nova/tests/run_key_hook_decision_test.py --self-test
 
-  plugin-package:
-    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.sync_upstream) }}
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ env.NOVA_PLUGINS_REPOSITORY }}
-          ref: ${{ env.NOVA_PLUGINS_COMMIT }}
-          persist-credentials: false
-      - name: Validate independent plugin and official registry packages
-        run: |
-          test "$(git rev-parse HEAD)" = "$NOVA_PLUGINS_COMMIT"
-          python3 -B scripts/novaplugin.py check plugins/keymap-letter-cursor dist/keymap-letter-cursor.novaplugin
-          python3 -B scripts/novaplugin.py check plugins/input-mode-tip
-          python3 -B scripts/novaplugin.py pack plugins/input-mode-tip dist/input-mode-tip.novaplugin
-          test -s dist/input-mode-tip.novaplugin
-          python3 -B scripts/test_letter_cursor_package.py
-      - name: Record independent plugin provenance
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os, pathlib, shutil, zipfile
-          root = pathlib.Path.cwd()
-          package = root / "dist/keymap-letter-cursor.novaplugin"
-          payload = root / "plugins/keymap-letter-cursor"
-          digest = lambda data: hashlib.sha256(data).hexdigest()
-          with zipfile.ZipFile(package) as archive:
-              assert set(archive.namelist()) == {"README.md", "hook.lua", "manifest.yaml"}
-              for name in archive.namelist():
-                  expected = (payload / name).read_bytes()
-                  if name == "manifest.yaml":
-                      expected = expected.decode("utf-8").replace("\r\n", "\n").encode("utf-8")
-                  assert archive.read(name) == expected, name
-              files = {name: digest(archive.read(name)) for name in archive.namelist()}
-          out = root / "independent-artifact"
-          out.mkdir()
-          shutil.copyfile(package, out / package.name)
-          source = {"repository": os.environ["NOVA_PLUGINS_REPOSITORY"], "commit": os.environ["NOVA_PLUGINS_COMMIT"], "workflow_run": "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs/" + os.environ["GITHUB_RUN_ID"], "package": package.name, "package_sha256": digest(package.read_bytes()), "files": files, "bundled_with_host": False}
-          manifest = out / "PLUGIN-SOURCES.json"
-          manifest.write_text(json.dumps(source, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-          (out / "SHA256SUMS").write_text("".join(digest(file.read_bytes()) + "  " + file.name + "\n" for file in (out / package.name, manifest)), encoding="ascii")
-          PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: keymap-letter-cursor-${{ env.NOVA_PLUGINS_COMMIT }}
-          path: independent-artifact/*
-          if-no-files-found: error
-          retention-days: 30
-
   installer:
-    needs: [source-tests, plugin-package]
+    needs: [source-tests]
     if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.sync_upstream) }}
     runs-on: windows-2022
     timeout-minutes: 180
@@ -239,7 +191,7 @@ jobs:
           path: nova-build/nova-macos
           persist-credentials: false
 
-      - name: Check out independent plugin tests, not host payload
+      - name: Check out pinned plugin sources for installer payload
         uses: actions/checkout@v4
         with:
           repository: ${{ env.NOVA_PLUGINS_REPOSITORY }}
@@ -247,11 +199,6 @@ jobs:
           path: nova-build/nova-plugins
           persist-credentials: false
 
-      - name: Download separately built plugin package for acceptance only
-        uses: actions/download-artifact@v4
-        with:
-          name: keymap-letter-cursor-${{ env.NOVA_PLUGINS_COMMIT }}
-          path: nova-build/independent-plugin
 
       - name: Configure Visual Studio 2022 and Windows SDK
         uses: ilammy/msvc-dev-cmd@v1
@@ -263,10 +210,11 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ((git -C ../nova-macos rev-parse HEAD) -ne $env:NOVA_MACOS_COMMIT) { throw 'Shared source commit mismatch' }
-          if ((git -C ../nova-plugins rev-parse HEAD) -ne $env:NOVA_PLUGINS_COMMIT) { throw 'Independent plugin test checkout mismatch' }
-          $pluginSource = Get-Content -LiteralPath ../independent-plugin/PLUGIN-SOURCES.json -Raw | ConvertFrom-Json
-          if ($pluginSource.commit -cne $env:NOVA_PLUGINS_COMMIT -or $pluginSource.bundled_with_host -cne $false) { throw 'Independent plugin provenance mismatch' }
-          if ((Get-FileHash -LiteralPath ../independent-plugin/keymap-letter-cursor.novaplugin -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pluginSource.package_sha256) { throw 'Independent plugin artifact hash mismatch' }
+          if ((git -C ../nova-plugins rev-parse HEAD) -ne $env:NOVA_PLUGINS_COMMIT) { throw 'Bundled plugin source checkout mismatch' }
+          python -X utf8 -B ../nova-plugins/scripts/novaplugin.py check ../nova-plugins/plugins/keymap-letter-cursor
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled letter-cursor source failed validation' }
+          python -X utf8 -B ../nova-plugins/scripts/novaplugin.py check ../nova-plugins/plugins/aux-code-hint
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled aux-code-hint source failed validation' }
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Build checkout does not match pushed commit' }
           $nsis = Join-Path (Join-Path ${env:ProgramFiles(x86)} 'NSIS') 'makensis.exe'
           if (!(Test-Path -LiteralPath $nsis)) {
@@ -321,15 +269,10 @@ jobs:
           arch: x64
           sdk: 10.0.22621.0
 
-      - name: Test plugin navigation with the built Rime engine
+      - name: Test bundled plugins with the built Rime engine
         run: |
           $ErrorActionPreference = 'Stop'
-          python -B ../nova-plugins/scripts/test_letter_cursor_package.py
-          if ($LASTEXITCODE -ne 0) { throw 'Independent plugin package regression failed' }
-          # nova_hooks uses the directory basename as the settings ID. Match the plugin center layout.
-          python -B -m zipfile -e ../independent-plugin/keymap-letter-cursor.novaplugin ../independent-plugin/keymap-letter-cursor
-          if ($LASTEXITCODE -ne 0) { throw 'Independent plugin fixture extraction failed' }
-          python -X utf8 -B nova/tests/run_letter_cursor_plugin_engine.py --installed output --data output/nova-data --lua-dir output/nova-data/lua --plugin-dir ../independent-plugin/keymap-letter-cursor
+          python -X utf8 -B nova/tests/run_letter_cursor_plugin_engine.py --installed output --data output/nova-data --lua-dir output/nova-data/lua --plugin-dir ../nova-plugins/plugins/keymap-letter-cursor --plugin-dir ../nova-plugins/plugins/aux-code-hint
           if ($LASTEXITCODE -ne 0) { throw 'Built Rime plugin navigation integration failed' }
           Push-Location ../nova-macos
           try {
@@ -358,12 +301,11 @@ jobs:
           ./nova/tests/settings_ui_smoke.ps1
           -Deployer "$env:RUNNER_TEMP/Nova Installer Acceptance/nova-$env:NOVA_VERSION/WeaselDeployer.exe"
           -Receipt "$env:NOVA_ROOT/logs/settings-ui-smoke.json"
-          -PluginPackage "$env:NOVA_ROOT/independent-plugin/keymap-letter-cursor.novaplugin"
 
       - name: Upload installer, checksum and build sources
         uses: actions/upload-artifact@v4
         with:
-          name: Nova-${{ env.NOVA_VERSION }}-${{ github.sha }}
+          name: Nova-installer-${{ github.sha }}
           path: |
             nova-build/nova-windows/output/archives/Nova-${{ env.NOVA_VERSION }}-installer.exe
             nova-build/nova-windows/output/archives/SHA256SUMS
@@ -390,7 +332,7 @@ jobs:
 
   promote-to-nova:
     if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream)) }}
-    needs: [source-tests, plugin-package, installer]
+    needs: [source-tests, installer]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -428,3 +370,79 @@ jobs:
             exit 1
           fi
           git push origin "$candidate_sha:refs/heads/nova"
+
+  publish-release:
+    if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream)) && needs.promote-to-nova.result == 'success' }}
+    needs: [installer, promote-to-nova]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Nova-installer-${{ github.sha }}
+          path: release-assets
+      - name: Publish GitHub Release at promoted fork commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGINS_SHA: ${{ env.NOVA_PLUGINS_COMMIT }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#sync/upstream/}"
+          if [[ "$tag" == "$GITHUB_REF_NAME" ]]; then
+            echo 'Expected a sync/upstream/<tag> branch.' >&2
+            exit 1
+          fi
+          candidate_sha="$GITHUB_SHA"
+          nova_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/nova" --jq '.object.sha')"
+          relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$candidate_sha...$nova_sha" --jq '.status')"
+          if [[ "$relation" != 'identical' && "$relation" != 'ahead' ]]; then
+            echo "Fork nova is not a descendant of promoted candidate $candidate_sha (compare status: $relation)." >&2
+            exit 1
+          fi
+          installer=(release-assets/Nova-*-installer.exe)
+          [[ ${#installer[@]} -eq 1 ]] || { echo 'Expected exactly one installer asset.' >&2; exit 1; }
+          checksum=release-assets/SHA256SUMS
+          sources=release-assets/BUILD-SOURCES.json
+          for file in "${installer[0]}" "$checksum" "$sources"; do
+            [[ -s "$file" ]] || { echo "Missing release asset: $file" >&2; exit 1; }
+          done
+          tag_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)"
+          if [[ -n "$tag_ref" ]]; then
+            object_type="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.type')"
+            if [[ "$object_type" == 'tag' ]]; then
+              tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_ref" --jq '.object.sha')"
+            else
+              tag_commit="$tag_ref"
+            fi
+            if [[ "$tag_commit" != "$candidate_sha" ]]; then
+              echo "Fork tag $tag points to $tag_commit, not the tested candidate $candidate_sha." >&2
+              exit 1
+            fi
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            existing="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            missing=()
+            for file in "${installer[0]}" "$checksum" "$sources"; do
+              name="$(basename "$file")"
+              if ! grep -Fxq "$name" <<< "$existing"; then missing+=("$file"); fi
+            done
+            if ((${#missing[@]})); then gh release upload "$tag" "${missing[@]}" --repo "$GITHUB_REPOSITORY"; fi
+            echo "Release $tag already targets $candidate_sha; missing assets uploaded if needed."
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          Fork installer for upstream tag $tag.
+
+          Built from fork commit $candidate_sha. The installer includes the letter-cursor and aux-code-hint hook plugins in shared Nova data; plugin sources are pinned at $PLUGINS_SHA.
+
+          SHA256SUMS and BUILD-SOURCES.json are attached for verification.
+          EOF
+          prerelease=()
+          if [[ "$tag" == *-* ]]; then prerelease+=(--prerelease); fi
+          gh release create "$tag" "${installer[0]}" "$checksum" "$sources" \
+            --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" \
+            --title "Nova $tag (fork installer)" --notes-file "$notes" "${prerelease[@]}"

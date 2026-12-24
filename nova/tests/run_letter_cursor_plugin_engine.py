@@ -50,8 +50,10 @@ local function state(ctx)
     ctx:set_property("test_settings", "")
     for _, plugin in ipairs(plugins) do
         if plugin.disabled then ctx:set_property("test_plugin_disabled", plugin.id) end
-        local s = plugin.settings or {}
-        ctx:set_property("test_settings", tostring(s.mode) .. "," .. tostring(s.modifier) .. "," .. tostring(s.scope))
+        if plugin.id == "keymap-letter-cursor" then
+            local s = plugin.settings or {}
+            ctx:set_property("test_settings", tostring(s.mode) .. "," .. tostring(s.modifier) .. "," .. tostring(s.scope))
+        end
     end
     ctx:set_property("test_errors", table.concat(test_lua_errors or {}, "\n"))
 end
@@ -199,13 +201,13 @@ def main():
     parser.add_argument("--installed", type=Path, default=Path("C:/Program Files/Nova/nova-1.0.6.99"))
     parser.add_argument("--data", type=Path)
     parser.add_argument("--lua-dir", type=Path)
-    parser.add_argument("--plugin-dir", type=Path)
+    parser.add_argument("--plugin-dir", type=Path, action="append", help="hook plugin directory; may be repeated")
     parser.add_argument("--compile-only", action="store_true")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
     workspace = repo.parent
     lua = (args.lua_dir or workspace / "nova-macos-upstream/nova-schema/lua").resolve()
-    plugin = (args.plugin_dir or workspace / "nova-plugins/plugins/keymap-letter-cursor").resolve()
+    plugins = [path.resolve() for path in (args.plugin_dir or [workspace / "nova-plugins/plugins/keymap-letter-cursor"])]
     vcvars = Path("C:/Program Files (x86)/Microsoft Visual Studio/2019/BuildTools/VC/Auxiliary/Build/vcvarsall.bat")
     headers = (repo / "include/rime_api.h", repo / ".cache/rime_api.h", workspace / "nova-windows/.cache/rime_api.h")
     header = next((p for p in headers if p.is_file()), None)
@@ -216,22 +218,30 @@ def main():
         return 0
     installed = args.installed.resolve()
     data = (args.data or installed / "data").resolve()
-    for source in (installed / "rime.dll", data / "build/nova.schema.yaml", plugin / "hook.lua"):
+    for source in (installed / "rime.dll", data / "build/nova.schema.yaml"):
         if not source.is_file():
             raise FileNotFoundError(source)
+    for plugin in plugins:
+        required = ["hook.lua", "manifest.yaml"]
+        if plugin.name == "aux-code-hint":
+            required.append("aux-code-hint.ini")
+        for name in required:
+            source = plugin / name
+            if not source.is_file():
+                raise FileNotFoundError(source)
     # Hashes and file timestamps prove the installed runtime/data were not rewritten.
-    protected = [installed / "rime.dll", *sorted(data.rglob("*"))]
+    plugin_files = [plugin / name for plugin in plugins for name in ("hook.lua", "manifest.yaml", "aux-code-hint.ini") if (plugin / name).is_file()]
+    protected = [installed / "rime.dll", *sorted(data.rglob("*")), *plugin_files]
     protected = [p for p in protected if p.is_file()]
     before = {str(p): (p.stat().st_size, p.stat().st_mtime_ns) for p in protected}
-    evidence = {"rime.dll": sha256(installed / "rime.dll"), "plugin/hook.lua": sha256(plugin / "hook.lua"),
-                "plugin/manifest.yaml": sha256(plugin / "manifest.yaml")}
+    evidence = {"rime.dll": sha256(installed / "rime.dll"), "plugins": {plugin.name: {name: sha256(plugin / name) for name in ("hook.lua", "manifest.yaml", "aux-code-hint.ini") if (plugin / name).is_file()} for plugin in plugins}}
     run, user = prepare(root, data, lua)
     (run / "runtime-sha256.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
     print(f"REAL DLL: {installed / 'rime.dll'}", flush=True)
     print(f"READ-ONLY DATA: {data}", flush=True)
     print(f"ISOLATED USER: {user}", flush=True)
     with (run / "stdout.log").open("wb") as out, (run / "stderr.log").open("wb") as err:
-        result = subprocess.run([str(exe), str(data), str(user), str(installed), str(plugin)],
+        result = subprocess.run([str(exe), str(data), str(user), str(installed), *[str(plugin) for plugin in plugins]],
                                 cwd=run, stdout=out, stderr=err, check=False, timeout=180)
     stdout = (run / "stdout.log").read_text(encoding="utf-8", errors="replace")
     stderr = (run / "stderr.log").read_text(encoding="utf-8", errors="replace")

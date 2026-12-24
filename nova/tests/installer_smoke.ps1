@@ -96,7 +96,11 @@ try {
     if (@(Get-Process -Name NovaServer -ErrorAction SilentlyContinue).Count -ne 0) { throw 'NovaServer is already running; runner is not fresh.' }
     $sources = Get-Content -LiteralPath $BuildSources -Raw | ConvertFrom-Json
     if ($sources.version -cne $Version) { throw 'Build manifest version differs from the selected smoke version.' }
-    if ($sources.letter_cursor_plugin_bundled -cne $false) { throw 'Host provenance must declare the letter-cursor plugin unbundled.' }
+    if ($sources.letter_cursor_plugin_bundled -cne $true -or $sources.aux_code_hint_plugin_bundled -cne $true) { throw 'Build provenance must declare both hook plugins bundled.' }
+    if ($sources.plugin_source_commit -cne $env:NOVA_PLUGINS_COMMIT) { throw 'Bundled plugin source pin differs from the installer workflow.' }
+    foreach ($id in @('keymap-letter-cursor', 'aux-code-hint')) {
+        if (!($sources.bundled_plugin_ids -contains $id)) { throw "Build provenance is missing bundled plugin ID: $id" }
+    }
     $installedRoot = Join-Path $installBase ('nova-' + $sources.version)
     $receipt.installed_root = $installedRoot
     Assert-Hash $Installer $sources.installer.sha256
@@ -104,7 +108,10 @@ try {
     $receipt['build_sources_sha256'] = Get-Digest $BuildSources
     $dataRows = @($sources.data_files)
     $nativeRows = @($sources.native_binaries)
-    if (@($dataRows | Where-Object { $_.path -match '^plugins[\\/]keymap-letter-cursor([\\/]|$)' }).Count) { throw 'Host manifest must not bundle the independently installed letter-cursor plugin.' }
+    foreach ($id in @('keymap-letter-cursor', 'aux-code-hint')) {
+        $prefix = "plugins/$id/"
+        if (@($dataRows | Where-Object { $_.path -ceq "plugins/$id" -or $_.path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) { throw "Build sources omit bundled plugin files: $id" }
+    }
     if ($dataRows.Count -eq 0) { throw 'Build sources has no data_files.' }
     $cpuBackends = @(Get-ChildItem -LiteralPath "$repo/output" -Filter 'ggml-cpu-*.dll' -File -Name | Sort-Object)
     if (!$cpuBackends.Count) { throw 'Missing ggml CPU backends' }
@@ -135,8 +142,14 @@ try {
     $aux = Join-Path $installedRoot 'data/plugins/aux-flypy/codes.tsv'
     if (!(Test-Path -LiteralPath $aux -PathType Leaf)) { throw 'Installed aux-flypy/codes.tsv is missing.' }
     $installedData = Join-Path $installedRoot 'data'
-    if (Test-Path -LiteralPath (Join-Path $installedData 'plugins/keymap-letter-cursor')) { throw 'Fresh host installation unexpectedly bundled the letter-cursor plugin.' }
-    $receipt['letter_cursor_plugin_bundled'] = $false
+    foreach ($id in @('keymap-letter-cursor', 'aux-code-hint')) {
+        $pluginPath = Join-Path $installedData ('plugins/' + $id)
+        if (!(Test-Path -LiteralPath $pluginPath -PathType Container)) { throw "Installed plugin is missing: $id" }
+        $manifest = Get-Content -LiteralPath (Join-Path $pluginPath 'manifest.yaml') -Raw -Encoding utf8
+        if ($manifest -notmatch "(?m)^id:\s*$([regex]::Escape($id))\s*$") { throw "Installed plugin manifest ID mismatch: $id" }
+    }
+    $receipt['letter_cursor_plugin_bundled'] = $true
+    $receipt['aux_code_hint_plugin_bundled'] = $true
     foreach ($row in $dataRows) {
         Assert-Hash (Get-ManifestPath $installedData $row.path) $row.sha256
         $receipt.data_files_verified++

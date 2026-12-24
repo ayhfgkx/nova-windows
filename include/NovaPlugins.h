@@ -3412,10 +3412,11 @@ inline ImportResult install_folder(
 
 // MARK: - 开关
 
-// 默认开的内置插件：原来就有的四种双拼和三种辅助码。后加的内置方案默认关，在「插件」页打开。
+// 默认开的内置插件：四种双拼、三种辅助码，以及随 fork 安装包启用的字母定位和候选辅助码。
 inline bool default_on(const std::string& id) {
   static const std::set<std::string> v = {
-      "zrm", "flypy", "mspy", "sogou", "aux-zrm", "aux-flypy", "aux-moqi"};
+      "zrm", "flypy", "mspy", "sogou", "aux-zrm", "aux-flypy", "aux-moqi",
+      "keymap-letter-cursor", "aux-code-hint"};
   return v.count(id) > 0;
 }
 

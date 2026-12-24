@@ -1,7 +1,82 @@
+diff --git a/nova-schema/lua/nova_capture.lua b/nova-schema/lua/nova_capture.lua
+index 654cc34..c0036d9 100644
+--- a/nova-schema/lua/nova_capture.lua
++++ b/nova-schema/lua/nova_capture.lua
+@@ -5,27 +5,30 @@ local M = {}
+ local active = setmetatable({}, { __mode = "k" })
+ local function owner(ctx) return sessions.lookup(ctx, "tree") end
+ 
+-local function publish(ctx, keys)
++local function publish(ctx, keys, hook)
+     if (ctx:get_property("nova_key_capture") or "") ~= keys then
+         ctx:set_property("nova_key_capture", keys)
+     end
++    if (ctx:get_property("nova_key_capture_hook") or "") ~= hook then
++        ctx:set_property("nova_key_capture_hook", hook)
++    end
+ end
+ 
+ function M.clear(ctx)
+     local slot = owner(ctx)
+     if slot then active[slot] = nil end
+-    publish(ctx, "")
++    publish(ctx, "", "")
+ end
+ 
+ -- 在沙盒回调内只复制经检查的标量；不保留插件提供的表或运行其元方法。
+ function M.request(options)
+     if options == nil then return false end
+     if type(options) ~= "table" or getmetatable(options) ~= nil then return nil end
+-    local mod, scope, mask = options.modifier, options.scope, options.mask
++    local mod, scope, mask, hook = options.modifier, options.scope, options.mask, options.hook
+     if (mod ~= 4 and mod ~= 8) or (scope ~= 0 and scope ~= 1)
+         or type(mask) ~= "number" or mask < 0 or mask > 0x3ffffff or mask ~= math.floor(mask)
+-        or (options.hook ~= nil and options.hook ~= false) then return nil end
+-    return {modifier = mod, mask = scope == 1 and 0x3ffffff or math.tointeger(mask)}
++        or (hook ~= nil and hook ~= false and hook ~= true) then return nil end
++    return {modifier = mod, scope = scope, mask = scope == 1 and 0x3ffffff or math.tointeger(mask), hook = hook == true}
+ end
+ 
+ function M.finish(ctx, requests, state, stamp)
+@@ -35,8 +38,18 @@ function M.finish(ctx, requests, state, stamp)
+         return
+     end
+     local keys, matches = {}, {}
++    local hook_modifier, hook_scope, hook_mask, hook_conflict
+     for _, r in ipairs(requests) do
+         if not r.plugin.disabled and r.raw == state.raw and r.input == state.input then
++            if r.hook then
++                if not hook_modifier then
++                    hook_modifier, hook_scope, hook_mask = r.modifier, r.scope, r.mask
++                elseif hook_modifier == r.modifier and hook_scope == r.scope then
++                    hook_mask = hook_mask | r.mask
++                else
++                    hook_conflict = true
++                end
++            end
+             for bit = 0, 25 do
+                 if r.mask & (1 << bit) ~= 0 then
+                     local id = r.modifier .. string.char(97 + bit)
+@@ -49,9 +62,13 @@ function M.finish(ctx, requests, state, stamp)
+         end
+     end
+     if #keys == 0 then M.clear(ctx); return end
++    local hook_spec = ""
++    if hook_modifier and not hook_conflict and hook_mask > 0 then
++        hook_spec = string.format("v1,%d,%d,%d,1,0", hook_modifier, hook_scope, hook_mask)
++    end
+     active[slot] = {matches = matches, input = state.input, raw = state.raw, stamp = stamp,
+         tree = ctx:get_property("nova_tree")}
+-    publish(ctx, ":" .. table.concat(keys, ":") .. ":")
++    publish(ctx, ":" .. table.concat(keys, ":") .. ":", hook_spec)
+ end
+ 
+ function M.match(ctx, key, stamp, navigation)
 diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
+index 3c03340..f85c9cb 100644
 --- a/nova-schema/lua/nova_hooks.lua
 +++ b/nova-schema/lua/nova_hooks.lua
-@@ -156,6 +156,8 @@
+@@ -174,6 +174,8 @@ local READABLE_PROPS = {
      nova_idle_state = true,
      nova_idle_ms = true,
      nova_plugins_gen = true,
@@ -10,8 +85,8 @@ diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
  }
  
  local function unwrap_ctx(c)
-@@ -832,6 +834,94 @@
-     return out
+@@ -956,6 +958,94 @@ local function has_pending_syllable(c, lid, inp, has_blocks, covered_to)
+     return false
  end
  
 +local function single_char(text)
@@ -105,12 +180,10 @@ diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
  local function make_nova_api(plugin)
      local id, dir = plugin.id, plugin.dir
  
-@@ -948,6 +1038,58 @@
-                 local zrm = quanpin.pinyin_to_zrm(py)
-                 if not zrm then return {} end
+@@ -1074,6 +1164,58 @@ local function make_nova_api(plugin)
                  return do_lookup(zrm, limit)
-+            end)
-+        end,
+             end)
+         end,
 +        annotate_tree = function(ctx, enabled, aux_size, aux_color, template, pair_sep, group_sep, pair_count)
 +            return run_trusted(function()
 +                local c = unwrap_ctx(ctx)
@@ -161,12 +234,14 @@ diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
 +                c:set_property("nova_tree_display_input", c.input or "")
 +                c:set_property("nova_tree_display_scheme", scheme)
 +                return true
-             end)
-         end,
++            end)
++        end,
          layout = function(ctx)
-@@ -1299,6 +1441,12 @@
-         return false
+             return run_trusted(function()
+                 local c = unwrap_ctx(ctx)
+@@ -1541,6 +1683,12 @@ function M.sync(ctx)
      end
+     capture.clear(ctx)
      loaded_stamp = stamp
 +    if ctx and ctx.set_property then
 +        ctx:set_property("nova_tree_display", "")
@@ -177,3 +252,26 @@ diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
      plugins = {}
      alt_gates = {}
      services = {}
+diff --git a/nova-schema/lua/nova_navigation.lua b/nova-schema/lua/nova_navigation.lua
+index 22ba3d8..b60d0eb 100644
+--- a/nova-schema/lua/nova_navigation.lua
++++ b/nova-schema/lua/nova_navigation.lua
+@@ -166,8 +166,17 @@ function M.move(ctx, position, before)
+     end
+     if not quanpin.navigation_move(ctx, position) then tree_keys.set_cursor(ctx, position, true) end
+     local cursor = ctx:get_property("nova_cursor") or ""
++    local caret = tonumber(cursor)
++    if not caret or caret < 0 or caret > #state.input then
++        trace(ctx, "move.reject", "caret")
++        return false
++    end
++    if not before then
++        -- After-target jumps should retranslate the menu at the destination syllable.
++        ctx.caret_pos = caret
++    end
+     ctx:set_property("nova_jump_before", before and (state.input .. "|" .. cursor) or "")
+-    -- 轮选中的整段拆音词仍由原来的列表确认；只迁移光标签名，不改写输入。
++    -- 候选重译后继续保留轮选上下文；输入编码本身不改写。
+     ctx:set_property("nova_cycle", cycle and (cycle .. ":" .. cursor .. ":" .. state.input) or "")
+     ctx:set_property("nova_focus_next", "")
+     ctx:set_property("nova_list", "")
