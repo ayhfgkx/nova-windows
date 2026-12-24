@@ -87,7 +87,13 @@ try {
         & $MakeNsis /V3 -INPUTCHARSET UTF8 "/DNOVA_VERSION=$Version" "/DNOVA_VI_VERSION=$ViVersion" nova.nsi
         if ($LASTEXITCODE -ne 0) { throw 'Nova NSIS compilation failed' }
     } finally { Pop-Location }
-    $installer = Join-Path $archives "Nova-$Version-installer.exe"
+    $installerName = "Nova-$Version-installer.exe"
+    if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith('sync/upstream/')) {
+        $releaseVersion = $env:GITHUB_REF_NAME.Substring('sync/upstream/'.Length).TrimStart('v')
+        $installerName = "Nova-$releaseVersion-letter-cursor-installer.exe"
+    }
+    $installer = Join-Path $archives $installerName
+    if ($env:GITHUB_ENV) { Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_INSTALLER_ASSET_NAME=$installerName" -Encoding utf8 }
     $info = (Get-Item -LiteralPath $installer).VersionInfo
     # Derive the expected four-part version from $ViVersion instead of hardcoding
     # it, so a version bump only has to change one place.

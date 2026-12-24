@@ -289,7 +289,7 @@ jobs:
         timeout-minutes: 5
         run: >-
           ./nova/tests/installer_smoke.ps1
-          -Installer "./output/archives/Nova-$env:NOVA_VERSION-installer.exe"
+          -Installer "./output/archives/$env:NOVA_INSTALLER_ASSET_NAME"
           -BuildSources ./output/archives/BUILD-SOURCES.json
           -Version "$env:NOVA_VERSION"
 
@@ -306,7 +306,7 @@ jobs:
         with:
           name: Nova-installer-${{ github.sha }}
           path: |
-            nova-build/nova-windows/output/archives/Nova-${{ env.NOVA_VERSION }}-installer.exe
+            nova-build/nova-windows/output/archives/Nova-*-installer.exe
             nova-build/nova-windows/output/archives/SHA256SUMS
             nova-build/nova-windows/output/archives/BUILD-SOURCES.json
           if-no-files-found: error
