@@ -16,6 +16,7 @@
 //   clang++ -std=c++17 nova/tests/plugins/novaplugin_check.cpp -Iinclude
 // 字符串一律 UTF-8。
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -874,6 +875,20 @@ struct Check {
   std::vector<std::string> errors;
   std::vector<std::string> warnings;
 
+  static bool supports_type(const std::string& value) {
+    static const std::unordered_set<std::string> kTypes = {
+        "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
+        "phrase",    "hook", "algebra", "model", "punct", "font"};
+    return kTypes.count(value) != 0;
+  }
+
+  static bool supports_capability(const std::string& value) {
+    static const std::unordered_set<std::string> kCaps = {
+        "candidate_annotation", "navigation", "capture_keys", "clear_composition", "override_empty_tree", "toggle_mode",
+        "transform_text"};
+    return kCaps.count(value) != 0;
+  }
+
   static constexpr double kAuxCoverage = 0.99;
   static constexpr size_t kReadmeMaxBytes = 256 * 1024;
 
@@ -901,10 +916,7 @@ struct Check {
       errors.push_back(u8"文件夹名 " + *folder_name + u8" 和 id " + id +
                        u8" 不一致");
     const std::string type = m.str("type");
-    static const std::unordered_set<std::string> kTypes = {
-        "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
-        "phrase",    "hook", "algebra", "model", "punct", "font"};
-    if (!kTypes.count(type)) {
+    if (!supports_type(type)) {
       errors.push_back(
           u8"type 只能是 shuangpin | aux | table | dict | theme | keymap | "
           u8"phrase | hook | algebra | model | punct | font");
@@ -1007,11 +1019,12 @@ struct Check {
         if (m.maps.count("capabilities")) {
           errors.push_back(u8"capabilities 应为列表或逗号分隔字符串");
         } else {
-          static const std::unordered_set<std::string> kCaps = {
-              "clear_composition", "override_empty_tree", "toggle_mode",
-              "transform_text"};
-          for (const auto& item : collect_items("capabilities")) {
-            if (!kCaps.count(item))
+          const auto caps = collect_items("capabilities");
+          if (std::find(caps.begin(), caps.end(), "capture_keys") != caps.end() &&
+              std::find(caps.begin(), caps.end(), "navigation") == caps.end())
+            errors.push_back(u8"capture_keys 必须同时声明 navigation");
+          for (const auto& item : caps) {
+            if (!supports_capability(item))
               errors.push_back(u8"capabilities 含有未知能力：" + item);
           }
         }
@@ -1508,10 +1521,7 @@ struct Check {
     return true;
   }
 
-  static bool parse_skin_int(const std::string& raw,
-                             int lo,
-                             int hi,
-                             int* out) {
+  static bool parse_skin_int(const std::string& raw, int lo, int hi, int* out) {
     const std::string s = detail::scalar(raw);
     if (s.empty())
       return false;
@@ -1585,7 +1595,7 @@ struct Check {
     static constexpr uint64_t kSkinMaxPngPixels = 4194304;
     static constexpr size_t kSkinMaxDecorations = 16;
     static const std::unordered_set<std::string> kDecoKeys = {
-        "image", "side",    "mode",  "layer", "width", "x",
+        "image", "side",    "mode",    "layer", "width", "x",
         "y",     "opacity", "spacing", "count", "avoid"};
     static const std::unordered_set<std::string> kSides = {"left", "right",
                                                            "top", "bottom"};
@@ -1815,7 +1825,8 @@ struct Check {
       const uint64_t eff_w = item.second > 0 ? item.second : iw;
       if (eff_w > 512 || eff_w * ih > 512 * iw) {
         if (!deco_dim_err) {
-          errors.push_back(u8"skin.yaml 的 decorations 渲染尺寸不能超过 512 像素");
+          errors.push_back(
+              u8"skin.yaml 的 decorations 渲染尺寸不能超过 512 像素");
           deco_dim_err = true;
         }
       }
@@ -1842,7 +1853,7 @@ struct Check {
     if (errors.size() > before)
       return;
     static const std::unordered_set<std::string> kTop = {
-        "version", "name",  "author", "appearance", "font",
+        "version", "name",   "author", "appearance", "font",
         "shape",   "layout", "style",  "colors"};
     static const std::unordered_map<std::string,
                                     std::unordered_set<std::string>>
@@ -1979,14 +1990,13 @@ struct Check {
         }
       } else if (name != "README.md" && name != "LICENSE" &&
                  name != "LICENSE.txt") {
-        errors.push_back(
-            name +
-            u8"：font 插件只能包含字体文件（.ttf / .otf / .ttc）、README.md 或 LICENSE");
+        errors.push_back(name +
+                         u8"：font 插件只能包含字体文件（.ttf / .otf / "
+                         u8".ttc）、README.md 或 LICENSE");
       }
     }
     if (font_count == 0)
-      errors.push_back(
-          u8"font 插件至少要有一个字体文件（.ttf / .otf / .ttc）");
+      errors.push_back(u8"font 插件至少要有一个字体文件（.ttf / .otf / .ttc）");
   }
 
   void check_punct(const std::string& data) {
@@ -2750,6 +2760,8 @@ struct Plugin {
   fs::path dir;
   bool builtin = false;
   bool overrides = false;  // 用户插件，id 和某个内置插件相同（盖住了它）
+  bool has_static_skin = false;  // 主题清单列出了 skin.yaml，供插件中心提示选装
+  std::string preview_sha256;  // 仅记录主题预览图的摘要，扫描时不缓存图片
   std::vector<std::string>
       problems;  // 不能用的原因。非空时不出现在输入方式、辅助码的选项里
 
@@ -2861,6 +2873,15 @@ inline Plugin make_plugin_from_manifest(
   Plugin p;
   p.id = folder;
   p.type = m.str("type");
+  if (p.type == "theme" && problems.empty()) {
+    const auto items = m.maps.find("files");
+    if (items != m.maps.end()) {
+      p.has_static_skin = items->second.count("skin.yaml") != 0;
+      auto preview = items->second.find("preview.png");
+      if (preview != items->second.end())
+        p.preview_sha256 = lower(preview->second);
+    }
+  }
   p.name = m.str("name", folder);
   p.version = m.str("version");
   p.author = m.str("author");
@@ -2903,7 +2924,8 @@ inline Plugin make_plugin_from_manifest(
       ps.label = "优先出词";
       ps.default_value = "false";
       ps.hint =
-          "默认仅作备选（不抢日常首选），手选一次即由当前 App 记忆提权；仅建议个人小词库或术语表开启。";
+          "默认仅作备选（不抢日常首选），手选一次即由当前 App "
+          "记忆提权；仅建议个人小词库或术语表开启。";
       p.settings.push_back(std::move(ps));
     }
   }
@@ -2990,6 +3012,11 @@ inline std::string folder_stamp(const fs::path& dir) {
 // 只记录已校验通过的目录指纹（key -> sha256(folder_stamp)），
 // 新进程冷启动（如打开插件中心）命中时只读 manifest.yaml + README.md + stat，
 // 跳过数百 MB 模型重复 SHA-256。文件大小/修改时间/增删或 Nova 版本变化即失效。
+// Include the validator revision: distinct betas can share a numeric version.
+inline std::string scan_contract_version() {
+  return std::string(resolve_nova_version(kRawNovaVersion)) + ":annotations-v1";
+}
+
 inline std::map<std::string, std::string> load_disk_scan_cache(
     const fs::path& cache_file) {
   std::map<std::string, std::string> out;
@@ -2998,7 +3025,7 @@ inline std::map<std::string, std::string> load_disk_scan_cache(
   std::string text;
   if (!read_file(cache_file, &text))
     return out;
-  const std::string ver = resolve_nova_version(kRawNovaVersion);
+  const std::string ver = scan_contract_version();
   size_t pos = 0;
   while (pos < text.size()) {
     size_t end = text.find('\n', pos);
@@ -3023,7 +3050,7 @@ inline void save_disk_scan_cache(
     const std::map<std::string, std::string>& entries) {
   if (cache_file.empty())
     return;
-  const std::string ver = resolve_nova_version(kRawNovaVersion);
+  const std::string ver = scan_contract_version();
   std::string body;
   for (const auto& kv : entries) {
     body += ver;
@@ -3308,12 +3335,19 @@ inline ImportResult install_folder(
     const std::vector<Plugin>& builtins,
     const Syllables* syllables,
     const std::function<std::optional<BaseChars>()>& base,
-    const std::string& nova_version = resolve_nova_version(kRawNovaVersion)) {
+    const std::string& nova_version = resolve_nova_version(kRawNovaVersion),
+    const std::string& confirmed_manifest = {}) {
   ImportResult r;
   Folder f = read_folder(root);
   if (!f.manifest) {
     r.problems = f.errors;
     r.problems.push_back(u8"没有 manifest.yaml");
+    return r;
+  }
+  // 用户确认后源包可能被替换。清单绑定了每个文件的摘要，下面照常校验全部内容。
+  if (!confirmed_manifest.empty() &&
+      sha256(*f.manifest) != confirmed_manifest) {
+    r.failure = u8"确认后插件内容发生变化，请重新导入。";
     return r;
   }
   std::vector<std::string> ignore;

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "WeaselServerApp.h"
 #include <filesystem>
+#include <NovaGpuBackend.h>
 #include <NovaOptions.h>
 
 namespace {
@@ -46,11 +47,10 @@ WeaselServerApp::WeaselServerApp()
   // m_handler.reset(new RimeWithWeaselHandler(&m_ui));
   LOG(INFO) << "WeaselServerApp constructed";
   m_server.SetRequestHandler(m_handler.get());
-  m_handler->SetMissingGlyphCallback([this] {
-    tray_icon.ShowBalloon(
-        L"本机缺少 CJK 扩展区字体。请在插件中心安装「遍黑体」等扩展字体，即可正常显示与上屏。",
-        L"Nova 星语：部分生僻字无法显示", NIIF_INFO);
-  });
+  tray_icon.open_font_market = [] {
+    execute(install_dir() / L"NovaPlugins.exe", L"--tab market --category font");
+  };
+  m_handler->SetMissingGlyphCallback([this] { tray_icon.RequestFontNotice(); });
   SetupMenuHandlers();
 }
 
@@ -75,6 +75,7 @@ int WeaselServerApp::Run() {
   LOG(INFO) << "candidate UI created";
 
   LOG(INFO) << "initializing Rime handler";
+  nova::gpu::ConfigureProcessBackend();
   m_handler->Initialize();
   LOG(INFO) << "Rime handler initialized";
   m_handler->OnUpdateUI([this]() { tray_icon.RequestRefresh(); });

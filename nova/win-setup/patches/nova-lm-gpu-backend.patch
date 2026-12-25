@@ -1,0 +1,319 @@
+--- a/tree_lm.h
++++ b/tree_lm.h
+@@ -20,6 +20,7 @@
+ #include <unistd.h>
+ #else
+ #include <windows.h>
++#include "nova_backend_win.h"
+ #endif
+ #ifdef __APPLE__
+ #include <Accelerate/Accelerate.h>
+@@ -55,13 +56,66 @@
+   TreeLM &operator=(const TreeLM &) = delete;
+ 
+   ~TreeLM() {
+-    if (galloc_) ggml_gallocr_free(galloc_);
++    release_all();
++  }
++
++  void release_all() {
++    if (galloc_) { ggml_gallocr_free(galloc_); galloc_ = nullptr; }
+     release_mmap();
+-    for (auto *b : {kbuf_, wbuf_, rbuf_, lbuf_})
+-      if (b) ggml_backend_buffer_free(b);
+-    for (auto *c : {kctx_, wctx_, rctx_, mctx_, lctx_})
+-      if (c) ggml_free(c);
+-    if (be_) ggml_backend_free(be_);
++    for (auto **b : {&kbuf_, &wbuf_, &rbuf_, &lbuf_})
++      if (*b) { ggml_backend_buffer_free(*b); *b = nullptr; }
++    for (auto **c : {&kctx_, &wctx_, &rctx_, &mctx_, &lctx_})
++      if (*c) { ggml_free(*c); *c = nullptr; }
++    if (be_) { ggml_backend_free(be_); be_ = nullptr; }
++    wte_ = wpe_ = out_ = score_out_ = rope_freqs_ = nullptr;
++    output_norm_ = output_bias_ = output_head_bias_ = nullptr;
++    layers_.clear();
++    lora_experts_.clear();
++    active_lora_ = -1;
++    tv_.clear();
++    pv_.clear();
++    mh_.clear();
++    ent_ = {};
++    seg_ = {};
++    e_layer_ = 0;
++    kc_.clear();
++    vc_.clear();
++    conv_work_.clear();
++    conv_next_.clear();
++    ssm_work_.clear();
++    ssm_next_.clear();
++    for (int i = 0; i < 2; ++i) {
++      conv_snap_[i].clear();
++      ssm_snap_[i].clear();
++    }
++    hybrid_ctx_toks_.clear();
++    hybrid_ctx_h_.clear();
++    hybrid_ctx_lse_ = 0.f;
++    hybrid_ctx_ready_ = false;
++    nodes_.clear();
++    tokens_.clear();
++    is_recr_.clear();
++    meta_.clear();
++    row_.clear();
++    ebuf_.clear();
++    head_bias_host_.clear();
++    x_host_.clear();
++    lg_host_.clear();
++    ex_host_.clear();
++    lg_cache_.clear();
++    raw_row_.clear();
++    std::vector<char>().swap(score_out_host_);
++    done_ = 0;
++    lg_cache_c0_ = 0;
++    lg_cache_n_ = 0;
++    is_hybrid_ = false;
++    is_gpu_ = false;
++    pinyin_cond_ = false;
++    pinyin_sep_id_ = -1;
++    gen_sep_id_ = -1;
++    repacked_ = plain_ = mapped_ = 0;
++    weight_bytes_ = kv_bytes_ = 0;
++    backend_name_ = "CPU";
+   }
+ 
+   // cap = number of KV cells (tree nodes, context included) kept at once.
+@@ -70,6 +124,29 @@
+   // prefer_gpu: try GPU backend first (Metal / CUDA / Vulkan) and automatically fall back to CPU.
+   bool load(const std::string &path, int threads, int cap, const std::string &backend_dir = "", bool want_ent = false,
+             bool want_seg = false, bool allow_repack = true, bool prefer_gpu = false, bool use_mmap = true) {
++#ifdef _WIN32
++    if (prefer_gpu) {
++      bool ok = false;
++      try {
++        ok = load_impl(path, threads, cap, backend_dir, want_ent, want_seg, allow_repack, true, use_mmap);
++      } catch (const std::exception &e) {
++        nova_backend_win::diag_log(std::string("nova_lm: GPU load threw: ") + e.what() + "; retrying CPU");
++        ok = false;
++      } catch (...) {
++        nova_backend_win::diag_log("nova_lm: GPU load threw unknown exception; retrying CPU");
++        ok = false;
++      }
++      if (ok) return true;
++      release_all();
++      nova_backend_win::diag_log("nova_lm: GPU load failed; falling back to CPU");
++      return load_impl(path, threads, cap, backend_dir, want_ent, want_seg, allow_repack, false, use_mmap);
++    }
++#endif
++    return load_impl(path, threads, cap, backend_dir, want_ent, want_seg, allow_repack, prefer_gpu, use_mmap);
++  }
++
++  bool load_impl(const std::string &path, int threads, int cap, const std::string &backend_dir = "", bool want_ent = false,
++                 bool want_seg = false, bool allow_repack = true, bool prefer_gpu = false, bool use_mmap = true) {
+     if (be_ || threads <= 0 || cap <= 0) return false;
+     // The CPU backend runs on libomp, whose workers busy-wait 200 ms after each parallel region by default.
+     // In an input method that burns several cores after every key. 0 is slower (a graph wakes
+@@ -81,16 +158,26 @@
+ #endif
+     is_gpu_ = false;
+     if (prefer_gpu) {
++#ifdef _WIN32
++      std::string vk_desc;
++      be_ = nova_backend_win::load_and_init_gpu_backend(backend_dir, &vk_desc);
++      if (be_) {
++        is_gpu_ = true;
++        if (!vk_desc.empty()) backend_name_ = vk_desc;
++      }
++#else
+       load_gpu_backend(backend_dir);
+       be_ = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_GPU, nullptr);
+       if (be_) is_gpu_ = true;
++#endif
+     }
+     if (!be_) {
+       load_cpu_backend(backend_dir);
+       be_ = ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr);
+     }
+     if (!be_) return false;
+-    backend_name_ = ggml_backend_name(be_) ? ggml_backend_name(be_) : (is_gpu_ ? "GPU" : "CPU");
++    if (!is_gpu_ || backend_name_.empty() || backend_name_ == "CPU")
++      backend_name_ = ggml_backend_name(be_) ? ggml_backend_name(be_) : (is_gpu_ ? "GPU" : "CPU");
+     ggml_backend_buffer_type_t repack = nullptr;
+     if (!is_gpu_) {
+       auto set_threads = (ggml_backend_set_n_threads_t)ggml_backend_reg_get_proc_address(
+@@ -497,6 +584,24 @@
+       head_bias_host_.resize(V_);
+       ggml_backend_tensor_get(output_head_bias_, head_bias_host_.data(), 0, (size_t)V_ * sizeof(float));
+     }
++    std::vector<char>().swap(score_out_host_);
++#ifdef _WIN32
++    if (is_gpu_ && score_out_) {
++      const size_t nb = ggml_nbytes(score_out_);
++      const size_t expected = (size_t)V_ * score_out_->nb[1];
++      if (nb > 0 && nb >= expected && nb <= 512ull * 1024 * 1024) {
++        try {
++          score_out_host_.resize(nb);
++          ggml_backend_tensor_get(score_out_, score_out_host_.data(), 0, nb);
++          nova_backend_win::diag_log("nova_lm: cached score_out_host_mb=" +
++                                     std::to_string((int)(nb / (1024 * 1024))));
++        } catch (...) {
++          std::vector<char>().swap(score_out_host_);
++          nova_backend_win::diag_log("nova_lm: score_out_host_ cache skipped (alloc/read failed)");
++        }
++      }
++    }
++#endif
+     layers_.resize(L_);
+     for (int l = 0; l < L_; ++l) {
+       auto &w = layers_[l];
+@@ -1150,8 +1255,12 @@
+   float score_dot(const std::vector<float> &h, float lse, int tok) {
+     const char *src = nullptr;
+     if (is_gpu_) {
+-      ggml_backend_tensor_get(score_out_, raw_row_.data(), (size_t)tok * score_out_->nb[1], score_out_->nb[1]);
+-      src = raw_row_.data();
++      if (!score_out_host_.empty()) {
++        src = score_out_host_.data() + (size_t)tok * score_out_->nb[1];
++      } else {
++        ggml_backend_tensor_get(score_out_, raw_row_.data(), (size_t)tok * score_out_->nb[1], score_out_->nb[1]);
++        src = raw_row_.data();
++      }
+     } else {
+       src = (const char *)score_out_->data + (size_t)tok * score_out_->nb[1];
+     }
+@@ -1161,8 +1270,16 @@
+ #ifdef __APPLE__
+     vDSP_dotpr(row_.data(), 1, h.data(), 1, &s, D_);
+ #else
+-    double acc = 0;
+-    for (int k = 0; k < D_; k++) acc += (double)row_[k] * h[k];
++    double acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0;
++    int k = 0;
++    for (; k + 3 < D_; k += 4) {
++      acc0 += (double)row_[k] * h[k];
++      acc1 += (double)row_[k + 1] * h[k + 1];
++      acc2 += (double)row_[k + 2] * h[k + 2];
++      acc3 += (double)row_[k + 3] * h[k + 3];
++    }
++    double acc = (acc0 + acc1) + (acc2 + acc3);
++    for (; k < D_; k++) acc += (double)row_[k] * h[k];
+     s = (float)acc;
+ #endif
+     if (!head_bias_host_.empty()) s += head_bias_host_[tok];
+@@ -1785,7 +1902,7 @@
+   std::vector<char> meta_;
+   std::vector<float> row_, ebuf_, head_bias_host_, x_host_, lg_host_, ex_host_, lg_cache_;
+   int lg_cache_c0_ = 0, lg_cache_n_ = 0;
+-  std::vector<char> raw_row_;
++  std::vector<char> raw_row_, score_out_host_;
+ };
+ 
+ }  // namespace nova_lm
+--- a/nova_lm.cc
++++ b/nova_lm.cc
+@@ -111,6 +111,8 @@
+ 
+ #ifndef _WIN32
+ #include <dlfcn.h>
++#else
++#include "nova_backend_win.h"
+ #endif
+ #ifdef __APPLE__
+ #include <sys/sysctl.h>
+@@ -723,7 +725,11 @@
+   }
+ #ifndef NOVA_LM_ANE_ONLY
+   // Only general byte-level BPE models (the larger tiers) go to the GPU; character-aligned models stay on the CPU.
++#ifdef _WIN32
++  const bool prefer_gpu = nova_backend_win::want_gpu(m->tok.is_general_bpe(), false, primary_gpu, false);
++#else
+   const bool prefer_gpu = primary_gpu && m->tok.is_general_bpe();
++#endif
+   if (!m->lm.is_ane() &&
+       !m->lm.load(model_path, threads, cap, backend_dir(), want_ent, true, true, prefer_gpu)) return nullptr;
+ #endif
+@@ -1018,6 +1024,12 @@
+                   " gpu=" + std::to_string(m->lm.is_gpu()) +
+                   " mixed=" + std::to_string(m->mixed_bpe) + " root=" + std::to_string(m->cls) +
+                   " ent=" + std::to_string(m->lm.has_ent()) + " seg=" + std::to_string(m->lm.has_seg()) : ""));
++#ifdef _WIN32
++    nova_backend_win::diag_log(string(m ? "nova_lm: load ok " : "nova_lm: load FAILED ") +
++                               "backend=" + (m ? m->lm.backend_name() : backend) +
++                               " gpu=" + std::to_string(m ? m->lm.is_gpu() : false) +
++                               " ms=" + std::to_string((int)ms));
++#endif
+     std::lock_guard<std::mutex> lock(g_mutex);
+     if (m || !g_model) g_model = m;  // a failed reload keeps the model that works
+     g_loading = false;
+@@ -1051,6 +1063,9 @@
+ }
+ 
+ static std::shared_ptr<Model> load_reranker(const string &model_path, int threads, int cap, bool prefer_gpu) {
++#ifdef _WIN32
++  prefer_gpu = nova_backend_win::want_gpu(true, true, false, prefer_gpu);
++#endif
+   auto m = std::make_shared<Model>(model_path);
+   if (!m->lm.load(model_path, threads, cap, backend_dir(), false, false, true, prefer_gpu)) return nullptr;
+   m->general = true;
+@@ -1271,9 +1286,19 @@
+     base_reranker_w_ = reranker_w_;
+     base_memory_syllables_ = memory_syllables_;
+     g_want_ent = entity_;
++#ifdef _WIN32
++    if (!ready() && !g_loading.load()) {
++      model(model_file_, charmap_file_, rare_file_, lexicon_file_, word_readings_file_, threads_, primary_gpu_, backend_,
++            ane_model_file_, true);
++    }
++    if (!reranker_file_.empty() && !reranker_ready() && !g_rr_loading.load()) {
++      reranker_model(reranker_file_, threads_, reranker_gpu_);
++    }
++#else
+     model(model_file_, charmap_file_, rare_file_, lexicon_file_, word_readings_file_, threads_, primary_gpu_, backend_,
+           ane_model_file_, true);
+     if (!reranker_file_.empty()) reranker_model(reranker_file_, threads_, reranker_gpu_);
++#endif
+     if (ready()) announce(engine_->context());
+     if (reranker_ready() && engine_->context()) engine_->context()->set_property("nova_lm_reranker_ready", "1");
+     commit_ =engine_->context()->commit_notifier().connect([this](rime::Context *ctx) {
+@@ -1370,6 +1395,43 @@
+   }
+ 
+   rime::an<rime::Translation> Apply(rime::an<rime::Translation> translation, rime::CandidateList *candidates) override {
++#ifdef _WIN32
++    auto handle_runtime_error = [&](const char *what) {
++      auto cur = ready();
++      if (cur && cur->lm.is_gpu()) {
++        nova_backend_win::mark_gpu_failed();
++        nova_backend_win::diag_log(string("nova_lm: runtime GPU failure: ") + what + "; falling back to CPU");
++        log_line(string("runtime GPU failure; falling back to CPU: ") + what);
++        {
++          std::lock_guard<std::mutex> lock(g_mutex);
++          g_model.reset();
++          g_loaded_from.clear();
++        }
++        if (!g_loading.load()) {
++          const bool builtin_primary = active_model_file_.empty() || active_model_file_ == base_model_file_;
++          model(active_model_file_.empty() ? model_file_ : active_model_file_, charmap_file_, rare_file_,
++                lexicon_file_, word_readings_file_, threads_, primary_gpu_,
++                builtin_primary ? backend_ : "cpu", ane_model_file_, builtin_primary);
++        }
++      } else {
++        nova_backend_win::diag_log(string("nova_lm: runtime inference exception: ") + what);
++      }
++    };
++    try {
++      return ApplyImpl(translation, candidates);
++    } catch (const std::exception &e) {
++      handle_runtime_error(e.what());
++      return translation;
++    } catch (...) {
++      handle_runtime_error("unknown exception");
++      return translation;
++    }
++#else
++    return ApplyImpl(translation, candidates);
++#endif
++  }
++
++  rime::an<rime::Translation> ApplyImpl(rime::an<rime::Translation> translation, rime::CandidateList *candidates) {
+     if (!enabled_) return translation;
+     rime::Context *ctx = engine_->context();
+     if (!ctx) return translation;

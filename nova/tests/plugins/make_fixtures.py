@@ -247,8 +247,13 @@ make("edge-lang-list", base_m("edge-lang-list", "dict", "lang: [en]\n"), {"words
 
 # hook static scan & new manifest fields (priority, hook_point, capabilities, api_version)
 make("hook-meta-ok",
-     hk("hook-meta-ok", "api_version: 2\npriority: 50\nhook_point: key, filter\ncapabilities: clear_composition, override_empty_tree\n"),
+     hk("hook-meta-ok", "api_version: 2\npriority: 50\nhook_point: key, filter\ncapabilities: clear_composition, override_empty_tree, navigation\n"),
      {"hook.lua": "-- os.execute('safe in comment')\nlocal s = 'io.open'\nreturn {}\n"})
+make("hook-caps-annotation",
+     hk("hook-caps-annotation", "api_version: 2\nhook_point: filter\ncapabilities: [candidate_annotation]\n"),
+     {"hook.lua": "return {on_annotate=function(items) return {} end}\n"})
+make("hook-capture", hk("hook-capture", "capabilities: [navigation, capture_keys]\n"), {"hook.lua": "return {}\n"})
+make("hook-capture-alone", hk("hook-capture-alone", "capabilities: capture_keys\n"), {"hook.lua": "return {}\n"})
 make("hook-caps-transform",
      hk("hook-caps-transform", "api_version: 2\nhook_point: key, filter\ncapabilities: [toggle_mode, transform_text]\n"),
      {"hook.lua": "return {}\n"})

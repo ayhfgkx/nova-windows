@@ -20,7 +20,7 @@ if not defined VI_VERSION set "VI_VERSION=%VERSION%.0"
 call :find_nsis || goto fail
 
 echo [pack] == check binaries and data
-for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe WeaselLanguageProfile.ps1 start_service.bat stop_service.bat rime.dll rime_deployer.exe ggml.dll ggml-base.dll LICENSE.txt nova.nsi) do (
+for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll WeaselSetup.exe WeaselLanguageProfile.ps1 start_service.bat stop_service.bat rime.dll rime_deployer.exe ggml.dll ggml-base.dll LICENSE.txt nova.nsi) do (
   if not exist "%OUT%\%%f" (
     echo [pack] missing %OUT%\%%f
     goto fail
@@ -29,6 +29,16 @@ for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugi
 if not exist "%OUT%\ggml-cpu-*.dll" (
   echo [pack] missing %OUT%\ggml-cpu-*.dll
   goto fail
+)
+rem A stale SharedSupport (including a skipped data sync) must not advertise missing hook APIs.
+for %%f in (nova_hooks nova_capture nova_syllables nova_qp_graph nova_navigation nova_navigation_session nova_quanpin nova_tree_keys nova_sentences) do (
+  if not exist "%OUT%\nova-data\lua\%%f.lua" (
+    echo [pack] missing shared hook runtime: %%f.lua
+    goto fail
+  )
+)
+for %%s in (candidate_annotation move_cursor) do (
+  findstr /L /C:"%%s" "%OUT%\nova-data\lua\nova_hooks.lua" >nul || goto fail
 )
 for %%f in (zrm\keys.tsv flypy\keys.tsv mspy\keys.tsv sogou\keys.tsv aux-zrm\codes.tsv aux-flypy\codes.tsv aux-moqi\codes.tsv) do (
   if not exist "%OUT%\nova-data\plugins\%%f" (
@@ -57,11 +67,14 @@ if "%NOVA_SIGN%"=="0" (
 
 if "%SIGN_ENABLED%"=="1" (
   echo [pack] == sign binaries
-  for %%f in (weasel.dll weaselx64.dll rime.dll ggml.dll ggml-base.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe WeaselSetup.exe rime_deployer.exe) do (
+  for %%f in (weasel.dll weaselx64.dll rime.dll ggml.dll ggml-base.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll WeaselSetup.exe rime_deployer.exe) do (
     call "%SIGN_BAT%" "%OUT%\%%f" || goto fail
   )
   for %%f in ("%OUT%\ggml-cpu-*.dll") do (
     call "%SIGN_BAT%" "%%~f" || goto fail
+  )
+  if exist "%OUT%\backends\vulkan\ggml-vulkan.dll" (
+    call "%SIGN_BAT%" "%OUT%\backends\vulkan\ggml-vulkan.dll" || goto fail
   )
 )
 
@@ -117,6 +130,15 @@ if "%NOVA_WIN_INSTALL_TEST%"=="1" (
       echo [pack] install smoke test missing: %ProgramFiles%\Nova\nova-%VERSION%\%%f
       goto fail
     )
+  )
+  if exist "%ProgramFiles%\Nova\nova-%VERSION%\NovaSkinRenderer.dll" (
+    if exist "%ProgramFiles%\Nova\nova-%VERSION%\components\NovaSkinRenderer.payload" (
+      echo [pack] duplicate static skin component
+      goto fail
+    )
+  ) else if not exist "%ProgramFiles%\Nova\nova-%VERSION%\components\NovaSkinRenderer.payload" (
+    echo [pack] missing static skin component and offline payload
+    goto fail
   )
   echo [pack] INSTALL_TEST_OK
 )

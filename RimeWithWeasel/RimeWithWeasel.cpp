@@ -109,6 +109,15 @@ static bool FillNovaData(RimeSessionId session_id, NovaData& nova) {
   const char* input = rime_api->get_input(session_id);
   nova.input = input ? string_to_wstring(input, CP_UTF8) : std::wstring();
   const std::string output = NovaOutputConfig(session_id);
+  if (nova.has_tree && NovaProperty(session_id, "nova_annotations", 1024, nova.annotations) &&
+      !nova.annotations.empty()) {
+    std::wstring source, generation, scheme;
+    NovaProperty(session_id, "nova_aux_scheme", 256, scheme);
+    NovaProperty(session_id, "nova_plugins_gen", 64, generation);
+    if (!NovaProperty(session_id, "nova_annotation_source", 16384, source) ||
+        source != nova.input + L"\n" + nova.cursor + L"\n" + generation + L"\n" + scheme + L"\n" + nova.tree)
+      nova.annotations.clear();
+  }
   NovaOutputWide(output, nova.tree);
   NovaOutputWide(output, nova.list);
   NovaOutputWide(output, nova.pending_prefix);
@@ -993,6 +1002,7 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
                          wtou8(nova::input_style()).c_str());
   rime_api->set_property(session_id, "nova_lm_auto_fix",
                          std::to_string(nova::auto_fix_chars()).c_str());
+  rime_api->set_property(session_id, "nova_aux_scheme", wtou8(nova::aux()).c_str());
   rime_api->set_property(session_id, "nova_plugins_gen",
                          std::to_string(nova::plugins_gen()).c_str());
   for (const auto& t : nova::kToggles)
@@ -1010,8 +1020,9 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
 
 // lua 用 io.open 读插件，Windows
 // 上它按系统代码页解释路径：路径里有中文（用户名）时换成 8.3 短路径。
-// 探测本机 DirectWrite 是否缺少 CJK 扩展区（A–I）字形，返回逗号分隔的缺失区号（如 "C,D,E,F,H,I"）。
-// 通过动态加载 dwrite.dll 调用 IDWriteFactory2::GetSystemFontFallback，不增加额外链接依赖。
+// 探测本机 DirectWrite 是否缺少 CJK
+// 扩展区（A–I）字形，返回逗号分隔的缺失区号（如 "C,D,E,F,H,I"）。 通过动态加载
+// dwrite.dll 调用 IDWriteFactory2::GetSystemFontFallback，不增加额外链接依赖。
 struct NovaProbeTextSource : public IDWriteTextAnalysisSource {
   std::wstring text;
   explicit NovaProbeTextSource(std::wstring t) : text(std::move(t)) {}
@@ -1063,10 +1074,10 @@ struct NovaProbeTextSource : public IDWriteTextAnalysisSource {
     *locale = L"zh-CN";
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE GetNumberSubstitution(
-      UINT32 pos,
-      UINT32* len,
-      IDWriteNumberSubstitution** sub) override {
+  HRESULT STDMETHODCALLTYPE
+  GetNumberSubstitution(UINT32 pos,
+                        UINT32* len,
+                        IDWriteNumberSubstitution** sub) override {
     *len = static_cast<UINT32>(text.size() - pos);
     *sub = nullptr;
     return S_OK;
@@ -1161,14 +1172,22 @@ static bool HasCodepointInMissingBlocks(const std::wstring& s,
     }
     char blk = 0;
     if (cp >= 0x20000) {
-      if (cp <= 0x2A6DF) blk = 'B';
-      else if (cp <= 0x2B73F) blk = 'C';
-      else if (cp <= 0x2B81F) blk = 'D';
-      else if (cp <= 0x2CEAF) blk = 'E';
-      else if (cp <= 0x2EBEF) blk = 'F';
-      else if (cp <= 0x2EE5F) blk = 'I';
-      else if (cp >= 0x30000 && cp <= 0x3134F) blk = 'G';
-      else if (cp >= 0x31350 && cp <= 0x323AF) blk = 'H';
+      if (cp <= 0x2A6DF)
+        blk = 'B';
+      else if (cp <= 0x2B73F)
+        blk = 'C';
+      else if (cp <= 0x2B81F)
+        blk = 'D';
+      else if (cp <= 0x2CEAF)
+        blk = 'E';
+      else if (cp <= 0x2EBEF)
+        blk = 'F';
+      else if (cp <= 0x2EE5F)
+        blk = 'I';
+      else if (cp >= 0x30000 && cp <= 0x3134F)
+        blk = 'G';
+      else if (cp >= 0x31350 && cp <= 0x323AF)
+        blk = 'H';
     } else if (cp >= 0x3400 && cp <= 0x4DBF) {
       blk = 'A';
     }
@@ -1568,7 +1587,6 @@ void RimeWithWeaselHandler::_UpdateUI(WeaselSessionId ipc_id) {
             }
           }
           if (hit) {
-            nova::set_missing_glyph_notified();
             if (m_on_missing_glyph)
               m_on_missing_glyph();
           }
@@ -2021,6 +2039,10 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
         if (!nova.pending_prefix.empty())
           body.append(L"ctx.nova.pending_prefix=")
               .append(escape_string(nova.pending_prefix))
+              .append(L"\n");
+        if (!nova.annotations.empty())
+          body.append(L"ctx.nova.annotations=")
+              .append(escape_string(nova.annotations))
               .append(L"\n");
         if (!nova.alt_label_start.empty())
           body.append(L"ctx.nova.alt_label_start=")
