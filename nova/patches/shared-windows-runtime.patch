@@ -79,13 +79,13 @@ index 3c03340..3118cc9 100644
 @@ -104,11 +104,16 @@ local function navigation_module() return require("nova_navigation") end
  local function plugin_navigation(ctx)
      local input = ctx.input or ""
-     if input:gsub("V", ""):find("[%u`]") then return nil end
+     if input:find("`") then return nil end
 -    for line in (ctx:get_property("nova_tree") or ""):gmatch("[^\n]+") do
 -        if line:match("^[^a\t]*[xt]") then return nil end
 -    end
      local state = navigation_module().snapshot(ctx)
 -    if state and not state.raw:gsub("V", ""):find("[%u`]") then return state end
-+    if not state or state.raw:gsub("V", ""):find("[%u`]") then return nil end
++    if not state or state.raw:find("`") then return nil end
 +    -- x 是辅助码标记，不应关闭字母定位；只保留当前输入中 typo(t) tree 的限制。
 +    -- snapshot 先剔除上一输入的 stale tree，不能让它的 flags 阻断新输入。
 +    if (ctx:get_property("nova_tree_input") or "") == input then
