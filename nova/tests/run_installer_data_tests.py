@@ -92,6 +92,14 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn('compose(api, session, \"qkjmV\")', engine_test)
         self.assertIn("qkjmV lost Ctrl+J capture before Escape", engine_test)
         self.assertIn("first qkjm re-entry blocked by stale aux tree", engine_test)
+        workflow = (repo / ".github/workflows/nova-installer.yml").read_text(encoding="utf-8")
+        self.assertIn("installer-build:", workflow)
+        self.assertIn("needs: [source-tests, installer-build]", workflow)
+        self.assertIn("name: Nova-build-${{ github.sha }}", workflow)
+        self.assertLess(workflow.index("name: Upload compiled output for downstream gates"), workflow.index("name: Download compiled output for package and Rime gates"))
+        self.assertIn("nova-build/src/librime/dist/bin/rime_deployer.exe", workflow)
+        self.assertIn("name: Download compiled output for package and Rime gates", workflow)
+        self.assertIn("needs: [source-tests, installer-build, installer, installer-smoke]", workflow)
 
     def test_aux_code_baseline_centers_latin_hint_in_row(self):
         repo = SOURCE.parents[2]
@@ -179,7 +187,7 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("python -X utf8 -B ../nova-plugins/scripts/novaplugin.py check ../nova-plugins/plugins/aux-code-hint", workflow)
         self.assertIn("--plugin-dir ../nova-plugins/plugins/aux-code-hint", workflow)
         self.assertIn("--plugin-dir ../nova-plugins/plugins/keymap-letter-cursor", workflow)
-        self.assertEqual(workflow.count("actions/download-artifact@v4"), 2)
+        self.assertEqual(workflow.count("actions/download-artifact@v4"), 3)
         self.assertIn("name: Nova-installer-${{ github.sha }}", workflow)
         self.assertIn("publish-release:", workflow)
         self.assertIn("compare/$candidate_sha...$nova_sha", workflow)
@@ -197,6 +205,8 @@ class InstallerDataTests(unittest.TestCase):
         pins = re.findall(r'^SHARED_BASE = "([0-9a-f]{40})"$', staging, re.MULTILINE)
         self.assertEqual(len(pins), 1)
         self.assertIn(f"if ($sharedCommit -ne '{pins[0]}')", package)
+        for plugin, variable in (("ggml", "GGML_SHA"), ("librime", "LIBRIME_SHA"), ("librime-lua", "LUA_SHA"), ("librime-lua/thirdparty", "LUA_THIRDPARTY_SHA"), ("librime-octagram", "OCTAGRAM_SHA")):
+            self.assertIn(f"'{plugin}' = '{variable}'", package)
         self.assertIn(f'NOVA_MACOS_COMMIT: {pins[0]}', workflow)
         repo = SOURCE.parents[2]
         self.assertEqual((repo / 'nova/shared-macos.sha').read_text(encoding='ascii').strip(), pins[0])

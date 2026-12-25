@@ -75,7 +75,12 @@ try {
         & python -X utf8 -B -I (Join-Path $pluginSourceRepo 'scripts/novaplugin.py') check $pluginDest
         if ($LASTEXITCODE -ne 0) { throw "Bundled plugin version override failed validation: $id" }
     }
-    Copy-Item -LiteralPath "$root/src/librime/dist/bin/rime_deployer.exe" -Destination "$output/rime_deployer.exe" -Force
+    $rimeDeployer = Join-Path $output 'rime_deployer.exe'
+    if (!(Test-Path -LiteralPath $rimeDeployer -PathType Leaf)) {
+        $rimeDeployerSource = Join-Path $root 'src/librime/dist/bin/rime_deployer.exe'
+        if (!(Test-Path -LiteralPath $rimeDeployerSource -PathType Leaf)) { throw 'Prebuilt rime_deployer.exe is missing' }
+        Copy-Item -LiteralPath $rimeDeployerSource -Destination $rimeDeployer -Force
+    }
     Copy-Item -LiteralPath "$repo/LICENSE.txt" -Destination "$output/LICENSE.txt" -Force
     Copy-Item -LiteralPath "$repo/WeaselSetup/WeaselLanguageProfile.ps1" -Destination "$output/WeaselLanguageProfile.ps1" -Force
 
@@ -158,9 +163,22 @@ try {
         $packed = Join-Path "$verification/data" $relative
         if ((Get-Digest $file.FullName) -ne (Get-Digest $packed)) { throw "Installer data bytes differ: $relative" }
     }
+    $versions = [ordered]@{}
+    foreach ($line in Get-Content -LiteralPath "$PSScriptRoot/versions.bat") {
+        if ($line -match '^set "([^=]+)=(.*)"$') { $versions[$Matches[1]] = $Matches[2] }
+    }
+    $dependencyPins = [ordered]@{
+        'ggml' = 'GGML_SHA'
+        'librime' = 'LIBRIME_SHA'
+        'librime-lua' = 'LUA_SHA'
+        'librime-lua/thirdparty' = 'LUA_THIRDPARTY_SHA'
+        'librime-octagram' = 'OCTAGRAM_SHA'
+    }
     $dependencies = [ordered]@{}
-    foreach ($name in @('ggml', 'librime', 'librime-lua', 'librime-lua/thirdparty', 'librime-octagram')) {
-        $dependencies[$name] = Get-Commit "$root/src/$name"
+    foreach ($name in $dependencyPins.Keys) {
+        $sha = $versions[$dependencyPins[$name]]
+        if ($sha -notmatch '^[0-9a-f]{40}$') { throw "Invalid pinned dependency SHA: $name" }
+        $dependencies[$name] = $sha
     }
     $dataFiles = @(Get-ChildItem -LiteralPath "$output/nova-data" -File -Recurse | Sort-Object FullName | ForEach-Object {
         [ordered]@{
@@ -172,10 +190,6 @@ try {
     $binaryFiles = @($binaries | ForEach-Object {
         [ordered]@{ path = $_; sha256 = Get-Digest (Join-Path $output $_) }
     })
-    $versions = [ordered]@{}
-    foreach ($line in Get-Content -LiteralPath "$PSScriptRoot/versions.bat") {
-        if ($line -match '^set "([^=]+)=(.*)"$') { $versions[$Matches[1]] = $Matches[2] }
-    }
     $sources = [ordered]@{
         product = 'Nova fork installer with letter-jump and aux-code-hint'
         version = $Version
