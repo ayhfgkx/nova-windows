@@ -100,6 +100,8 @@ try {
     if ($sources.plugin_source_commit -cne $env:NOVA_PLUGINS_COMMIT) { throw 'Bundled plugin source pin differs from the installer workflow.' }
     foreach ($id in @('keymap-letter-cursor', 'aux-code-hint')) {
         if (!($sources.bundled_plugin_ids -contains $id)) { throw "Build provenance is missing bundled plugin ID: $id" }
+        $versionProperty = $sources.bundled_plugin_versions.PSObject.Properties[$id]
+        if ($null -eq $versionProperty -or $versionProperty.Value -cne 'v99.0.1') { throw "Build provenance is missing v99.0.1 for bundled plugin: $id" }
     }
     $installedRoot = Join-Path $installBase ('nova-' + $sources.version)
     $receipt.installed_root = $installedRoot
@@ -147,6 +149,7 @@ try {
         if (!(Test-Path -LiteralPath $pluginPath -PathType Container)) { throw "Installed plugin is missing: $id" }
         $manifest = Get-Content -LiteralPath (Join-Path $pluginPath 'manifest.yaml') -Raw -Encoding utf8
         if ($manifest -notmatch "(?m)^id:\s*$([regex]::Escape($id))\s*$") { throw "Installed plugin manifest ID mismatch: $id" }
+        if ($manifest -notmatch '(?m)^version:\s*v99[.]0[.]1\s*$') { throw "Installed plugin version mismatch: $id" }
     }
     $receipt['letter_cursor_plugin_bundled'] = $true
     $receipt['aux_code_hint_plugin_bundled'] = $true

@@ -52,6 +52,7 @@ try {
     $pluginDestRoot = Join-Path $output 'nova-data/plugins'
     if (!(Test-Path -LiteralPath $pluginDestRoot -PathType Container)) { throw 'Static plugin directory is missing' }
     $bundledPluginIds = @('keymap-letter-cursor', 'aux-code-hint')
+    $pluginVersionOverrides = [ordered]@{ 'keymap-letter-cursor' = 'v99.0.1'; 'aux-code-hint' = 'v99.0.1' }
     foreach ($id in $bundledPluginIds) {
         $pluginSource = Join-Path $pluginSourceRoot $id
         $pluginDest = Join-Path $pluginDestRoot $id
@@ -66,6 +67,13 @@ try {
         foreach ($entry in Get-ChildItem -LiteralPath $pluginSource -Force) {
             Copy-Item -LiteralPath $entry.FullName -Destination $pluginDest -Recurse
         }
+        $manifestPath = Join-Path $pluginDest 'manifest.yaml'
+        $manifestText = Get-Content -LiteralPath $manifestPath -Raw -Encoding utf8
+        $updatedManifest = [regex]::Replace($manifestText, '(?m)^version:\s*.*$', "version: $($pluginVersionOverrides[$id])", 1)
+        if ($updatedManifest -ceq $manifestText) { throw "Bundled plugin version field not found: $id" }
+        Set-Content -LiteralPath $manifestPath -Value $updatedManifest -Encoding utf8
+        & python -X utf8 -B -I (Join-Path $pluginSourceRepo 'scripts/novaplugin.py') check $pluginDest
+        if ($LASTEXITCODE -ne 0) { throw "Bundled plugin version override failed validation: $id" }
     }
     Copy-Item -LiteralPath "$root/src/librime/dist/bin/rime_deployer.exe" -Destination "$output/rime_deployer.exe" -Force
     Copy-Item -LiteralPath "$repo/LICENSE.txt" -Destination "$output/LICENSE.txt" -Force
@@ -180,6 +188,7 @@ try {
         plugin_source_repository = $env:NOVA_PLUGINS_REPOSITORY
         plugin_source_commit = $pluginSourceCommit
         bundled_plugin_ids = $bundledPluginIds
+        bundled_plugin_versions = $pluginVersionOverrides
         letter_cursor_plugin_bundled = $true
         aux_code_hint_plugin_bundled = $true
         plugin_distribution = 'plugin source trees bundled in installer data/plugins; no separate release assets'

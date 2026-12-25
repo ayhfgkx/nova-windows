@@ -108,9 +108,7 @@ jobs:
               echo "conflict_report=$report" >> "$GITHUB_OUTPUT"
               exit 1
             fi
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git commit -m "sync: upstream release $tag"
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "sync: upstream release $tag"
             git push origin "HEAD:refs/heads/$branch"
           fi
           echo "candidate_ref=$branch" >> "$GITHUB_OUTPUT"
