@@ -73,6 +73,9 @@ if "%SIGN_ENABLED%"=="1" (
   for %%f in ("%OUT%\ggml-cpu-*.dll") do (
     call "%SIGN_BAT%" "%%~f" || goto fail
   )
+  if exist "%OUT%\backends\vulkan\ggml-vulkan.dll" (
+    call "%SIGN_BAT%" "%OUT%\backends\vulkan\ggml-vulkan.dll" || goto fail
+  )
 )
 
 echo [pack] == makensis %VERSION% (%VI_VERSION%)

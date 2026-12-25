@@ -15,6 +15,7 @@ rem   ggml-install\  ggml static libs
 rem   nova-windows\  this repo (weasel fork)  nova-macos\  nova-lm and nova-ui sources
 setlocal EnableExtensions
 if not defined NOVA_ROOT set "NOVA_ROOT=C:\nova"
+if not defined NOVA_GGML_VULKAN set "NOVA_GGML_VULKAN=0"
 set "R=%NOVA_ROOT%"
 call "%~dp0versions.bat"
 
@@ -163,10 +164,26 @@ set "PATH=%CMAKEBIN%;%NINJABIN%;%PATH%"
 rem Build ggml with dynamic CPU backend variants (GGML_BACKEND_DL=ON + GGML_CPU_ALL_VARIANTS=ON)
 rem so non-AVX2 CPUs fall back cleanly to ggml-cpu-x64/sse42 instead of crashing with 0xC000001D,
 rem while modern CPUs still pick Haswell/AlderLake/SkylakeX at runtime. All DLLs link /MT (no VC++ redist).
+rem Optional Vulkan GPU backend is enabled only when NOVA_GGML_VULKAN=1 (default 0).
+if "%NOVA_GGML_VULKAN%"=="1" call :find_vulkan || exit /b 1
 if exist "%R%\src\ggml\build" rmdir /s /q "%R%\src\ggml\build"
 if exist "%R%\ggml-install" rmdir /s /q "%R%\ggml-install"
-cmake -S "%R%\src\ggml" -B "%R%\src\ggml\build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CPU_REPACK=ON -DGGML_LLAMAFILE=ON -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=%R:\=/%/ggml-install" > "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
+if "%NOVA_GGML_VULKAN%"=="1" (
+  cmake -S "%R%\src\ggml" -B "%R%\src\ggml\build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CPU_REPACK=ON -DGGML_LLAMAFILE=ON -DGGML_VULKAN=ON "-DCMAKE_PREFIX_PATH=%VULKAN_SDK:\=/%" -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=%R:\=/%/ggml-install" > "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
+) else (
+  cmake -S "%R%\src\ggml" -B "%R%\src\ggml\build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_CPU_REPACK=ON -DGGML_LLAMAFILE=ON -DGGML_VULKAN=OFF -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=%R:\=/%/ggml-install" > "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
+)
 cmake --build "%R%\src\ggml\build" -j 8 >> "%R%\ggml.log" 2>&1 || (type "%R%\ggml.log" & exit /b 1)
 cmake --install "%R%\src\ggml\build" >> "%R%\ggml.log" 2>&1 || exit /b 1
+> "%R%\ggml-install\.nova-ggml-vulkan" echo %NOVA_GGML_VULKAN%
 endlocal
+exit /b 0
+
+:find_vulkan
+if not defined VULKAN_SDK (
+  for /d %%d in ("C:\VulkanSDK\*") do set "VULKAN_SDK=%%~fd"
+)
+if not defined VULKAN_SDK (echo [setup] VULKAN_SDK not found for NOVA_GGML_VULKAN=1 & exit /b 1)
+if not exist "%VULKAN_SDK%\Bin\glslc.exe" (echo [setup] missing glslc.exe in %VULKAN_SDK% & exit /b 1)
+set "PATH=%VULKAN_SDK%\Bin;%PATH%"
 exit /b 0

@@ -465,6 +465,32 @@ inline void set_auto_fix_chars(DWORD chars) {
                 (chars == 3 || chars == 4 || chars == 6) ? chars : 2);
 }
 
+// 推理后端（默认 cpu，不碰 GPU 驱动）：cpu / vulkan / auto。
+// 环境变量 NOVA_BACKEND 可在单进程内覆盖注册表值。
+inline std::wstring inference_backend() {
+  const std::wstring v = reg_string(L"NovaBackend");
+  if (v == L"vulkan" || v == L"auto")
+    return v;
+  return L"cpu";
+}
+
+inline void set_inference_backend(const std::wstring& mode) {
+  const std::wstring v = (mode == L"vulkan" || mode == L"auto") ? mode : L"cpu";
+  set_reg_string(L"NovaBackend", v);
+}
+
+// Vulkan GPU 设备选择策略（默认 igpu 避免唤醒笔记本独显）：
+// igpu / igpu-only / dgpu / <设备序号> / <设备名子串>。
+// 环境变量 NOVA_GPU_DEVICE 可在单进程内覆盖注册表值。
+inline std::wstring gpu_device() {
+  const std::wstring v = reg_string(L"NovaGpuDevice");
+  return v.empty() ? L"igpu" : v;
+}
+
+inline void set_gpu_device(const std::wstring& dev) {
+  set_reg_string(L"NovaGpuDevice", dev.empty() ? L"igpu" : dev);
+}
+
 // 候选里的光标移动：每个动作从几组键里选一组，存在注册表字符串值
 // NovaKey<动作>， 设给 Rime 的是 kb_<动作>_<预设>（lua/nova_hotkeys.lua），lua
 // 认的预设全都设，选中的为真。 和 Mac 版 NovaOptions.hotkeyActions 对应：Mac 用
