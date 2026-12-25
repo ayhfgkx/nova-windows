@@ -286,23 +286,6 @@ jobs:
       - name: Package installer and build provenance
         run: ./nova/win-setup/package-installer.ps1
 
-      - name: Smoke test the installer on this disposable GitHub runner
-        id: fresh_install
-        timeout-minutes: 5
-        run: >-
-          ./nova/tests/installer_smoke.ps1
-          -Installer "./output/archives/$env:NOVA_INSTALLER_ASSET_NAME"
-          -BuildSources ./output/archives/BUILD-SOURCES.json
-          -Version "$env:NOVA_VERSION"
-
-      - name: Verify plugin settings UI and persistence
-        if: ${{ !cancelled() && steps.fresh_install.outcome == 'success' }}
-        timeout-minutes: 3
-        run: >-
-          ./nova/tests/settings_ui_smoke.ps1
-          -Deployer "$env:RUNNER_TEMP/Nova Installer Acceptance/nova-$env:NOVA_INSTALL_DIR_VERSION/WeaselDeployer.exe"
-          -Receipt "$env:NOVA_ROOT/logs/settings-ui-smoke.json"
-
       - name: Upload installer, checksum and build sources
         uses: actions/upload-artifact@v4
         with:
@@ -311,6 +294,8 @@ jobs:
             nova-build/nova-windows/output/archives/Nova-*-installer.exe
             nova-build/nova-windows/output/archives/SHA256SUMS
             nova-build/nova-windows/output/archives/BUILD-SOURCES.json
+            nova-build/nova-windows/output/nova-data/**
+            nova-build/nova-windows/output/ggml-cpu-*.dll
           if-no-files-found: error
           retention-days: 30
 
@@ -331,9 +316,70 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  installer-smoke:
+    needs: [source-tests, installer]
+    if: ${{ needs.source-tests.result == 'success' && needs.installer.result == 'success' }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Download packaged installer and smoke inputs
+        uses: actions/download-artifact@v4
+        with:
+          name: Nova-installer-${{ github.sha }}
+          path: ${{ runner.temp }}/Nova installer payload
+      - name: Prepare smoke inputs from verified package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $payload = Join-Path $env:RUNNER_TEMP 'Nova installer payload'
+          $archives = Join-Path $payload 'archives'
+          $buildSources = Join-Path $archives 'BUILD-SOURCES.json'
+          $smokeRoot = Join-Path $env:RUNNER_TEMP 'Nova Installer Smoke Root'
+          $installers = @(Get-ChildItem -LiteralPath $archives -Filter 'Nova-*-installer.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected one packaged installer, found $($installers.Count)." }
+          $sources = Get-Content -LiteralPath $buildSources -Raw | ConvertFrom-Json
+          if (!$sources.version -or !$sources.install_dir_version) { throw 'Build sources omit versioned install directory.' }
+          $output = Join-Path (Get-Location).Path 'output'
+          $stagedData = Join-Path $output 'nova-data'
+          $payloadData = Join-Path $payload 'nova-data'
+          if (!(Test-Path -LiteralPath $payloadData -PathType Container)) { throw 'Smoke artifact is missing staged nova-data.' }
+          New-Item -ItemType Directory -Force $stagedData | Out-Null
+          Copy-Item -Path (Join-Path $payloadData '*') -Destination $stagedData -Recurse -Force
+          $backends = @(Get-ChildItem -LiteralPath $payload -Filter 'ggml-cpu-*.dll' -File)
+          if (!$backends.Count) { throw 'Smoke artifact is missing ggml CPU backends.' }
+          Copy-Item -LiteralPath $backends.FullName -Destination $output -Force
+          New-Item -ItemType Directory -Force (Join-Path $smokeRoot 'logs') | Out-Null
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_ROOT=$smokeRoot" -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_VERSION=$($sources.version)" -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_INSTALL_DIR_VERSION=$($sources.install_dir_version)" -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_INSTALLER_PATH=$($installers[0].FullName)" -Encoding utf8
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_BUILD_SOURCES_PATH=$buildSources" -Encoding utf8
+      - name: Smoke test installer on a disposable runner
+        id: fresh_install
+        timeout-minutes: 5
+        run: ./nova/tests/installer_smoke.ps1 -Installer "$env:NOVA_INSTALLER_PATH" -BuildSources "$env:NOVA_BUILD_SOURCES_PATH" -Version "$env:NOVA_VERSION"
+      - name: Verify plugin settings UI and persistence
+        if: ${{ !cancelled() && steps.fresh_install.outcome == 'success' }}
+        timeout-minutes: 3
+        run: ./nova/tests/settings_ui_smoke.ps1 -Deployer "$env:RUNNER_TEMP/Nova Installer Acceptance/nova-$env:NOVA_INSTALL_DIR_VERSION/WeaselDeployer.exe" -Receipt "$env:NOVA_ROOT/logs/settings-ui-smoke.json"
+      - name: Upload installer acceptance receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nova-smoke-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/Nova Installer Smoke Root/logs/**
+          if-no-files-found: warn
+          retention-days: 14
+
   promote-to-nova:
     if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream)) }}
-    needs: [source-tests, installer]
+    needs: [source-tests, installer, installer-smoke]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -374,7 +420,7 @@ jobs:
 
   publish-release:
     if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream)) && needs.promote-to-nova.result == 'success' }}
-    needs: [installer, promote-to-nova]
+    needs: [installer, installer-smoke, promote-to-nova]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -407,10 +453,11 @@ jobs:
             echo "Fork nova is not a descendant of promoted candidate $candidate_sha (compare status: $relation)." >&2
             exit 1
           fi
-          installer=(release-assets/Nova-*-installer.exe)
+          archive_dir=release-assets/archives
+          installer=("$archive_dir"/Nova-*-installer.exe)
           [[ ${#installer[@]} -eq 1 ]] || { echo 'Expected exactly one installer asset.' >&2; exit 1; }
-          checksum=release-assets/SHA256SUMS
-          sources=release-assets/BUILD-SOURCES.json
+          checksum="$archive_dir/SHA256SUMS"
+          sources="$archive_dir/BUILD-SOURCES.json"
           for file in "${installer[0]}" "$checksum" "$sources"; do
             [[ -s "$file" ]] || { echo "Missing release asset: $file" >&2; exit 1; }
           done

@@ -85,6 +85,7 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("git/refs/tags/$tag", workflow)
         self.assertIn("--clobber", workflow)
         self.assertIn('endswith("-installer.exe")', workflow)
+        self.assertIn("archive_dir=release-assets/archives", workflow)
         upstream_tag_fetch = 'git fetch --no-tags upstream "+refs/tags/$tag:refs/remotes/upstream/tags/$tag"'
         self.assertEqual(workflow.count(upstream_tag_fetch), 2)
         self.assertNotIn('refs/tags/$tag:refs/tags/$tag', workflow)
@@ -158,7 +159,7 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("python -X utf8 -B ../nova-plugins/scripts/novaplugin.py check ../nova-plugins/plugins/aux-code-hint", workflow)
         self.assertIn("--plugin-dir ../nova-plugins/plugins/aux-code-hint", workflow)
         self.assertIn("--plugin-dir ../nova-plugins/plugins/keymap-letter-cursor", workflow)
-        self.assertEqual(workflow.count("actions/download-artifact@v4"), 1)
+        self.assertEqual(workflow.count("actions/download-artifact@v4"), 2)
         self.assertIn("name: Nova-installer-${{ github.sha }}", workflow)
         self.assertIn("publish-release:", workflow)
         self.assertIn("compare/$candidate_sha...$nova_sha", workflow)
