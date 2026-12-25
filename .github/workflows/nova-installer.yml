@@ -95,6 +95,10 @@ jobs:
           fi
           if [[ -z "$remote_sha" ]]; then
             git switch -c "$branch" HEAD
+            export GIT_AUTHOR_NAME='github-actions[bot]'
+            export GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
+            export GIT_COMMITTER_NAME='github-actions[bot]'
+            export GIT_COMMITTER_EMAIL='41898282+github-actions[bot]@users.noreply.github.com'
             if ! git merge --no-commit --no-ff "$release_sha"; then
               report="$RUNNER_TEMP/nova-sync-conflict.txt"
               {
@@ -108,7 +112,7 @@ jobs:
               echo "conflict_report=$report" >> "$GITHUB_OUTPUT"
               exit 1
             fi
-            env GIT_AUTHOR_NAME='github-actions[bot]' GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' GIT_COMMITTER_NAME='github-actions[bot]' GIT_COMMITTER_EMAIL='41898282+github-actions[bot]@users.noreply.github.com' git commit -m "sync: upstream release $tag"
+            git commit -m "sync: upstream release $tag"
             git push origin "HEAD:refs/heads/$branch"
           fi
           echo "candidate_ref=$branch" >> "$GITHUB_OUTPUT"
