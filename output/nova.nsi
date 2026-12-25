@@ -32,8 +32,8 @@ Unicode true
 !define LEGACY_KEY "Software\Rime\Weasel"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
-Name "Nova 星语 ${NOVA_VERSION}"
-OutFile "archives\Nova-${NOVA_VERSION}-installer.exe"
+Name "Nova 星语 ${NOVA_INSTALL_DIR_VERSION}"
+OutFile "archives\Nova-${NOVA_INSTALL_DIR_VERSION}-installer.exe"
 InstallDir "$PROGRAMFILES64\Nova"
 
 ; VIProductVersion 必须是四段（x.x.x.x）；package.sh 按 NOVA_VERSION 补齐后传进来
@@ -44,7 +44,8 @@ VIProductVersion "${NOVA_VI_VERSION}"
 VIAddVersionKey /LANG=2052 "CompanyName" "nova-ime"
 VIAddVersionKey /LANG=2052 "ProductName" "Nova 星语"
 VIAddVersionKey /LANG=2052 "FileDescription" "Nova 星语输入法安装程序"
-VIAddVersionKey /LANG=2052 "FileVersion" "${NOVA_VERSION}"
+VIAddVersionKey /LANG=2052 "FileVersion" "${NOVA_VI_VERSION}"
+VIAddVersionKey /LANG=2052 "ProductVersion" "${NOVA_INSTALL_DIR_VERSION}"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "© 2026 nova-ime · GPL-3.0 · 源自 RIME 小狼毫（式恕堂）"
 
 !define MUI_ICON ..\resource\weasel.ico
@@ -74,7 +75,7 @@ Var SkinCheckbox
 Var InstallSkin
 !endif
 
-!define MUI_WELCOMEPAGE_TITLE "安装 Nova 星语 ${NOVA_VERSION}"
+!define MUI_WELCOMEPAGE_TITLE "安装 Nova 星语 ${NOVA_INSTALL_DIR_VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "Nova 星语是整句输入法，用一个小型语言模型从整句上下文里挑字。$\r$\n$\r$\n安装需要约 300 MB 空间。Nova 星语和小狼毫互不影响，可以同时装。从旧版 Nova 升级时，学到的词和设置会自动带过来。"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "LICENSE.txt"
@@ -447,7 +448,7 @@ Section "Nova"
 
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayName" "Nova 星语输入法"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayIcon" '"$INSTDIR\NovaServer.exe"'
-  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayVersion" "${NOVA_VERSION}"
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayVersion" "${NOVA_INSTALL_DIR_VERSION}"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKLM "${REG_UNINST_KEY}" "Publisher" "nova-ime"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "URLInfoAbout" "https://github.com/nova-ime/nova-windows"

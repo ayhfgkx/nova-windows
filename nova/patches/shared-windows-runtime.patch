@@ -73,10 +73,31 @@ index 654cc34..c0036d9 100644
  
  function M.match(ctx, key, stamp, navigation)
 diff --git a/nova-schema/lua/nova_hooks.lua b/nova-schema/lua/nova_hooks.lua
-index 3c03340..f85c9cb 100644
+index 3c03340..3118cc9 100644
 --- a/nova-schema/lua/nova_hooks.lua
 +++ b/nova-schema/lua/nova_hooks.lua
-@@ -174,6 +174,8 @@ local READABLE_PROPS = {
+@@ -104,11 +104,16 @@ local function navigation_module() return require("nova_navigation") end
+ local function plugin_navigation(ctx)
+     local input = ctx.input or ""
+     if input:gsub("V", ""):find("[%u`]") then return nil end
+-    for line in (ctx:get_property("nova_tree") or ""):gmatch("[^\n]+") do
+-        if line:match("^[^a\t]*[xt]") then return nil end
+-    end
+     local state = navigation_module().snapshot(ctx)
+-    if state and not state.raw:gsub("V", ""):find("[%u`]") then return state end
++    if not state or state.raw:gsub("V", ""):find("[%u`]") then return nil end
++    -- x 是辅助码标记，不应关闭字母定位；只保留当前输入中 typo(t) tree 的限制。
++    -- snapshot 先剔除上一输入的 stale tree，不能让它的 flags 阻断新输入。
++    if (ctx:get_property("nova_tree_input") or "") == input then
++        for line in (ctx:get_property("nova_tree") or ""):gmatch("[^\n]+") do
++            if line:match("^[^a\t]*t") then return nil end
++        end
++    end
++    return state
+ end
+ local active_lookup_count = 0
+ local rng_seeded = false
+@@ -174,6 +179,8 @@ local READABLE_PROPS = {
      nova_idle_state = true,
      nova_idle_ms = true,
      nova_plugins_gen = true,
@@ -85,7 +106,7 @@ index 3c03340..f85c9cb 100644
  }
  
  local function unwrap_ctx(c)
-@@ -956,6 +958,94 @@ local function has_pending_syllable(c, lid, inp, has_blocks, covered_to)
+@@ -956,6 +963,94 @@ local function has_pending_syllable(c, lid, inp, has_blocks, covered_to)
      return false
  end
  
@@ -180,7 +201,7 @@ index 3c03340..f85c9cb 100644
  local function make_nova_api(plugin)
      local id, dir = plugin.id, plugin.dir
  
-@@ -1074,6 +1164,58 @@ local function make_nova_api(plugin)
+@@ -1074,6 +1169,58 @@ local function make_nova_api(plugin)
                  return do_lookup(zrm, limit)
              end)
          end,
@@ -239,7 +260,7 @@ index 3c03340..f85c9cb 100644
          layout = function(ctx)
              return run_trusted(function()
                  local c = unwrap_ctx(ctx)
-@@ -1541,6 +1683,12 @@ function M.sync(ctx)
+@@ -1541,6 +1688,12 @@ function M.sync(ctx)
      end
      capture.clear(ctx)
      loaded_stamp = stamp

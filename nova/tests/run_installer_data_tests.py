@@ -68,10 +68,30 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("/DNOVA_INSTALL_DIR_VERSION=$installDirVersion", package)
         self.assertIn("install_dir_version = $installDirVersion", package)
         self.assertIn('!define NOVA_ROOT "$INSTDIR\\nova-${NOVA_INSTALL_DIR_VERSION}"', nsi)
+        self.assertIn('Name "Nova 星语 ${NOVA_INSTALL_DIR_VERSION}"', nsi)
+        self.assertIn('OutFile "archives\\Nova-${NOVA_INSTALL_DIR_VERSION}-installer.exe"', nsi)
+        self.assertIn('MUI_WELCOMEPAGE_TITLE "安装 Nova 星语 ${NOVA_INSTALL_DIR_VERSION}"', nsi)
+        self.assertIn('\"DisplayVersion\" \"${NOVA_INSTALL_DIR_VERSION}\"', nsi)
+        self.assertIn('\"FileVersion\" \"${NOVA_VI_VERSION}\"', nsi)
+        self.assertIn('\"ProductVersion\" \"${NOVA_INSTALL_DIR_VERSION}\"', nsi)
+        self.assertNotIn('$defaultInstaller', package)
+        self.assertIn('NSIS did not produce the expected installer', package)
         self.assertIn("('nova-' + $sources.install_dir_version)", smoke)
         workflow = (repo / ".github/workflows/nova-installer.yml").read_text(encoding="utf-8")
         self.assertIn("nova-$env:NOVA_INSTALL_DIR_VERSION/WeaselDeployer.exe", workflow)
         self.assertNotIn("nova-$env:NOVA_VERSION/WeaselDeployer.exe", workflow)
+
+    def test_aux_filtered_tree_keeps_letter_jump_capture(self):
+        repo = SOURCE.parents[2]
+        shared_patch = (repo / "nova/patches/shared-windows-runtime.patch").read_text(encoding="utf-8")
+        engine_test = (repo / "nova/tests/letter_cursor_plugin_engine_test.cpp").read_text(encoding="utf-8")
+        self.assertIn("local state = navigation_module().snapshot(ctx)", shared_patch)
+        self.assertIn('if (ctx:get_property(\"nova_tree_input\") or \"\") == input then', shared_patch)
+        self.assertIn('if line:match(\"^[^a\\t]*t\") then return nil end', shared_patch)
+        self.assertIn("if (flag == 't') return false;", engine_test)
+        self.assertIn('compose(api, session, \"qkjmV\")', engine_test)
+        self.assertIn("qkjmV lost Ctrl+J capture before Escape", engine_test)
+        self.assertIn("first qkjm re-entry blocked by stale aux tree", engine_test)
 
     def test_aux_code_baseline_centers_latin_hint_in_row(self):
         repo = SOURCE.parents[2]

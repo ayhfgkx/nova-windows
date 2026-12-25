@@ -97,17 +97,14 @@ try {
         $installerName = "Nova-$releaseVersion-letter-cursor-installer.exe"
         $installDirVersion = "$releaseVersion-letter-cursor"
     }
+    $installer = Join-Path $archives $installerName
+    if (Test-Path -LiteralPath $installer) { throw "Installer output already exists: $installer" }
     Push-Location $output
     try {
         & $MakeNsis /V3 -INPUTCHARSET UTF8 "/DNOVA_VERSION=$Version" "/DNOVA_VI_VERSION=$ViVersion" "/DNOVA_INSTALL_DIR_VERSION=$installDirVersion" nova.nsi
         if ($LASTEXITCODE -ne 0) { throw 'Nova NSIS compilation failed' }
     } finally { Pop-Location }
-    $installer = Join-Path $archives $installerName
-    $defaultInstaller = Join-Path $archives "Nova-$Version-installer.exe"
-    if ($installer -cne $defaultInstaller) {
-        if (Test-Path -LiteralPath $installer) { throw "Release installer output already exists: $installer" }
-        Move-Item -LiteralPath $defaultInstaller -Destination $installer
-    }
+    if (!(Test-Path -LiteralPath $installer -PathType Leaf)) { throw "NSIS did not produce the expected installer: $installer" }
     if ($env:GITHUB_ENV) {
         Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_INSTALLER_ASSET_NAME=$installerName" -Encoding utf8
         Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_INSTALL_DIR_VERSION=$installDirVersion" -Encoding utf8

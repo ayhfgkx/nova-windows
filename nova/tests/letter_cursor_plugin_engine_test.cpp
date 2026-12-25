@@ -91,10 +91,20 @@ static bool capture_supported(RimeApi* api, RimeSessionId session) {
     const size_t tab = row.find('\t');
     for (char flag : row.substr(0, tab)) {
       if (flag == 'a') break;
-      if (flag == 'x' || flag == 't') return false;
+      if (flag == 't') return false;
     }
   }
   return true;
+}
+static bool tree_has_flag(RimeApi* api, RimeSessionId session, char wanted) {
+  for (const auto& row : split(property(api, session, "nova_tree"), '\n')) {
+    const size_t tab = row.find('\t');
+    for (char flag : row.substr(0, tab)) {
+      if (flag == 'a') break;
+      if (flag == wanted) return true;
+    }
+  }
+  return false;
 }
 static void reload(RimeApi* api, RimeSessionId session, const std::string& mode,
                    const std::string& modifier, bool enabled = true,
@@ -425,6 +435,50 @@ static void retranslation_and_aux_regression(RimeApi* api) {
   api->destroy_session(arrow);
   api->destroy_session(jumped);
 }
+static void qkjm_aux_capture_regression(RimeApi* api) {
+  const RimeSessionId session = api->create_session();
+  try {
+    require(session != 0 && !!api->select_schema(session, "nova"), "qkjmV aux session failed");
+    api->set_property(session, "nova_user_lua_dir", user_dir.generic_u8string().c_str());
+    layout(api, session, "flypy");
+    reload(api, session, "before", "ctrl", true, "matched", true);
+    std::string top = compose(api, session, "qkjmV");
+    require(tree_has_flag(api, session, 'x'), "qkjmV fixture did not enter the aux-filtered x tree");
+    require(capture_supported(api, session), "qkjmV aux tree suppressed letter-jump capture");
+    capture(api, session, "before", 4, 0, true);
+    require(property(api, session, "nova_key_capture").find(":4j:") != std::string::npos,
+            "qkjmV lost Ctrl+J capture before Escape");
+    require(!property(api, session, "nova_key_capture_hook").empty(), "qkjmV lost private hook capture before Escape");
+    const auto aux_nav = navigation(api, session);
+    size_t j_target = 0;
+    bool found_j = false;
+    for (const auto& segment : aux_nav.segments) {
+      if (aux_nav.raw.at(segment.first) == 'j') { j_target = segment.first; found_j = true; break; }
+    }
+    require(found_j, "qkjmV navigation snapshot has no j segment");
+    jump(api, session, 'j', 4, j_target, "before", top);
+    const std::string stale_aux_tree = property(api, session, "nova_tree");
+    api->clear_composition(session);
+    api->set_property(session, "nova_key_capture", "");
+    api->set_property(session, "nova_key_capture_hook", "");
+    api->set_property(session, "nova_tree", stale_aux_tree.c_str());
+    api->set_property(session, "nova_tree_input", "qkjmV");
+    for (unsigned char key : std::string("qkjm"))
+      require(!!api->process_key(session, key, 0), "first qkjm re-entry key rejected");
+    candidates(api, session);
+    require(navigation(api, session).raw == "qkjm", "first qkjm re-entry navigation snapshot missing");
+    require(capture_supported(api, session), "first qkjm re-entry blocked by stale aux tree");
+    capture(api, session, "before", 4, 0, true);
+    require(property(api, session, "nova_key_capture").find(":4j:") != std::string::npos,
+            "first qkjm re-entry lost Ctrl+J capture");
+    require(!property(api, session, "nova_key_capture_hook").empty(), "first qkjm re-entry lost private hook capture");
+    std::printf("PASS qkjmV keeps Ctrl+J capture before Escape and on first qkjm re-entry\n");
+  } catch (...) {
+    if (session) api->destroy_session(session);
+    throw;
+  }
+  api->destroy_session(session);
+}
 int main(int argc, char** argv) {
   HMODULE dll = nullptr;
   RimeApi* api = nullptr;
@@ -495,6 +549,8 @@ int main(int argc, char** argv) {
     }
     try { retranslation_and_aux_regression(api); }
     catch (const std::exception& error) { ++failures; std::fprintf(stderr, "FAIL caret/aux regression: %s\n", error.what()); }
+    try { qkjm_aux_capture_regression(api); }
+    catch (const std::exception& error) { ++failures; std::fprintf(stderr, "FAIL qkjmV aux capture regression: %s\n", error.what()); }
     std::printf("%d checks, %d failures (real installed DLL, isolated current Lua/plugin chain)\n", checks, failures);
     result = failures ? 1 : 0;
   } catch (const std::exception& error) {
