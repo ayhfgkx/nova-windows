@@ -45,6 +45,7 @@ enum : int {
   IDC_PHRASE_HOTKEY_CLEAR = 146,
   IDC_PHRASE_HOTKEY_RESET = 147,
   IDC_IMPORT_PHRASES = 148,
+  IDC_PHRASES_ALT = 149,
   IDC_AUX = 160,
   IDC_MANAGE = 161,
   IDC_OPTIONS_MANAGE = 162,
@@ -57,8 +58,13 @@ enum : int {
       175,  // 中英切换键下拉框，选项顺序同 nova_switch_key::kPresets
   IDC_STYLE_INFO = 176,  // 176、177：整句输入风格的「说明」按钮
   IDC_OPEN_GITHUB = 184,
-  IDC_INFERENCE_BACKEND = 185,
-  IDC_BACKEND_RESTART = 186,
+  IDC_VOICE_ENABLED = 185,
+  IDC_VOICE_HOTKEY = 186,
+  IDC_VOICE_LEARNED = 187,
+  IDC_VOICE_POLISH = 188,
+  IDC_VOICE_PLUGINS = 189,
+  IDC_INFERENCE_BACKEND = 210,
+  IDC_BACKEND_RESTART = 211,
   IDC_FUZZY = 190,  // 190…200，顺序同 nova::kFuzzyPairs
   IDC_LAYOUT = 2000,  // 2000 起，每个打法一个单选（个数跟着插件变）
   // 3000…3007：「模糊音」里自定义规则插件的开关（跟着插件变）
@@ -142,7 +148,7 @@ struct Window {
   // 现在显示着开关的插件，顺序同 algebra_boxes
   std::vector<std::string> algebra_ids;
   bool algebra_more = false;  // 超过 8 个：只列前 4 个，第二行是提示
-  HWND inline_candidate = NULL, caps_shift = NULL;
+  HWND inline_candidate = NULL, caps_shift = NULL, phrases_alt = NULL;
   HWND switch_key = NULL, switch_key_status = NULL;
   HWND input_style[2] = {};
   HWND auto_fix = NULL, auto_fix_label = NULL, auto_fix_note = NULL;
@@ -159,6 +165,8 @@ struct Window {
   HWND reload = NULL, reload_status = NULL;
   HWND export_status = NULL;
   HWND backend_combo = NULL, backend_restart = NULL, backend_status = NULL;
+  HWND voice_enabled = NULL, voice_hotkey = NULL;
+  HWND voice_learned = NULL, voice_polish = NULL, voice_status = NULL;
   HWND phrase_hotkey_btn = NULL;
   bool recording_phrase_hotkey = false;
 
@@ -215,6 +223,33 @@ void open_plugins_window() {
     ShellExecuteW(NULL, L"open", plugins_exe.c_str(), NULL, NULL,
                   SW_SHOWNORMAL);
   }
+}
+
+void launch_voice_helper() {
+  wchar_t exe[MAX_PATH] = {0};
+  if (GetModuleFileNameW(NULL, exe, MAX_PATH) > 0) {
+    const std::filesystem::path voice_exe =
+        std::filesystem::path(exe).parent_path() / L"NovaVoice.exe";
+    if (std::filesystem::exists(voice_exe)) {
+      ShellExecuteW(NULL, L"open", voice_exe.c_str(), NULL, NULL, SW_HIDE);
+    }
+  }
+}
+
+bool voice_models_installed() {
+  const auto user_pack = WeaselUserDataPath() / L"plugins" /
+                         L"nova-voice-pack" / L"model.int8.onnx";
+  if (std::filesystem::exists(user_pack))
+    return true;
+  wchar_t exe[MAX_PATH] = {0};
+  if (GetModuleFileNameW(NULL, exe, MAX_PATH) > 0) {
+    const auto shared_pack = std::filesystem::path(exe).parent_path() /
+                             L"data" / L"plugins" / L"nova-voice-pack" /
+                             L"model.int8.onnx";
+    if (std::filesystem::exists(shared_pack))
+      return true;
+  }
+  return false;
 }
 
 HWND create(const wchar_t* cls,
@@ -1384,6 +1419,10 @@ void sync_options() {
                   nova::inline_candidate() == 1 ? BST_CHECKED : BST_UNCHECKED);
   Button_SetCheck(g->caps_shift,
                   nova::caps_shift_to_chinese() ? BST_CHECKED : BST_UNCHECKED);
+  if (g->phrases_alt)
+    Button_SetCheck(g->phrases_alt, nova::phrases_mode() == L"alt"
+                                        ? BST_CHECKED
+                                        : BST_UNCHECKED);
   if (g->switch_key) {
     const size_t idx =
         nova_switch_key::preset_index(wtou8(nova::ascii_switch_key()));
@@ -1397,6 +1436,21 @@ void sync_options() {
   for (size_t i = 0; i < std::size(kAutoFixChoices); ++i)
     if (kAutoFixChoices[i].chars == chars)
       ComboBox_SetCurSel(g->auto_fix, (int)i);
+  if (g->voice_enabled) {
+    Button_SetCheck(g->voice_enabled,
+                    nova::voice_enabled() ? BST_CHECKED : BST_UNCHECKED);
+    ComboBox_SetCurSel(g->voice_hotkey,
+                       nova::voice_hotkey() == L"right_ctrl" ? 1 : 0);
+    Button_SetCheck(g->voice_learned,
+                    nova::voice_use_learned() ? BST_CHECKED : BST_UNCHECKED);
+    Button_SetCheck(g->voice_polish,
+                    nova::voice_polish() ? BST_CHECKED : BST_UNCHECKED);
+    SetWindowTextW(
+        g->voice_status,
+        voice_models_installed()
+            ? L"语音模型已就绪（按住触发键说话，松开上屏，Esc 取消）"
+            : L"未检测到语音模型包（nova-voice-pack），请在插件中心安装");
+  }
   // 自动改字范围只在「一边输一边选」下有用。
   const bool on = style == kInputStyles[0].id;
   EnableWindow(g->auto_fix, on);
@@ -1648,14 +1702,18 @@ void build() {
       top + 82, 120, 30, IDC_PHRASES);
   add(kAdvancedPage, L"BUTTON", L"导入短语文件…", BS_PUSHBUTTON | WS_TABSTOP,
       x + 128, top + 82, 132, 30, IDC_IMPORT_PHRASES);
+  g->phrases_alt = add(
+      kAdvancedPage, L"BUTTON",
+      L"自定义短语排在常用字后（不抢首位，挂树备选）",
+      BS_AUTOCHECKBOX | WS_TABSTOP, x, top + 118, wd, 24, IDC_PHRASES_ALT);
   add(kAdvancedPage, L"BUTTON", L"打开设置文件夹", BS_PUSHBUTTON | WS_TABSTOP,
-      x, top + 120, 140, 30, IDC_OPEN_DIR);
+      x, top + 148, 140, 30, IDC_OPEN_DIR);
   g->reload =
       add(kAdvancedPage, L"BUTTON", L"重新加载设置", BS_PUSHBUTTON | WS_TABSTOP,
-          x + 148, top + 120, 130, 30, IDC_RELOAD);
-  g->reload_status = label(kAdvancedPage, L"", x, top + 158, wd, 36);
+          x + 148, top + 148, 130, 30, IDC_RELOAD);
+  g->reload_status = label(kAdvancedPage, L"", x, top + 186, wd, 36);
 
-  divider(kAdvancedPage, x, top + 198, wd);
+  divider(kAdvancedPage, x, top + 226, wd);
   // 反馈问题：导出日志（NovaLogExport.cpp）。
   mute(
       label(kAdvancedPage,
@@ -1663,10 +1721,34 @@ void build() {
             L"各项设置）打成一个 zip 放到桌面，提 GitHub issue 时附上。"
             L"日志里出现的词、用户目录路径和机器名会被抹掉；用户词库和打过的字"
             L"不导出。发之前可以先解压看一遍。",
-            x, top + 210, wd, 64));
+            x, top + 238, wd, 64));
   add(kAdvancedPage, L"BUTTON", L"导出日志", BS_PUSHBUTTON | WS_TABSTOP, x,
-      top + 282, 160, 30, IDC_EXPORT_LOGS);
-  g->export_status = label(kAdvancedPage, L"", x, top + 324, wd, 60);
+      top + 310, 160, 30, IDC_EXPORT_LOGS);
+  g->export_status = label(kAdvancedPage, L"", x, top + 352, wd, 44);
+
+  divider(kAdvancedPage, x, top + 402, wd);
+  label(kAdvancedPage, L"离线语音输入（按住说话）", x, top + 414, wd, 20, true);
+  g->voice_enabled = add(
+      kAdvancedPage, L"BUTTON",
+      L"启用离线语音听写（独立进程运行，纯本地识别、不联网）",
+      BS_AUTOCHECKBOX | WS_TABSTOP, x, top + 440, wd, 24, IDC_VOICE_ENABLED);
+  label(kAdvancedPage, L"触发按键：", x, top + 472, 72, 20);
+  g->voice_hotkey = add(kAdvancedPage, WC_COMBOBOXW, L"",
+                        CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP,
+                        x + 76, top + 468, 148, 120, IDC_VOICE_HOTKEY);
+  ComboBox_AddString(g->voice_hotkey, L"右 Alt（默认）");
+  ComboBox_AddString(g->voice_hotkey, L"右 Ctrl");
+  add(kAdvancedPage, L"BUTTON", L"管理语音模型…", BS_PUSHBUTTON | WS_TABSTOP,
+      x + 236, top + 467, 124, 26, IDC_VOICE_PLUGINS);
+  g->voice_learned =
+      add(kAdvancedPage, L"BUTTON",
+          L"自动接入个人学词库（动态检索 3–8 个热词，提升专名识别）",
+          BS_AUTOCHECKBOX | WS_TABSTOP, x, top + 500, wd, 24,
+          IDC_VOICE_LEARNED);
+  g->voice_polish = add(kAdvancedPage, L"BUTTON", L"智能断句与口误整理",
+                        BS_AUTOCHECKBOX | WS_TABSTOP, x, top + 526, wd, 24,
+                        IDC_VOICE_POLISH);
+  g->voice_status = mute(label(kAdvancedPage, L"", x, top + 554, wd, 22));
 
   divider(kAdvancedPage, x, top + 392, wd);
   label(kAdvancedPage, L"推理后端（可选，默认 CPU）", x, top + 404, wd, 20,
@@ -1908,6 +1990,13 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           start_aux(g->aux_ids[sel]);
         return 0;
       }
+      if (id == IDC_VOICE_HOTKEY) {
+        if (HIWORD(wp) != CBN_SELCHANGE)
+          break;
+        const int sel = ComboBox_GetCurSel(g->voice_hotkey);
+        nova::set_voice_hotkey(sel == 1 ? L"right_ctrl" : L"right_alt");
+        return 0;
+      }
       if (HIWORD(wp) != BN_CLICKED)
         break;
       if (id >= IDC_LAYOUT && id < IDC_LAYOUT + (int)g->layout_ids.size()) {
@@ -1950,8 +2039,20 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowTextW(g->style_info[i],
                        g->style_open[i] ? L"收起 ▾" : L"说明 ▸");
         place_style();
-      } else if (id == IDC_MANAGE || id == IDC_OPTIONS_MANAGE) {
+      } else if (id == IDC_MANAGE || id == IDC_OPTIONS_MANAGE ||
+                 id == IDC_VOICE_PLUGINS) {
         open_plugins_window();
+      } else if (id == IDC_VOICE_ENABLED) {
+        const bool on = Button_GetCheck((HWND)lp) == BST_CHECKED;
+        nova::set_voice_enabled(on);
+        if (on)
+          launch_voice_helper();
+        notify_server();
+        sync_options();
+      } else if (id == IDC_VOICE_LEARNED) {
+        nova::set_voice_use_learned(Button_GetCheck((HWND)lp) == BST_CHECKED);
+      } else if (id == IDC_VOICE_POLISH) {
+        nova::set_voice_polish(Button_GetCheck((HWND)lp) == BST_CHECKED);
       } else if (id == IDC_PHRASE_HOTKEY) {
         g->recording_phrase_hotkey = !g->recording_phrase_hotkey;
         SetWindowTextW(
@@ -1986,6 +2087,10 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (phrases_dlg::import_phrases_from_file(hwnd, &status_msg)) {
           SetWindowTextW(g->reload_status, status_msg.c_str());
         }
+      } else if (id == IDC_PHRASES_ALT) {
+        nova::set_phrases_mode(
+            Button_GetCheck((HWND)lp) == BST_CHECKED ? L"alt" : L"top");
+        notify_server();
       } else if (id == IDC_OPEN_DIR) {
         ShellExecuteW(NULL, L"open", WeaselUserDataPath().c_str(), NULL, NULL,
                       SW_SHOWNORMAL);

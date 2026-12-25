@@ -438,6 +438,17 @@ inline void set_overview_mode(const std::wstring& mode) {
   set_reg_string(L"NovaOverviewMode", v);
 }
 
+// 自定义短语默认位置（对应 Mac 版 NovaOptions.phrasesMode），设给会话属性
+// nova_phrases_mode：top（默认置顶，适合快速输入）| alt（排在常用字后，挂树备选）。
+inline std::wstring phrases_mode() {
+  const std::wstring v = reg_string(L"NovaPhrasesMode");
+  return v == L"alt" ? v : L"top";
+}
+
+inline void set_phrases_mode(const std::wstring& mode) {
+  set_reg_string(L"NovaPhrasesMode", mode == L"alt" ? L"alt" : L"top");
+}
+
 // 整句输入风格（对应 Mac 版 NovaOptions.inputStyle），设给会话属性
 // nova_lm_input_style，nova_lm 每一键读： edit_as_you_go
 // 一边输一边选（默认，显示过的字不再被后文改掉，只标橙）；pick_at_end
@@ -702,6 +713,86 @@ inline std::wstring format_add_phrase_hotkey(const AddPhraseHotkey& hk) {
     }
   }
   return s;
+}
+
+// 离线语音输入（NovaVoice.exe，独立进程，宿主零音频/零推理/零联网）。
+inline bool voice_enabled() {
+  DWORD v = 0, len = sizeof(v);
+  if (RegGetValueW(HKEY_CURRENT_USER, WEASEL_REG_KEY, L"NovaVoiceEnabled",
+                   RRF_RT_REG_DWORD, NULL, &v, &len) == ERROR_SUCCESS)
+    return v != 0;
+  return false;
+}
+
+inline void set_voice_enabled(bool on) {
+  HKEY h = NULL;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, WEASEL_REG_KEY, 0, NULL, 0, KEY_WRITE,
+                      NULL, &h, NULL) == ERROR_SUCCESS) {
+    DWORD v = on ? 1 : 0;
+    RegSetValueExW(h, L"NovaVoiceEnabled", 0, REG_DWORD, (const BYTE*)&v,
+                   sizeof(v));
+    RegCloseKey(h);
+  }
+}
+
+inline std::wstring voice_hotkey() {
+  wchar_t buf[32] = {0};
+  DWORD len = sizeof(buf);
+  if (RegGetValueW(HKEY_CURRENT_USER, WEASEL_REG_KEY, L"NovaVoiceHotkey",
+                   RRF_RT_REG_SZ, NULL, buf, &len) == ERROR_SUCCESS &&
+      (wcscmp(buf, L"right_alt") == 0 || wcscmp(buf, L"right_ctrl") == 0))
+    return buf;
+  return L"right_alt";
+}
+
+inline void set_voice_hotkey(const wchar_t* key) {
+  if (!key || (wcscmp(key, L"right_alt") != 0 && wcscmp(key, L"right_ctrl") != 0))
+    return;
+  HKEY h = NULL;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, WEASEL_REG_KEY, 0, NULL, 0, KEY_WRITE,
+                      NULL, &h, NULL) == ERROR_SUCCESS) {
+    RegSetValueExW(h, L"NovaVoiceHotkey", 0, REG_SZ, (const BYTE*)key,
+                   (DWORD)((wcslen(key) + 1) * sizeof(wchar_t)));
+    RegCloseKey(h);
+  }
+}
+
+inline bool voice_use_learned() {
+  DWORD v = 0, len = sizeof(v);
+  if (RegGetValueW(HKEY_CURRENT_USER, WEASEL_REG_KEY, L"NovaVoiceUseLearned",
+                   RRF_RT_REG_DWORD, NULL, &v, &len) == ERROR_SUCCESS)
+    return v != 0;
+  return true;
+}
+
+inline void set_voice_use_learned(bool on) {
+  HKEY h = NULL;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, WEASEL_REG_KEY, 0, NULL, 0, KEY_WRITE,
+                      NULL, &h, NULL) == ERROR_SUCCESS) {
+    DWORD v = on ? 1 : 0;
+    RegSetValueExW(h, L"NovaVoiceUseLearned", 0, REG_DWORD, (const BYTE*)&v,
+                   sizeof(v));
+    RegCloseKey(h);
+  }
+}
+
+inline bool voice_polish() {
+  DWORD v = 0, len = sizeof(v);
+  if (RegGetValueW(HKEY_CURRENT_USER, WEASEL_REG_KEY, L"NovaVoicePolish",
+                   RRF_RT_REG_DWORD, NULL, &v, &len) == ERROR_SUCCESS)
+    return v != 0;
+  return true;
+}
+
+inline void set_voice_polish(bool on) {
+  HKEY h = NULL;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, WEASEL_REG_KEY, 0, NULL, 0, KEY_WRITE,
+                      NULL, &h, NULL) == ERROR_SUCCESS) {
+    DWORD v = on ? 1 : 0;
+    RegSetValueExW(h, L"NovaVoicePolish", 0, REG_DWORD, (const BYTE*)&v,
+                   sizeof(v));
+    RegCloseKey(h);
+  }
 }
 
 }  // namespace nova
