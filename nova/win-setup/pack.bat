@@ -63,6 +63,9 @@ if "%SIGN_ENABLED%"=="1" (
   for %%f in ("%OUT%\ggml-cpu-*.dll") do (
     call "%SIGN_BAT%" "%%~f" || goto fail
   )
+  for %%f in (NovaVoice.exe NovaVoiceEngine.exe) do (
+    if exist "%OUT%\%%f" call "%SIGN_BAT%" "%OUT%\%%f" || goto fail
+  )
 )
 
 echo [pack] == makensis %VERSION% (%VI_VERSION%)

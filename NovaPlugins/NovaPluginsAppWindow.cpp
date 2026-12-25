@@ -7,6 +7,7 @@
 #include <WeaselIPC.h>
 #include <WeaselUtility.h>
 #include <windowsx.h>
+#include <shlobj.h>
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
@@ -297,7 +298,7 @@ void sync_installed_fonts() {
 
   std::map<std::string, std::filesystem::path> desired;
   for (const auto& p : g->plugins) {
-    if (p.type != "font" || !p.usable() || !nova::plugin_enabled(w(p.id), p.builtin))
+    if (p.type != "font" || !p.usable() || !nova_store::is_enabled(p))
       continue;
     std::error_code ec;
     for (std::filesystem::directory_iterator it(p.dir, ec), end; !ec && it != end;
@@ -3014,10 +3015,6 @@ int RunApp(const std::wstring& initial_import_path,
   }
 
   build_controls();
-  if (initial_tab == "market") {
-    g->mode = ViewMode::kMarket;
-    update_mode_buttons();
-  }
   if (!initial_category.empty()) {
     for (size_t i = 0; i < std::size(kCategories); ++i) {
       if (initial_category == kCategories[i].type) {
@@ -3025,8 +3022,11 @@ int RunApp(const std::wstring& initial_import_path,
         break;
       }
     }
-    rebuild_list(false);
   }
+  if (initial_tab == "market")
+    switch_mode(ViewMode::kMarket);
+  else if (!initial_category.empty())
+    populate_list();
   ShowWindow(g->hwnd, SW_SHOW);
   SetForegroundWindow(g->hwnd);
 

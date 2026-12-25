@@ -664,6 +664,10 @@ bool parse_registry_json(const std::string& utf8,
       continue;
     seen_ids.insert(id);
 
+    // 与另一端一致：未发布的捕获接口只允许离线联调。
+    if (const auto* compat = item.get("compat"); compat &&
+        (!compat->is_object() || compat->get("capture_keys")))
+      continue;
     MarketEntry e;
     e.id = id;
     e.type = trim_all_ws(item.str("type"));

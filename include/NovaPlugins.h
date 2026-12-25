@@ -16,6 +16,7 @@
 //   clang++ -std=c++17 nova/tests/plugins/novaplugin_check.cpp -Iinclude
 // 字符串一律 UTF-8。
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -1008,9 +1009,13 @@ struct Check {
           errors.push_back(u8"capabilities 应为列表或逗号分隔字符串");
         } else {
           static const std::unordered_set<std::string> kCaps = {
-              "clear_composition", "override_empty_tree", "toggle_mode",
+              "clear_composition", "override_empty_tree", "navigation", "capture_keys", "toggle_mode",
               "transform_text"};
-          for (const auto& item : collect_items("capabilities")) {
+          const auto caps = collect_items("capabilities");
+          if (std::find(caps.begin(), caps.end(), "capture_keys") != caps.end() &&
+              std::find(caps.begin(), caps.end(), "navigation") == caps.end())
+            errors.push_back(u8"capture_keys 必须同时声明 navigation");
+          for (const auto& item : caps) {
             if (!kCaps.count(item))
               errors.push_back(u8"capabilities 含有未知能力：" + item);
           }
