@@ -202,7 +202,7 @@ static void focused_tree(RimeApi* api, RimeSessionId session, bool before) {
   require(found || target_is_text, "target block did not receive focus");
 }
 static void jump(RimeApi* api, RimeSessionId session, char letter, unsigned modifier,
-                 size_t raw_target, const std::string& mode, std::string& top) {
+                 size_t raw_target, const std::string& mode, std::string& top, bool hook = false) {
   const std::string code = input(api, session), raw = property(api, session, "nova_qp_raw"),
       map = property(api, session, "nova_qp_map"), pins = property(api, session, "nova_pins");
   const std::string expected_top = top;
@@ -228,7 +228,7 @@ static void jump(RimeApi* api, RimeSessionId session, char letter, unsigned modi
     require(property(api, session, "nova_qp_caret") == std::to_string(raw_target) + ":" + cursor, "QP raw caret differs");
   focused_tree(api, session, mode == "before");
   require(commit(api, session).empty(), "navigation committed text");
-  capture(api, session, mode, modifier);
+  capture(api, session, mode, modifier, 0, hook);
 }
 static void pass_key(RimeApi* api, RimeSessionId session, char letter, unsigned modifier,
                      const std::string& processor_result) {
@@ -456,7 +456,7 @@ static void qkjm_aux_capture_regression(RimeApi* api) {
       if (aux_nav.raw.at(segment.first) == 'j') { j_target = segment.first; found_j = true; break; }
     }
     require(found_j, "qkjmV navigation snapshot has no j segment");
-    jump(api, session, 'j', 4, j_target, "before", top);
+    jump(api, session, 'j', 4, j_target, "before", top, true);
     const std::string stale_aux_tree = property(api, session, "nova_tree");
     api->clear_composition(session);
     api->set_property(session, "nova_key_capture", "");
