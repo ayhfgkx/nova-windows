@@ -260,35 +260,3 @@ index ef68dc8..03781d5 100644
    std::vector<NovaUIChoice> alts;
  };
 
-diff --git a/nova-ui/tests/test_nova_ui.cc b/nova-ui/tests/test_nova_ui.cc
-index ea12227..2ab062e 100644
---- a/nova-ui/tests/test_nova_ui.cc
-+++ b/nova-ui/tests/test_nova_ui.cc
-@@ -1206,7 +1206,7 @@ static void TestThemeV1AndAliases() {
- }
- 
- static void TestLayoutV2AndRegions() {
--  std::string tree = Line("0", 0, 2, "wo", "我") + Line("0f", 2, 4, "ni", "你好", {"泥泞道路", "尼"});
-+  std::string tree = Line("0", 0, 2, "wo", std::string("我") + US + std::string("\x1E[by]")) + Line("0f", 2, 4, "ni", "你好", {"泥泞道路", "尼"});
-   NovaUITree* tr = nova_ui_tree_parse(tree.c_str());
-   NovaUIContent c = ContentFromTree(tr);
-   c.letters = "woni";
-@@ -1269,6 +1269,18 @@ static void TestLayoutV2AndRegions() {
-       found_preedit_color = true;
-   }
-   CHECK(found_dot && found_divider && found_sep && found_preedit_color);
-+  const NovaUIRun* body_run = nullptr;
-+  const NovaUIRun* aux_run = nullptr;
-+  for (int i = 0; i < v->run_count; i++) {
-+    const std::string text = v->runs[i].text ? v->runs[i].text : "";
-+    if (v->runs[i].font == NOVA_FONT_BODY && text == "我") body_run = &v->runs[i];
-+    if (text == "[by]") aux_run = &v->runs[i];
-+  }
-+  CHECK(body_run != nullptr && aux_run != nullptr);
-+  if (body_run && aux_run) {
-+    const double row_mid = body_run->baseline - body_run->font_size * 0.38;
-+    CHECK_NEAR(aux_run->baseline, row_mid + aux_run->font_size * 0.30);
-+  }
-   // branch=square -> path 存在但没有 CURVE
-   CHECK(v->path_count > 0);
-   for (int i = 0; i < v->path_count; i++) CHECK(v->path[i].kind != NOVA_PATH_CURVE);

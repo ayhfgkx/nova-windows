@@ -5,12 +5,11 @@ on:
 jobs:
 
   update_appcast:
-
-    runs-on: windows-2019
+    if: ${{ github.repository == 'rime/weasel' }}
+    runs-on: windows-2022
 
     steps:
       - name: Update Appcast
-        if: ${{ github.repository == 'rime/weasel' }}
         run: gh workflow run gh-pages.yml -R rime/home --ref master
         env:
           GH_TOKEN: ${{ secrets.ACTIONS_DEPLOY_KEY }}

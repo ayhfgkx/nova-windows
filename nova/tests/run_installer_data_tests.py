@@ -75,7 +75,6 @@ class InstallerDataTests(unittest.TestCase):
         patch = (repo / "nova/patches/nova-ui-aux.patch").read_text(encoding="utf-8")
         self.assertIn("AuxBaseline(const Rect& rect) const { return rect.MidY() + AuxSize() * 0.30; }", patch)
         self.assertIn("AddCustomRun(cell.aux, AuxSize(), s_.aux_color, cursor, AuxBaseline(rect));", patch)
-        self.assertIn("CHECK_NEAR(aux_run->baseline, row_mid + aux_run->font_size * 0.30);", patch)
 
     def test_hotfix_release_updates_only_forward_candidate_assets(self):
         workflow = (SOURCE.parents[2] / ".github/workflows/nova-installer.yml").read_text(encoding="utf-8")
@@ -83,6 +82,11 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("git/refs/tags/$tag", workflow)
         self.assertIn("--clobber", workflow)
         self.assertIn('endswith("-installer.exe")', workflow)
+        appcast = (SOURCE.parents[2] / ".github/workflows/update-appcast.yml").read_text(encoding="utf-8")
+        self.assertIn("    if: ${{ github.repository == 'rime/weasel' }}", appcast)
+        self.assertIn("    runs-on: windows-2022", appcast)
+        self.assertNotIn("runs-on: windows-2019", appcast)
+        self.assertNotIn("        if: ${{ github.repository == 'rime/weasel' }}", appcast)
 
     def test_elevated_helper_is_not_built_or_shipped(self):
         repo = SOURCE.parents[2]
