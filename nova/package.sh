@@ -152,6 +152,10 @@ for f in zrm/keys.tsv flypy/keys.tsv mspy/keys.tsv sogou/keys.tsv aux-zrm/codes.
   [ -s "$D/plugins/$f" ] || { echo "缺少内置插件 plugins/$f（nova-macos 要先用 scripts/build-nova.sh 编出带插件的 app）"; exit 1; }
 done
 grep -q 'nova_layout' "$D/lua/nova_quanpin.lua" || { echo "nova-macos 的 lua 还不认插件（nova_layout），和这个版本的 Windows 前端对不上"; exit 1; }
+# Lua 必须和 nova-macos 源码一致：beta.12 曾把旧版 Lua 打进包里，发布说明写的功能都没带上。
+if ! diff -rq -x .DS_Store "$MACOS/nova-schema/lua" "$D/lua"; then
+  echo "SharedSupport 里的 Lua 和 $MACOS/nova-schema/lua 不一致，停止打包；先在 nova-macos 跑 scripts/build-nova.sh"; exit 1
+fi
 # SharedSupport 里的方案比 nova-macos 源码旧时提醒一下（打出来的包用的是 SharedSupport 里的）。
 cmp -s "$D/nova.schema.yaml" "$MACOS/nova-schema/nova.schema.yaml" ||
   echo "注意：SharedSupport 的 nova.schema.yaml 和 nova-macos/nova-schema 里的不一样，nova-macos 可能要重新 build-nova.sh"

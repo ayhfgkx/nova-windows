@@ -1722,7 +1722,8 @@ void build() {
             x, top + 238, wd, 64));
   add(kAdvancedPage, L"BUTTON", L"导出日志", BS_PUSHBUTTON | WS_TABSTOP, x,
       top + 310, 160, 30, IDC_EXPORT_LOGS);
-  g->export_status = label(kAdvancedPage, L"", x + 172, top + 306, wd - 172, 40);
+  g->export_status =
+      label(kAdvancedPage, L"", x + 172, top + 306, wd - 172, 40);
 
   divider(kAdvancedPage, x, top + 352, wd);
   label(kAdvancedPage, L"离线语音输入（按住说话）", x, top + 364, wd, 20, true);
