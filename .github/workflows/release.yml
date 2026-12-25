@@ -5,6 +5,7 @@ on:
     tags:
       - 'v*'
       - '!v1.0.6.3-beta.8' # Native packages already verified; publish manually.
+      - '!v1.0.6.3-beta.13' # Native packages already verified; publish manually.
   workflow_dispatch:
     inputs:
       version:
