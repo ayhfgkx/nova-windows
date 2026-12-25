@@ -414,6 +414,15 @@ jobs:
           for file in "${installer[0]}" "$checksum" "$sources"; do
             [[ -s "$file" ]] || { echo "Missing release asset: $file" >&2; exit 1; }
           done
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          Fork installer for upstream tag $tag.
+
+          Built from fork commit $candidate_sha. The installer includes the letter-cursor and aux-code-hint hook plugins (manifest v99.0.1) in shared Nova data; plugin sources are pinned at $PLUGINS_SHA.
+
+          SHA256SUMS and BUILD-SOURCES.json are attached for verification.
+          EOF
+          existing_release_id="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId --jq '.databaseId' 2>/dev/null || true)"
           tag_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)"
           if [[ -z "$tag_ref" ]]; then
             tag_commit="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$candidate_sha" --jq '.object.sha')"
@@ -426,28 +435,37 @@ jobs:
             fi
           fi
           if [[ "$tag_commit" != "$candidate_sha" ]]; then
+            if [[ -z "$existing_release_id" ]]; then
+              echo "Fork tag $tag points to $tag_commit, not tested candidate $candidate_sha, and has no Release to update." >&2
+              exit 1
+            fi
+            relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$tag_commit...$candidate_sha" --jq '.status')"
+            if [[ "$relation" != 'ahead' ]]; then
+              echo "Existing fork tag $tag is not an ancestor of candidate $candidate_sha (compare status: $relation)." >&2
+              exit 1
+            fi
+            tag_ref="$(gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f "sha=$candidate_sha" -F force=true --jq '.object.sha')"
+            if [[ "$tag_ref" != "$candidate_sha" ]]; then
+              echo "Fork tag $tag did not retarget to the tested candidate $candidate_sha." >&2
+              exit 1
+            fi
+            tag_commit="$tag_ref"
+          fi
+          if [[ "$tag_commit" != "$candidate_sha" ]]; then
             echo "Fork tag $tag points to $tag_commit, not the tested candidate $candidate_sha." >&2
             exit 1
           fi
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            existing="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
-            missing=()
-            for file in "${installer[0]}" "$checksum" "$sources"; do
-              name="$(basename "$file")"
-              if ! grep -Fxq "$name" <<< "$existing"; then missing+=("$file"); fi
-            done
-            if ((${#missing[@]})); then gh release upload "$tag" "${missing[@]}" --repo "$GITHUB_REPOSITORY"; fi
-            echo "Release $tag already targets $candidate_sha; missing assets uploaded if needed."
+          if [[ -n "$existing_release_id" ]]; then
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" --title "Nova $tag (fork installer)" --notes-file "$notes" --prerelease
+            gh release upload "$tag" "${installer[0]}" "$checksum" "$sources" --repo "$GITHUB_REPOSITORY" --clobber
+            installer_count="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name | select(endswith("-installer.exe"))] | length')"
+            if [[ "$installer_count" != 1 ]]; then
+              echo "Expected one installer after update, found $installer_count." >&2
+              exit 1
+            fi
+            echo "Release $tag updated from promoted candidate $candidate_sha using the already-built installer."
             exit 0
           fi
-          notes="$RUNNER_TEMP/release-notes.md"
-          cat > "$notes" <<EOF
-          Fork installer for upstream tag $tag.
-
-          Built from fork commit $candidate_sha. The installer includes the letter-cursor and aux-code-hint hook plugins in shared Nova data; plugin sources are pinned at $PLUGINS_SHA.
-
-          SHA256SUMS and BUILD-SOURCES.json are attached for verification.
-          EOF
           prerelease=()
           if [[ "$tag" == *-* ]]; then prerelease+=(--prerelease); fi
           gh release create "$tag" "${installer[0]}" "$checksum" "$sources" \

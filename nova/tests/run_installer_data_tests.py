@@ -57,6 +57,33 @@ class InstallerDataTests(unittest.TestCase):
         for script in ("pack.bat", "package-installer.ps1"):
             text = (SOURCE.parent / script).read_text(encoding="utf-8")
             self.assertIn("-INPUTCHARSET UTF8", text, script)
+
+    def test_upstream_install_directory_tracks_tag_and_keeps_file_version(self):
+        repo = SOURCE.parents[2]
+        package = (SOURCE.parent / "package-installer.ps1").read_text(encoding="utf-8")
+        smoke = (repo / "nova/tests/installer_smoke.ps1").read_text(encoding="utf-8")
+        nsi = (repo / "output/nova.nsi").read_text(encoding="utf-8-sig")
+        self.assertIn("$installDirVersion = $Version", package)
+        self.assertIn("$installDirVersion = \"$releaseVersion-letter-cursor\"", package)
+        self.assertIn("/DNOVA_INSTALL_DIR_VERSION=$installDirVersion", package)
+        self.assertIn("install_dir_version = $installDirVersion", package)
+        self.assertIn('!define NOVA_ROOT "$INSTDIR\\nova-${NOVA_INSTALL_DIR_VERSION}"', nsi)
+        self.assertIn("('nova-' + $sources.install_dir_version)", smoke)
+
+    def test_aux_code_baseline_centers_latin_hint_in_row(self):
+        repo = SOURCE.parents[2]
+        patch = (repo / "nova/patches/nova-ui-aux.patch").read_text(encoding="utf-8")
+        self.assertIn("AuxBaseline(const Rect& rect) const { return rect.MidY() + AuxSize() * 0.30; }", patch)
+        self.assertIn("AddCustomRun(cell.aux, AuxSize(), s_.aux_color, cursor, AuxBaseline(rect));", patch)
+        self.assertIn("CHECK_NEAR(aux_run->baseline, row_mid + aux_run->font_size * 0.30);", patch)
+
+    def test_hotfix_release_updates_only_forward_candidate_assets(self):
+        workflow = (SOURCE.parents[2] / ".github/workflows/nova-installer.yml").read_text(encoding="utf-8")
+        self.assertIn("compare/$tag_commit...$candidate_sha", workflow)
+        self.assertIn("git/refs/tags/$tag", workflow)
+        self.assertIn("--clobber", workflow)
+        self.assertIn('endswith("-installer.exe")', workflow)
+
     def test_elevated_helper_is_not_built_or_shipped(self):
         repo = SOURCE.parents[2]
         for path in ('nova/win-setup/build.bat', '.github/workflows/nova-installer.yml',

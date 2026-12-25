@@ -90,23 +90,28 @@ try {
     if (!(Test-Path -LiteralPath $MakeNsis -PathType Leaf)) { throw "NSIS compiler not found: $MakeNsis" }
     $archives = Join-Path $output 'archives'
     New-Item -ItemType Directory -Force $archives | Out-Null
-    Push-Location $output
-    try {
-        & $MakeNsis /V3 -INPUTCHARSET UTF8 "/DNOVA_VERSION=$Version" "/DNOVA_VI_VERSION=$ViVersion" nova.nsi
-        if ($LASTEXITCODE -ne 0) { throw 'Nova NSIS compilation failed' }
-    } finally { Pop-Location }
     $installerName = "Nova-$Version-installer.exe"
+    $installDirVersion = $Version
     if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith('sync/upstream/')) {
         $releaseVersion = $env:GITHUB_REF_NAME.Substring('sync/upstream/'.Length).TrimStart('v')
         $installerName = "Nova-$releaseVersion-letter-cursor-installer.exe"
+        $installDirVersion = "$releaseVersion-letter-cursor"
     }
+    Push-Location $output
+    try {
+        & $MakeNsis /V3 -INPUTCHARSET UTF8 "/DNOVA_VERSION=$Version" "/DNOVA_VI_VERSION=$ViVersion" "/DNOVA_INSTALL_DIR_VERSION=$installDirVersion" nova.nsi
+        if ($LASTEXITCODE -ne 0) { throw 'Nova NSIS compilation failed' }
+    } finally { Pop-Location }
     $installer = Join-Path $archives $installerName
     $defaultInstaller = Join-Path $archives "Nova-$Version-installer.exe"
     if ($installer -cne $defaultInstaller) {
         if (Test-Path -LiteralPath $installer) { throw "Release installer output already exists: $installer" }
         Move-Item -LiteralPath $defaultInstaller -Destination $installer
     }
-    if ($env:GITHUB_ENV) { Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_INSTALLER_ASSET_NAME=$installerName" -Encoding utf8 }
+    if ($env:GITHUB_ENV) {
+        Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_INSTALLER_ASSET_NAME=$installerName" -Encoding utf8
+        Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_INSTALL_DIR_VERSION=$installDirVersion" -Encoding utf8
+    }
     $info = (Get-Item -LiteralPath $installer).VersionInfo
     # Derive the expected four-part version from $ViVersion instead of hardcoding
     # it, so a version bump only has to change one place.
@@ -177,6 +182,7 @@ try {
     $sources = [ordered]@{
         product = 'Nova fork installer with letter-jump and aux-code-hint'
         version = $Version
+        install_dir_version = $installDirVersion
         windows_vi_version = $ViVersion
         repository = $env:GITHUB_REPOSITORY
         source_commit = $sourceCommit

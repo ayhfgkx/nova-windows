@@ -338,6 +338,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   // 钩子吞掉了修饰键边沿:TSF 层补注入整条快捷键时要知道。
   void _NovaNoteHookOwnedEdge();
   LetterJumpHookState _novaLetterJumpHookState;
+  bool _novaLetterJumpHookRetry = true;
   // Nova 补注入状态机：被吞掉的修饰键边沿、等待抬起的物理键、合成事件队列。
   nova::tsf::LetterJumpReinject _novaReinject;
   // 从低层钩子导入补注入状态机的边沿槽位；钩子关闭时保留 TSF 自己的边沿。

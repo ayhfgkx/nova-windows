@@ -366,13 +366,16 @@ void WeaselTSF::_RefreshLetterJumpKeyHook() {
   state.configured = _novaKeyCapture.tsfModifier();
   state.scope = _novaKeyCapture.scope;
   state.candidateMask = mask;
-  if (state == _novaLetterJumpHookState)
+  if (state == _novaLetterJumpHookState && !_novaLetterJumpHookRetry)
     return;
   if (!nova::keyhook::UpdateArmed(_novaLetterJumpWindow, state.armed,
                                   state.configured, state.scope,
-                                  state.candidateMask, state.enabled))
+                                  state.candidateMask, state.enabled)) {
+    _novaLetterJumpHookRetry = true;
     return;
+  }
   _novaLetterJumpHookState = state;
+  _novaLetterJumpHookRetry = false;
   // 预热钩子线程：等到第一次按下修饰键才建线程，会让首个组合键明显变慢。
   if (state.enabled)
     nova::keyhook::Start(_novaLetterJumpWindow);

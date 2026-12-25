@@ -81,6 +81,7 @@ struct ITfThreadMgr {
 };
 static BYTE keyboard[256]{}; static bool keyboardOk=true;
 static DWORD configuredOption=4, configuredScope=1; static bool disabled=false, keyboardOpen=true;
+static bool fakeHookArmed=false, failNextHookDisarm=false; static unsigned fakeHookUpdateCalls=0;
 
 static BOOL FakeGetKeyboardState(PBYTE out) { if(!keyboardOk)return FALSE; std::memcpy(out,keyboard,256); return TRUE; }
 static bool IsKeyboardDisabled() { return disabled; }
@@ -90,7 +91,11 @@ namespace nova { namespace keyhook {
   inline unsigned OwnedEdgeVk() { return 0; }
   inline bool OwnedEdgeExtended() { return false; }
   inline void OnModifierPressed(unsigned) {}
-  inline bool UpdateArmed(HWND, bool, unsigned, unsigned, unsigned, bool) { return true; }
+  inline bool UpdateArmed(HWND, bool armed, unsigned, unsigned, unsigned, bool) {
+    ++fakeHookUpdateCalls; fakeHookArmed=armed;
+    if(failNextHookDisarm&&!armed){failNextHookDisarm=false;return false;}
+    return true;
+  }
   inline bool Start(HWND) { return true; }
   inline void Stop() {}
   inline bool PostDiagnostic(HWND, UINT, WPARAM, LPARAM) { return false; }
@@ -155,6 +160,7 @@ class WeaselTSF {
       return armed==o.armed&&enabled==o.enabled&&configured==o.configured&&scope==o.scope&&candidateMask==o.candidateMask; }
   };
   LetterJumpHookState _novaLetterJumpHookState;
+  bool _novaLetterJumpHookRetry = true;
   HWND _novaLetterJumpWindow = HWND_MESSAGE;
   void _RefreshLetterJumpKeyHook();
   void _NovaNoteHookOwnedEdge(){}
@@ -176,7 +182,8 @@ static void setup(WeaselTSF& ime,ITfThreadMgr& tm,ITfKeystrokeMgr& km) {
   ime._pTextEditSinkContext=&ctx1;
   ime._novaLetterJumpAborted=FALSE; ime._status.composing=true;
   ime._status.ascii_mode=false; ime._isToOpenClose=false; disabled=false; keyboardOpen=true;
-  configuredOption=4; configuredScope=1; ime._novaKeyCapture={true,4,1,(1u<<26)-1,false};
+  configuredOption=4; configuredScope=1; fakeHookArmed=false;failNextHookDisarm=false;fakeHookUpdateCalls=0;
+  ime._novaKeyCapture={true,4,1,(1u<<26)-1,false};
   std::memset(keyboard,0,sizeof(keyboard)); keyboard[VK_CONTROL]=0x80;
 }
 static void publish(WeaselTSF& ime) {
@@ -187,6 +194,18 @@ int main(){
   { WeaselTSF i; ITfThreadMgr t; ITfKeystrokeMgr k; setup(i,t,k); check(i._InitPreservedKey(),"manager initialization"); i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;publish(i);i._RefreshLetterJumpPreservedKeys();
     unsigned n=0; for(int g=0;g<3;++g)for(int l=0;l<26;++l){check(i._novaLetterJumpOwned[g][l]==(g==0),"only selected group ownership");check(k.present[g][l]==(g==0),"only selected group registration");n+=k.present[g][l];}
     check(n==26&&k.preserveCalls==26,"exactly 26 selected keys");i._RefreshLetterJumpPreservedKeys();check(k.preserveCalls==26,"idempotent refresh"); }
+  // If disarm publishes off but its uninstall message fails, identical capture must retry arm.
+  { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k);
+    i._novaKeyCapture.hook=true;i._RefreshLetterJumpKeyHook();
+    check(fakeHookArmed&&i._novaLetterJumpHookState.armed&&!i._novaLetterJumpHookRetry,"hook starts armed");
+    failNextHookDisarm=true;i._novaLetterJumpContext=nullptr;i._novaLetterJumpAborted=TRUE;i._novaKeyCapture={};
+    i._RefreshLetterJumpKeyHook();
+    check(!fakeHookArmed&&i._novaLetterJumpHookRetry,"failed disarm marks desired state for retry");
+    const unsigned afterFailedDisarm=fakeHookUpdateCalls;
+    i._novaLetterJumpContext=&ctx1;i._novaLetterJumpAborted=FALSE;i._novaKeyCapture={true,4,1,(1u<<26)-1,true};
+    i._RefreshLetterJumpKeyHook();
+    check(fakeHookArmed&&fakeHookUpdateCalls==afterFailedDisarm+1&&!i._novaLetterJumpHookRetry,"identical re-entry retries and rearms hook");
+  }
   // Default scope owns only the live w/u/m initials, and reacts to set/scope changes.
   { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k); configuredScope=0;
     check(i._InitPreservedKey(),"dynamic-scope manager initialization");i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;publish(i);
@@ -428,6 +447,9 @@ def main():
         assert "_novaLetterJumpAltConsumed" not in code
         assert "_novaLetterJumpLetters" not in code and "_novaLetterJumpRaw" not in code
         assert "_RouteLetterJumpKey" in methods and "_RefreshLetterJumpPreservedKeys" in methods
+        assert "bool _novaLetterJumpHookRetry = true;" in code
+        compartment=(ROOT/"WeaselTSF/Compartment.cpp").read_text(encoding="utf-8-sig")
+        assert "  _RefreshLetterJumpKeyHook();\n  _RefreshLetterJumpPreservedKeys();" in compartment
         finish_leave=extract(COMPOSITION.read_text(encoding="utf-8-sig"),"_FinishLeave")
         assert finish_leave.index("_ResetLetterJumpContext();") < finish_leave.index("_cand->EndUI();")
         assert "class LetterJumpDispatch" in code

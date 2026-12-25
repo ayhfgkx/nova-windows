@@ -96,6 +96,12 @@ try {
     if (@(Get-Process -Name NovaServer -ErrorAction SilentlyContinue).Count -ne 0) { throw 'NovaServer is already running; runner is not fresh.' }
     $sources = Get-Content -LiteralPath $BuildSources -Raw | ConvertFrom-Json
     if ($sources.version -cne $Version) { throw 'Build manifest version differs from the selected smoke version.' }
+    $expectedInstallDirVersion = $Version
+    if ($env:GITHUB_REF_NAME -and $env:GITHUB_REF_NAME.StartsWith('sync/upstream/')) {
+        $releaseVersion = $env:GITHUB_REF_NAME.Substring('sync/upstream/'.Length).TrimStart('v')
+        $expectedInstallDirVersion = "$releaseVersion-letter-cursor"
+    }
+    if ($sources.install_dir_version -cne $expectedInstallDirVersion) { throw 'Build manifest install directory version differs from the upstream-tag policy.' }
     if ($sources.letter_cursor_plugin_bundled -cne $true -or $sources.aux_code_hint_plugin_bundled -cne $true) { throw 'Build provenance must declare both hook plugins bundled.' }
     if ($sources.plugin_source_commit -cne $env:NOVA_PLUGINS_COMMIT) { throw 'Bundled plugin source pin differs from the installer workflow.' }
     foreach ($id in @('keymap-letter-cursor', 'aux-code-hint')) {
@@ -103,7 +109,7 @@ try {
         $versionProperty = $sources.bundled_plugin_versions.PSObject.Properties[$id]
         if ($null -eq $versionProperty -or $versionProperty.Value -cne 'v99.0.1') { throw "Build provenance is missing v99.0.1 for bundled plugin: $id" }
     }
-    $installedRoot = Join-Path $installBase ('nova-' + $sources.version)
+    $installedRoot = Join-Path $installBase ('nova-' + $sources.install_dir_version)
     $receipt.installed_root = $installedRoot
     Assert-Hash $Installer $sources.installer.sha256
     $receipt['installer_sha256'] = Get-Digest $Installer

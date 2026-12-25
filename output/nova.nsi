@@ -20,8 +20,11 @@ Unicode true
 !ifndef NOVA_VERSION
 !define NOVA_VERSION 1.0.5.6
 !endif
+!ifndef NOVA_INSTALL_DIR_VERSION
+!define NOVA_INSTALL_DIR_VERSION "${NOVA_VERSION}"
+!endif
 
-!define NOVA_ROOT "$INSTDIR\nova-${NOVA_VERSION}"
+!define NOVA_ROOT "$INSTDIR\nova-${NOVA_INSTALL_DIR_VERSION}"
 !define REG_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Nova"
 ; Nova 自己的注册表键（见 include/WeaselConstants.h）。
 !define WEASEL_KEY "Software\Nova"
@@ -226,7 +229,7 @@ Function RemoveLegacyNova
   ${If} ${FileExists} "$OldRoot\WeaselSetup.exe"
     ExecWait '"$OldRoot\WeaselSetup.exe" /u'
   ${EndIf}
-  StrCpy $0 "$INSTDIR\nova-${NOVA_VERSION}"
+  StrCpy $0 "$INSTDIR\nova-${NOVA_INSTALL_DIR_VERSION}"
   ${If} $OldRoot != $0
     RMDir /r /REBOOTOK "$OldRoot"
   ${EndIf}
@@ -364,7 +367,7 @@ Function RemoveOld
     ; 同版本原地覆盖时旧名字的文件不会被冲掉，得删；/quit 是异步的，要等进程退出后再删。
     Delete /REBOOTOK "$OldRoot\WeaselServer.exe"
     ; 同一版本重装就原地覆盖：正在被程序加载的 weasel*.dll 删不掉。
-    StrCpy $0 "$INSTDIR\nova-${NOVA_VERSION}"
+    StrCpy $0 "$INSTDIR\nova-${NOVA_INSTALL_DIR_VERSION}"
     ${If} $OldRoot != $0
       RMDir /r /REBOOTOK "$OldRoot"
     ${EndIf}
