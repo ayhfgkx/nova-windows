@@ -300,7 +300,7 @@ jobs:
         timeout-minutes: 3
         run: >-
           ./nova/tests/settings_ui_smoke.ps1
-          -Deployer "$env:RUNNER_TEMP/Nova Installer Acceptance/nova-$env:NOVA_VERSION/WeaselDeployer.exe"
+          -Deployer "$env:RUNNER_TEMP/Nova Installer Acceptance/nova-$env:NOVA_INSTALL_DIR_VERSION/WeaselDeployer.exe"
           -Receipt "$env:NOVA_ROOT/logs/settings-ui-smoke.json"
 
       - name: Upload installer, checksum and build sources

@@ -69,6 +69,9 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("install_dir_version = $installDirVersion", package)
         self.assertIn('!define NOVA_ROOT "$INSTDIR\\nova-${NOVA_INSTALL_DIR_VERSION}"', nsi)
         self.assertIn("('nova-' + $sources.install_dir_version)", smoke)
+        workflow = (repo / ".github/workflows/nova-installer.yml").read_text(encoding="utf-8")
+        self.assertIn("nova-$env:NOVA_INSTALL_DIR_VERSION/WeaselDeployer.exe", workflow)
+        self.assertNotIn("nova-$env:NOVA_VERSION/WeaselDeployer.exe", workflow)
 
     def test_aux_code_baseline_centers_latin_hint_in_row(self):
         repo = SOURCE.parents[2]
