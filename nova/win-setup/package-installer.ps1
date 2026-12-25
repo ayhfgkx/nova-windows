@@ -101,6 +101,11 @@ try {
         $installerName = "Nova-$releaseVersion-letter-cursor-installer.exe"
     }
     $installer = Join-Path $archives $installerName
+    $defaultInstaller = Join-Path $archives "Nova-$Version-installer.exe"
+    if ($installer -cne $defaultInstaller) {
+        if (Test-Path -LiteralPath $installer) { throw "Release installer output already exists: $installer" }
+        Move-Item -LiteralPath $defaultInstaller -Destination $installer
+    }
     if ($env:GITHUB_ENV) { Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_INSTALLER_ASSET_NAME=$installerName" -Encoding utf8 }
     $info = (Get-Item -LiteralPath $installer).VersionInfo
     # Derive the expected four-part version from $ViVersion instead of hardcoding
