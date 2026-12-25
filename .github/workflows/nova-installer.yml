@@ -69,8 +69,8 @@ jobs:
           branch="sync/upstream/$tag"
           git check-ref-format "refs/heads/$branch"
           git remote add upstream https://github.com/nova-ime/nova-windows.git
-          git fetch --no-tags upstream "refs/tags/$tag:refs/tags/$tag"
-          release_sha="$(git rev-parse "refs/tags/$tag^{commit}")"
+          git fetch --no-tags upstream "+refs/tags/$tag:refs/remotes/upstream/tags/$tag"
+          release_sha="$(git rev-parse "refs/remotes/upstream/tags/$tag^{commit}")"
           echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
           if git merge-base --is-ancestor "$release_sha" HEAD; then
@@ -354,8 +354,8 @@ jobs:
           tag="${GITHUB_REF_NAME#sync/upstream/}"
           candidate_sha="$(git rev-parse HEAD)"
           git remote add upstream https://github.com/nova-ime/nova-windows.git
-          git fetch --no-tags upstream "refs/tags/$tag:refs/tags/$tag"
-          release_sha="$(git rev-parse "refs/tags/$tag^{commit}")"
+          git fetch --no-tags upstream "+refs/tags/$tag:refs/remotes/upstream/tags/$tag"
+          release_sha="$(git rev-parse "refs/remotes/upstream/tags/$tag^{commit}")"
           if ! git merge-base --is-ancestor "$release_sha" "$candidate_sha"; then
             echo "Candidate $GITHUB_REF_NAME lacks exact upstream release commit $release_sha." >&2
             exit 1

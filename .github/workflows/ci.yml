@@ -6,9 +6,6 @@ on:
       - nova
       - feat/input-mode-tip-from-nova
       - 'sync/upstream/**'
-    tags:
-      - '[0-9]+.*'
-      - 'v*'
   pull_request:
     branches-ignore:
       - nova

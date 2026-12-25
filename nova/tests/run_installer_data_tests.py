@@ -85,6 +85,11 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("git/refs/tags/$tag", workflow)
         self.assertIn("--clobber", workflow)
         self.assertIn('endswith("-installer.exe")', workflow)
+        upstream_tag_fetch = 'git fetch --no-tags upstream "+refs/tags/$tag:refs/remotes/upstream/tags/$tag"'
+        self.assertEqual(workflow.count(upstream_tag_fetch), 2)
+        self.assertNotIn('refs/tags/$tag:refs/tags/$tag', workflow)
+        ci = (SOURCE.parents[2] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertNotIn("\n    tags:\n", ci)
         appcast = (SOURCE.parents[2] / ".github/workflows/update-appcast.yml").read_text(encoding="utf-8")
         self.assertIn("    if: ${{ github.repository == 'rime/weasel' }}", appcast)
         self.assertIn("    runs-on: windows-2022", appcast)
