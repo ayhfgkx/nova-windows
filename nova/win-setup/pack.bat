@@ -85,6 +85,9 @@ if "%SIGN_ENABLED%"=="1" (
   if exist "%OUT%\backends\vulkan\ggml-vulkan.dll" (
     call "%SIGN_BAT%" "%OUT%\backends\vulkan\ggml-vulkan.dll" || goto fail
   )
+  for %%f in (NovaVoice.exe NovaVoiceEngine.exe) do (
+    if exist "%OUT%\%%f" call "%SIGN_BAT%" "%OUT%\%%f" || goto fail
+  )
 )
 
 echo [pack] == makensis %VERSION% (%VI_VERSION%)

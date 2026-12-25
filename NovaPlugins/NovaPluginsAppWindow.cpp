@@ -11,6 +11,7 @@
 #include <WeaselUtility.h>
 #include <shlobj.h>
 #include <windowsx.h>
+#include <shlobj.h>
 #include <cmath>
 #include <cstdio>
 #include <cwchar>

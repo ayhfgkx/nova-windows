@@ -284,6 +284,10 @@ FunctionEnd
 ; 结束所有正在运行的 Nova 进程（含插件中心 NovaPlugins.exe、设置/部署器、服务端），
 ; 避免覆盖安装或卸载时触发文件占用导致“无法写入”。
 Function StopNovaProcesses
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaVoiceEngine.exe'
+  Pop $0
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaVoice.exe'
+  Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaPlugins.exe'
   Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM WeaselDeployer.exe'
@@ -299,6 +303,10 @@ FunctionEnd
 
 ; 卸载区不能直接 Call 安装区函数，提供 un. 前缀版本。
 Function un.StopNovaProcesses
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaVoiceEngine.exe'
+  Pop $0
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaVoice.exe'
+  Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM NovaPlugins.exe'
   Pop $0
   nsExec::Exec '"$SYSDIR\taskkill.exe" /F /T /IM WeaselDeployer.exe'
@@ -328,6 +336,18 @@ FunctionEnd
 !macro SafeFile fname
   !insertmacro RetireFile "${fname}"
   File "${fname}"
+!macroend
+
+!macro SafeOptionalFile fname
+  ${If} ${FileExists} "$INSTDIR\${fname}"
+    Delete "$INSTDIR\${fname}"
+    ${If} ${FileExists} "$INSTDIR\${fname}"
+      System::Call 'kernel32::GetTickCount() i .r0'
+      Rename "$INSTDIR\${fname}" "$INSTDIR\${fname}.$0.old"
+      Delete /REBOOTOK "$INSTDIR\${fname}.$0.old"
+    ${EndIf}
+  ${EndIf}
+  File /nonfatal "${fname}"
 !macroend
 
 ; 停掉正在跑的 Nova，删掉上一个版本的程序目录。
@@ -411,6 +431,9 @@ Section "Nova"
     File "backends\vulkan\ggml-vulkan.dll"
     SetOutPath $INSTDIR
   !endif
+  !insertmacro SafeOptionalFile "NovaVoice.exe"
+  !insertmacro SafeOptionalFile "NovaVoiceEngine.exe"
+  !insertmacro SafeOptionalFile "onnxruntime.dll"
   Delete "$INSTDIR\WinSparkle.dll"  ; 1.0.2 起不再自动更新
 
   SetOutPath $INSTDIR\data

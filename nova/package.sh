@@ -90,7 +90,7 @@ wget_() { scp -O -q -F "$SSHCFG" "$W:$1" "$2" || { echo "下载失败：$1"; exi
 if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
   echo "== 拷源码到 Windows"
   files=$( { git diff --name-only "$UPSTREAM_BASE"; git ls-files --others --exclude-standard; } \
-    | grep -E '\.(cpp|h|hpp|rc|vcxproj|filters|ico|bat|cmd|sln|manifest|nsi|template|patch)$' | sort -u)
+    | grep -E '(\.(cpp|h|hpp|rc|vcxproj|filters|ico|bat|cmd|sln|manifest|nsi|template|patch)$|CMakeLists\.txt$)' | sort -u)
   existing=()
   while IFS= read -r f; do
     [ -f "$f" ] && existing+=("$f")
@@ -101,6 +101,10 @@ if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
   done
   wput "$MACOS"/nova-ui/include/*.h "$W:C:/nova/nova-macos/nova-ui/include/"
   wput "$MACOS"/nova-lm/nova_lm.cc "$MACOS"/nova-lm/tree_lm.h "$MACOS"/nova-lm/tree_lm_iface.h "$MACOS"/nova-lm/beam_policy.h "$MACOS"/nova-lm/build-win.cmake "$MACOS"/nova-lm/librime-nova.patch "$MACOS"/nova-lm/librime-lua-gc.patch "$MACOS"/nova-lm/mixed_tokenizer.h "$MACOS"/nova-lm/nova_context_helpers.h "$W:C:/nova/nova-macos/nova-lm/"
+  if [ -d "$MACOS/NovaVoiceApp/Engine" ]; then
+    wssh 'if not exist C:\nova\nova-macos\NovaVoiceApp\Engine mkdir C:\nova\nova-macos\NovaVoiceApp\Engine' >/dev/null
+    wput "$MACOS"/NovaVoiceApp/Engine/*.h "$MACOS"/NovaVoiceApp/Engine/*.cc "$W:C:/nova/nova-macos/NovaVoiceApp/Engine/"
+  fi
 
   echo "== 编译（rime.dll、x64、Win32）"
   sdk_env=""
@@ -128,6 +132,9 @@ if [ -z "${NOVA_SKIP_BUILD:-}" ]; then
   wget_ "C:/nova/nova-windows/output/ggml.dll" output/
   wget_ "C:/nova/nova-windows/output/ggml-base.dll" output/
   scp -O -q -F "$SSHCFG" "$W:C:/nova/nova-windows/output/ggml-cpu-*.dll" output/ || { echo "没取到 ggml-cpu-*.dll"; exit 1; }
+  for f in NovaVoice.exe NovaVoiceEngine.exe onnxruntime.dll; do
+    scp -O -q -F "$SSHCFG" "$W:C:/nova/nova-windows/output/$f" output/ 2>/dev/null || true
+  done
 fi
 cp LICENSE.txt output/LICENSE.txt
 
