@@ -92,6 +92,13 @@ call :weasel64 || goto fail
 echo [build] == weasel Win32
 call :weasel32 || goto fail
 
+if exist "%R%\deps\onnxruntime\include\onnxruntime_cxx_api.h" (
+  echo [build] == NovaVoice x64
+  call :novavoice || goto fail
+) else (
+  echo [build] == NovaVoice skipped ^(%R%\deps\onnxruntime not found^)
+)
+
 for %%f in (weasel.dll weaselx64.dll NovaServer.exe WeaselDeployer.exe NovaPlugins.exe NovaSkinRenderer.dll WeaselSetup.exe rime.dll ggml.dll ggml-base.dll) do (
   if not exist "%W%\output\%%f" (echo [build] missing output\%%f & goto fail)
 )
@@ -178,6 +185,20 @@ set "INCLUDE=%~dp0inc;%INCLUDE%"
 cd /d "%W%"
 msbuild WeaselTSF\WeaselTSF.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal > "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
 msbuild WeaselSetup\WeaselSetup.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=Win32 /p:SolutionDir=%W%\ /p:WindowsTargetPlatformVersion=%EFFECTIVE_SDKVER% /nologo /v:minimal >> "%R%\build-weasel32.log" 2>&1 || (findstr /i "error" "%R%\build-weasel32.log" & exit /b 1)
+endlocal
+exit /b 0
+
+:novavoice
+setlocal
+call "%VCVARS%" x64 >nul || exit /b 1
+set "PATH=%CMAKEBIN%;%NINJABIN%;%PATH%"
+if exist "%W%\NovaVoice\build" rmdir /s /q "%W%\NovaVoice\build"
+cmake -S "%W%\NovaVoice" -B "%W%\NovaVoice\build" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DNOVA_MACOS_DIR=%M:\=/%" "-DNOVA_GGML_DIR=%R:\=/%/ggml-install" "-DNOVA_ORT_DIR=%R:\=/%/deps/onnxruntime" > "%R%\build-novavoice.log" 2>&1 || (type "%R%\build-novavoice.log" & exit /b 1)
+cmake --build "%W%\NovaVoice\build" -j 8 >> "%R%\build-novavoice.log" 2>&1 || (type "%R%\build-novavoice.log" & exit /b 1)
+copy /y "%W%\NovaVoice\build\NovaVoice.exe" "%W%\output\" >nul || exit /b 1
+copy /y "%W%\NovaVoice\build\NovaVoiceEngine.exe" "%W%\output\" >nul || exit /b 1
+copy /y "%R%\deps\onnxruntime\lib\onnxruntime.dll" "%W%\output\" >nul || exit /b 1
+"%W%\output\NovaVoiceEngine.exe" --self-test >> "%R%\build-novavoice.log" 2>&1 || (type "%R%\build-novavoice.log" & exit /b 1)
 endlocal
 exit /b 0
 

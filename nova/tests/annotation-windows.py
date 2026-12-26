@@ -1,6 +1,7 @@
 """Compile Windows front ends and replay annotations using isolated copies, never install."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -15,6 +16,7 @@ parser.add_argument("--prepare-only", action="store_true")
 parser.add_argument("--packages", type=Path, help="verified offline preview directory")
 parser.add_argument("--use-build-output", action="store_true",
                     help="reuse package.sh binaries and verify staged Lua instead of rebuilding")
+parser.add_argument("--component", action="store_true", help="test the exact component-lookup market archive")
 args = parser.parse_args()
 if not re.fullmatch(r"[\w.]+@[\w.-]+", args.host):
     parser.error("expected user@host")
@@ -49,6 +51,8 @@ driver = driver.replace('"librime/src/rime_api.h"', '"rime_api.h"').replace(
     '#include "scripts/annotation-replay.inc"', '')
 if args.use_build_output:
     driver += '#include "scripts/issues-beta10.inc"\n'
+if args.component:
+    driver += '#include "scripts/component-lookup.inc"\n'
 driver += '  api->destroy_session(sid); api->finalize(); return failures ? 1 : 0;\n}\n'
 cmd = r"""@echo off
 setlocal
@@ -108,6 +112,10 @@ else:
     runtime = r"""copy /y nova-windows\output\*.dll . >nul || exit /b 1
 copy /y lua\*.lua shared\lua\ >nul || exit /b 1"""
 cmd = cmd.replace("STAGE_RUNTIME", runtime)
+if args.component:
+    cmd = cmd.replace("(aux-code-hint keymap-letter-cursor)", "(aux-code-hint keymap-letter-cursor component-lookup)")
+    cmd = cmd.replace(f"probe.exe {remote}/",
+                      f'set "NOVA_COMPONENT_DIR={remote}/component-lookup/"\nprobe.exe {remote}/')
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     packages = args.packages or root / "preview"
@@ -134,8 +142,17 @@ with tempfile.TemporaryDirectory() as tmp:
         add(win/"nova/tests/plugins/novaplugin_check.cpp", "check.cpp")
         for p in (mac/"nova-schema/lua").glob("*.lua"):
             add(p, "lua/"+p.name)
-        for pid in ("aux-code-hint", "keymap-letter-cursor"):
-            p = packages / (pid + ".novaplugin")
+        archives = [packages / (pid + ".novaplugin") for pid in ("aux-code-hint", "keymap-letter-cursor")]
+        if args.component:
+            add(mac/"scripts/component-lookup.inc", "scripts/component-lookup.inc")
+            archive = market / "dist/component-lookup.novaplugin"
+            entries = json.loads((market / "registry.json").read_text(encoding="utf-8"))["plugins"]
+            entry, = [e for e in entries if e["id"] == "component-lookup"]
+            if hashlib.sha256(archive.read_bytes()).hexdigest() != entry["sha256"]:
+                raise ValueError("component-lookup archive differs from registry")
+            archives.append(archive)
+        for p in archives:
+            pid = p.stem
             add(p, p.name)
             digest = root / (pid + ".sha256")
             digest.write_text(hashlib.sha256(p.read_bytes()).hexdigest(), encoding="ascii")

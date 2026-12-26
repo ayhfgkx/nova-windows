@@ -78,6 +78,11 @@ int WeaselServerApp::Run() {
   nova::gpu::ConfigureProcessBackend();
   m_handler->Initialize();
   LOG(INFO) << "Rime handler initialized";
+  if (nova::voice_enabled()) {
+    const auto voice_exe = install_dir() / L"NovaVoice.exe";
+    if (std::filesystem::exists(voice_exe))
+      execute(voice_exe, std::wstring());
+  }
   m_handler->OnUpdateUI([this]() { tray_icon.RequestRefresh(); });
   m_handler->OnTrayStateChanged(
       [this](const weasel::UIStyle& style, const weasel::Status& status) {
@@ -167,8 +172,13 @@ void WeaselServerApp::SetupMenuHandlers() {
       return true;
     });
   // 设置窗口改了注册表后发这个命令，让所有会话在下一次按键时重新读。
-  m_server.AddMenuHandler(ID_NOVA_OPTIONS_CHANGED, [this] {
+  m_server.AddMenuHandler(ID_NOVA_OPTIONS_CHANGED, [this, dir] {
     m_handler->NovaOptionsChanged();
+    if (nova::voice_enabled()) {
+      const auto voice_exe = dir / L"NovaVoice.exe";
+      if (std::filesystem::exists(voice_exe))
+        execute(voice_exe, std::wstring());
+    }
     return true;
   });
   m_server.AddMenuHandler(

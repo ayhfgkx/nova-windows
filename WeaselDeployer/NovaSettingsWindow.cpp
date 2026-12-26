@@ -57,14 +57,14 @@ enum : int {
   IDC_SWITCH_KEY =
       175,  // 中英切换键下拉框，选项顺序同 nova_switch_key::kPresets
   IDC_STYLE_INFO = 176,  // 176、177：整句输入风格的「说明」按钮
+  IDC_INFERENCE_BACKEND = 182,
+  IDC_BACKEND_RESTART = 183,
   IDC_OPEN_GITHUB = 184,
   IDC_VOICE_ENABLED = 185,
   IDC_VOICE_HOTKEY = 186,
   IDC_VOICE_LEARNED = 187,
   IDC_VOICE_POLISH = 188,
   IDC_VOICE_PLUGINS = 189,
-  IDC_INFERENCE_BACKEND = 210,
-  IDC_BACKEND_RESTART = 211,
   IDC_FUZZY = 190,  // 190…200，顺序同 nova::kFuzzyPairs
   IDC_LAYOUT = 2000,  // 2000 起，每个打法一个单选（个数跟着插件变）
   // 3000…3007：「模糊音」里自定义规则插件的开关（跟着插件变）
@@ -1724,44 +1724,45 @@ void build() {
             x, top + 238, wd, 64));
   add(kAdvancedPage, L"BUTTON", L"导出日志", BS_PUSHBUTTON | WS_TABSTOP, x,
       top + 310, 160, 30, IDC_EXPORT_LOGS);
-  g->export_status = label(kAdvancedPage, L"", x, top + 352, wd, 44);
+  g->export_status =
+      label(kAdvancedPage, L"", x + 172, top + 306, wd - 172, 40);
 
-  divider(kAdvancedPage, x, top + 402, wd);
-  label(kAdvancedPage, L"离线语音输入（按住说话）", x, top + 414, wd, 20, true);
+  divider(kAdvancedPage, x, top + 352, wd);
+  label(kAdvancedPage, L"离线语音输入（按住说话）", x, top + 364, wd, 20, true);
   g->voice_enabled = add(
       kAdvancedPage, L"BUTTON",
       L"启用离线语音听写（独立进程运行，纯本地识别、不联网）",
-      BS_AUTOCHECKBOX | WS_TABSTOP, x, top + 440, wd, 24, IDC_VOICE_ENABLED);
-  label(kAdvancedPage, L"触发按键：", x, top + 472, 72, 20);
+      BS_AUTOCHECKBOX | WS_TABSTOP, x, top + 390, wd, 24, IDC_VOICE_ENABLED);
+  label(kAdvancedPage, L"触发按键：", x, top + 422, 72, 20);
   g->voice_hotkey = add(kAdvancedPage, WC_COMBOBOXW, L"",
                         CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP,
-                        x + 76, top + 468, 148, 120, IDC_VOICE_HOTKEY);
+                        x + 76, top + 418, 148, 120, IDC_VOICE_HOTKEY);
   ComboBox_AddString(g->voice_hotkey, L"右 Alt（默认）");
   ComboBox_AddString(g->voice_hotkey, L"右 Ctrl");
   add(kAdvancedPage, L"BUTTON", L"管理语音模型…", BS_PUSHBUTTON | WS_TABSTOP,
-      x + 236, top + 467, 124, 26, IDC_VOICE_PLUGINS);
+      x + 236, top + 417, 124, 26, IDC_VOICE_PLUGINS);
   g->voice_learned =
       add(kAdvancedPage, L"BUTTON",
           L"自动接入个人学词库（动态检索 3–8 个热词，提升专名识别）",
-          BS_AUTOCHECKBOX | WS_TABSTOP, x, top + 500, wd, 24,
+          BS_AUTOCHECKBOX | WS_TABSTOP, x, top + 450, wd, 24,
           IDC_VOICE_LEARNED);
   g->voice_polish = add(kAdvancedPage, L"BUTTON", L"智能断句与口误整理",
-                        BS_AUTOCHECKBOX | WS_TABSTOP, x, top + 526, wd, 24,
+                        BS_AUTOCHECKBOX | WS_TABSTOP, x, top + 476, wd, 24,
                         IDC_VOICE_POLISH);
-  g->voice_status = mute(label(kAdvancedPage, L"", x, top + 554, wd, 22));
+  g->voice_status = mute(label(kAdvancedPage, L"", x, top + 504, wd, 22));
 
-  divider(kAdvancedPage, x, top + 392, wd);
-  label(kAdvancedPage, L"推理后端（可选，默认 CPU）", x, top + 404, wd, 20,
+  divider(kAdvancedPage, x, top + 534, wd);
+  label(kAdvancedPage, L"推理后端（可选，默认 CPU）", x, top + 546, wd, 20,
         true);
   g->backend_combo = add(kAdvancedPage, WC_COMBOBOXW, L"",
                          CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP | WS_GROUP,
-                         x, top + 430, 360, 200, IDC_INFERENCE_BACKEND);
+                         x, top + 572, 360, 200, IDC_INFERENCE_BACKEND);
   for (const auto& c : kBackendChoices)
     ComboBox_AddString(g->backend_combo, c.label);
   g->backend_restart = add(kAdvancedPage, L"BUTTON", L"重启服务使生效",
-                           BS_PUSHBUTTON | WS_TABSTOP, x + 370, top + 428, 130,
+                           BS_PUSHBUTTON | WS_TABSTOP, x + 370, top + 570, 130,
                            28, IDC_BACKEND_RESTART);
-  g->backend_status = mute(label(kAdvancedPage, L"", x, top + 464, wd, 64));
+  g->backend_status = mute(label(kAdvancedPage, L"", x, top + 606, wd, 64));
 
   // 关于
   label(kAboutPage, L"Nova 星语输入法", x, top, wd, 24, true);

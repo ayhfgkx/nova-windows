@@ -23,5 +23,13 @@ struct CompatibilityTest {
     let items = try JSONDecoder().decode(MarketRegistry.self, from: Data(fixture.utf8)).plugins
     precondition(items.filter { $0.supportsBuild("1.0.6.3-beta.5") }.map { $0.id } == ["legacy"])
     precondition(items.filter { $0.supportsBuild("1.0.6.3-beta.10") }.map { $0.id } == ["legacy","skin"])
+
+    let preview = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]))
+    let hooks = try JSONDecoder().decode(MarketRegistry.self, from: preview).plugins
+    let ids = ["aux-code-hint", "keymap-letter-cursor"]
+    precondition(hooks.filter { $0.supportsBuild("1.0.6.3", suffix: "beta.8") }.isEmpty)
+    for suffix in ["beta.10", ""] {
+      precondition(hooks.filter { $0.supportsBuild("1.0.6.3", suffix: suffix) }.map { $0.id }.sorted() == ids)
+    }
   }
 }
