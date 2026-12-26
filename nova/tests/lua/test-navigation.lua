@@ -82,10 +82,10 @@ for code = string.byte("A"), string.byte("Z") do
     eq(navigation.snapshot(aux).raw, raw, "uppercase auxiliary snapshot " .. string.char(code))
     eq(pieces(aux), "qk" .. string.char(code) .. "|jm", "uppercase auxiliary segmentation " .. string.char(code))
 end
-local backtick = session("qk`jm")
+local backtick = session("qk`xyjm")
 set_tree(backtick, { block(backtick, "0", 0, #backtick.input) })
-eq(navigation.snapshot(backtick).raw, "qk`jm", "backtick auxiliary snapshot")
-eq(pieces(backtick), "qk`|jm", "backtick auxiliary segmentation")
+eq(navigation.snapshot(backtick).raw, "qk`xyjm", "backtick auxiliary snapshot")
+eq(pieces(backtick), "qk`xy|jm", "backtick auxiliary segmentation")
 local typo = session("qkjm")
 set_tree(typo, { block(typo, "0t", 0, #typo.input) })
 eq(navigation.snapshot(typo).raw, "qkjm", "typo tree snapshot remains active")
