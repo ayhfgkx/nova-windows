@@ -8,7 +8,7 @@ on:
     branches:
       - nova
   schedule:
-    - cron: '17 */6 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       sync_upstream:
@@ -125,10 +125,22 @@ jobs:
         run: |
           set -euo pipefail
           candidate_sha="$(git ls-remote origin "refs/heads/$CANDIDATE_REF" | awk 'NR == 1 { print $1 }')"
-          runs="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nova-installer.yml --branch "$CANDIDATE_REF" --limit 100 --json headSha,status,conclusion | jq --arg sha "$candidate_sha" '[.[] | select(.headSha == $sha) | select(.status == "queued" or .status == "in_progress" or (.status == "completed" and .conclusion == "success"))] | length')"
-          if [[ "$runs" == 0 ]]; then
+          latest_run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow nova-installer.yml --branch "$CANDIDATE_REF" --limit 100 --json databaseId,headSha,status,conclusion,createdAt | jq -c --arg sha "$candidate_sha" '[.[] | select(.headSha == $sha)] | sort_by(.createdAt) | last // empty')"
+          if [[ -z "$latest_run" ]]; then
             gh workflow run nova-installer.yml --repo "$GITHUB_REPOSITORY" --ref "$CANDIDATE_REF" -f sync_upstream=false
+            exit 0
           fi
+          run_id="$(jq -r '.databaseId' <<< "$latest_run")"
+          status="$(jq -r '.status' <<< "$latest_run")"
+          conclusion="$(jq -r '.conclusion // ""' <<< "$latest_run")"
+          if [[ "$status" == "queued" || "$status" == "in_progress" || ("$status" == "completed" && "$conclusion" == "success") ]]; then
+            exit 0
+          fi
+          if [[ "$status" == "completed" && "$conclusion" == "failure" ]]; then
+            gh run rerun "$run_id" --failed --repo "$GITHUB_REPOSITORY"
+            exit 0
+          fi
+          gh workflow run nova-installer.yml --repo "$GITHUB_REPOSITORY" --ref "$CANDIDATE_REF" -f sync_upstream=false
       - name: Upload merge conflict report
         if: ${{ always() && steps.sync.outputs.conflict_report != '' }}
         uses: actions/upload-artifact@v4
@@ -171,7 +183,7 @@ jobs:
       NOVA_VERSION: 1.0.6.4-letter-cursor
       NOVA_VI_VERSION: 1.0.6.4
       NOVA_APP_VERSION: 1.0.6.4
-      NOVA_MACOS_COMMIT: 4db9c8bb7bb32410750386d2eba2432471b1bcea
+      NOVA_MACOS_COMMIT: d808dbcbd71684c85a46ab9ffbe53f52abd691b1
     steps:
       - name: Keep build checkouts byte-stable
         working-directory: ${{ github.workspace }}
@@ -303,7 +315,7 @@ jobs:
       NOVA_VERSION: 1.0.6.4-letter-cursor
       NOVA_VI_VERSION: 1.0.6.4
       NOVA_APP_VERSION: 1.0.6.4
-      NOVA_MACOS_COMMIT: 4db9c8bb7bb32410750386d2eba2432471b1bcea
+      NOVA_MACOS_COMMIT: d808dbcbd71684c85a46ab9ffbe53f52abd691b1
     steps:
       - name: Keep package checkouts byte-stable
         working-directory: ${{ github.workspace }}

@@ -83,17 +83,6 @@ static Nav navigation(RimeApi* api, RimeSessionId session) {
 }
 static bool capture_supported(RimeApi* api, RimeSessionId session) {
   if (property(api, session, "nova_learn_off") == "1") return false;
-  for (char c : input(api, session))
-    if (c != 'V' && ((c >= 'A' && c <= 'Z') || c == '`')) return false;
-  for (char c : navigation(api, session).raw)
-    if (c != 'V' && ((c >= 'A' && c <= 'Z') || c == '`')) return false;
-  for (const auto& row : split(property(api, session, "nova_tree"), '\n')) {
-    const size_t tab = row.find('\t');
-    for (char flag : row.substr(0, tab)) {
-      if (flag == 'a') break;
-      if (flag == 't') return false;
-    }
-  }
   return true;
 }
 static bool tree_has_flag(RimeApi* api, RimeSessionId session, char wanted) {
@@ -449,6 +438,29 @@ static void qkjm_aux_capture_regression(RimeApi* api) {
     require(property(api, session, "nova_key_capture").find(":4j:") != std::string::npos,
             "qkjmV lost Ctrl+J capture before Escape");
     require(!property(api, session, "nova_key_capture_hook").empty(), "qkjmV lost private hook capture before Escape");
+    reload(api, session, "after", "ctrl", true, "matched", true);
+    for (char auxiliary = 'A'; auxiliary <= 'Z'; ++auxiliary) {
+      const std::string raw = std::string("qk") + auxiliary + "jm";
+      top = compose(api, session, raw);
+      capture(api, session, "after", 4, 0, true);
+      require(property(api, session, "nova_key_capture").find(":4j:") != std::string::npos,
+              raw + " lost Ctrl+J capture");
+      require(!property(api, session, "nova_key_capture_hook").empty(),
+              raw + " lost private hook capture");
+      const auto nav = navigation(api, session);
+      size_t target = 0;
+      bool found_j = false;
+      for (const auto& segment : nav.segments) {
+        if (nav.raw.at(segment.first) == 'j') {
+          target = segment.second;
+          found_j = true;
+          break;
+        }
+      }
+      require(found_j, raw + " navigation snapshot has no j segment");
+      jump(api, session, 'j', 4, target, "after", top, true);
+    }
+    top = compose(api, session, "qkjmV");
     const auto aux_nav = navigation(api, session);
     size_t j_target = 0;
     bool found_j = false;
