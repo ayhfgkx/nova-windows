@@ -107,6 +107,7 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn('capture(api, session, "after", 4, 0, true);', engine_test)
         self.assertIn("target = segment.second", engine_test)
         self.assertIn('jump(api, session, \'j\', 4, target, "after", top, true);', engine_test)
+        self.assertIn('reload(api, session, "before", "ctrl", true, "matched", true);\n    top = compose(api, session, "qkjmV");', engine_test)
         self.assertIn("j_target, \"before\", top, true", engine_test)
         workflow = (repo / ".github/workflows/nova-installer.yml").read_text(encoding="utf-8")
         self.assertIn("installer-build:", workflow)

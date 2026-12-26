@@ -460,6 +460,7 @@ static void qkjm_aux_capture_regression(RimeApi* api) {
       require(found_j, raw + " navigation snapshot has no j segment");
       jump(api, session, 'j', 4, target, "after", top, true);
     }
+    reload(api, session, "before", "ctrl", true, "matched", true);
     top = compose(api, session, "qkjmV");
     const auto aux_nav = navigation(api, session);
     size_t j_target = 0;
