@@ -116,6 +116,10 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("nova-build/src/librime/dist/bin/rime_deployer.exe", workflow)
         self.assertIn("name: Download compiled output for package and Rime gates", workflow)
         self.assertIn("needs: [source-tests, installer-build, installer, installer-smoke]", workflow)
+        self.assertIn("cron: '17 * * * *'", workflow)
+        self.assertNotIn("cron: '17 */6 * * *'", workflow)
+        self.assertIn('select(.headSha == $sha)', workflow)
+        self.assertIn('gh run rerun "$run_id" --failed', workflow)
 
     def test_aux_code_baseline_centers_latin_hint_in_row(self):
         repo = SOURCE.parents[2]
