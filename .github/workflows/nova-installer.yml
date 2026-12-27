@@ -20,6 +20,10 @@ on:
         description: 'Optional exact upstream release tag for manual sync'
         required: false
         type: string
+      publish_run_id:
+        description: 'Publish the installer artifact from a successful prior run'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -151,7 +155,7 @@ jobs:
           retention-days: 30
 
   source-tests:
-    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.sync_upstream) }}
+    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && (inputs.sync_upstream || inputs.publish_run_id != '')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -171,7 +175,7 @@ jobs:
 
   installer-build:
     needs: [source-tests]
-    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.sync_upstream) }}
+    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && (inputs.sync_upstream || inputs.publish_run_id != '')) }}
     runs-on: windows-2022
     timeout-minutes: 180
     defaults:
@@ -303,7 +307,7 @@ jobs:
 
   installer:
     needs: [source-tests, installer-build]
-    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && inputs.sync_upstream) }}
+    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && (inputs.sync_upstream || inputs.publish_run_id != '')) }}
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -410,7 +414,7 @@ jobs:
 
   installer-smoke:
     needs: [source-tests, installer]
-    if: ${{ needs.source-tests.result == 'success' && needs.installer.result == 'success' }}
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish_run_id != '') && needs.source-tests.result == 'success' && needs.installer.result == 'success' }}
     runs-on: windows-2022
     timeout-minutes: 30
     defaults:
@@ -470,7 +474,7 @@ jobs:
           retention-days: 14
 
   promote-to-nova:
-    if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream)) }}
+    if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream && inputs.publish_run_id == '')) }}
     needs: [source-tests, installer-build, installer, installer-smoke]
     runs-on: ubuntu-24.04
     permissions:
@@ -511,7 +515,7 @@ jobs:
           git push origin "$candidate_sha:refs/heads/nova"
 
   publish-release:
-    if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream)) && needs.promote-to-nova.result == 'success' }}
+    if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream && inputs.publish_run_id == '')) && needs.promote-to-nova.result == 'success' }}
     needs: [installer, installer-smoke, promote-to-nova]
     runs-on: ubuntu-24.04
     permissions:
@@ -525,19 +529,17 @@ jobs:
       - name: Publish GitHub Release at promoted fork commit
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.NOVA_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           PLUGINS_SHA: ${{ env.NOVA_PLUGINS_COMMIT }}
         run: |
           set -euo pipefail
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo 'Configure the NOVA_RELEASE_TOKEN Actions secret with contents:write and workflows:write.' >&2
-            exit 1
-          fi
           tag="${GITHUB_REF_NAME#sync/upstream/}"
           if [[ "$tag" == "$GITHUB_REF_NAME" ]]; then
             echo 'Expected a sync/upstream/<tag> branch.' >&2
             exit 1
           fi
+          is_prerelease=false
+          if [[ "$tag" == *-* ]]; then is_prerelease=true; fi
           candidate_sha="$GITHUB_SHA"
           nova_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/nova" --jq '.object.sha')"
           relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$candidate_sha...$nova_sha" --jq '.status')"
@@ -595,8 +597,9 @@ jobs:
             exit 1
           fi
           if [[ -n "$existing_release_id" ]]; then
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" --title "Nova $tag (fork installer)" --notes-file "$notes" --prerelease
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" --title "Nova $tag (fork installer)" --notes-file "$notes"
             gh release upload "$tag" "${installer[0]}" "$checksum" "$sources" --repo "$GITHUB_REPOSITORY" --clobber
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$existing_release_id" -F "prerelease=$is_prerelease"
             installer_count="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name | select(endswith("-installer.exe"))] | length')"
             if [[ "$installer_count" != 1 ]]; then
               echo "Expected one installer after update, found $installer_count." >&2
@@ -606,7 +609,120 @@ jobs:
             exit 0
           fi
           prerelease=()
-          if [[ "$tag" == *-* ]]; then prerelease+=(--prerelease); fi
+          if [[ "$is_prerelease" == true ]]; then prerelease+=(--prerelease); fi
           gh release create "$tag" "${installer[0]}" "$checksum" "$sources" \
             --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" \
             --title "Nova $tag (fork installer)" --notes-file "$notes" "${prerelease[@]}"
+
+  publish-existing-artifact:
+    if: ${{ github.repository == 'ayhfgkx/nova-windows' && github.event_name == 'workflow_dispatch' && inputs.publish_run_id != '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PUBLISH_RUN_ID: ${{ inputs.publish_run_id }}
+      PLUGINS_SHA: ${{ env.NOVA_PLUGINS_COMMIT }}
+    steps:
+      - name: Verify successful installer run and download its artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_json="$(gh run view "$PUBLISH_RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName,headBranch,headSha,jobs)"
+          workflow_name="$(jq -r '.workflowName' <<< "$run_json")"
+          branch="$(jq -r '.headBranch' <<< "$run_json")"
+          candidate_sha="$(jq -r '.headSha' <<< "$run_json")"
+          if [[ "$workflow_name" != 'Nova mainline locator installer' || ! "$branch" =~ ^sync/upstream/.+ || ! "$candidate_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Source run is not a candidate run from the expected workflow and branch.' >&2
+            exit 1
+          fi
+          for required_job in source-tests installer-build installer installer-smoke promote-to-nova; do
+            result="$(jq -r --arg job "$required_job" '[.jobs[] | select(.name == $job) | .conclusion] | first // ""' <<< "$run_json")"
+            if [[ "$result" != success ]]; then
+              echo "Required source job $required_job did not succeed (result: $result)." >&2
+              exit 1
+            fi
+          done
+          echo "candidate_sha=$candidate_sha" >> "$GITHUB_ENV"
+          echo "tag=${branch#sync/upstream/}" >> "$GITHUB_ENV"
+          gh run download "$PUBLISH_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "Nova-installer-$candidate_sha" --dir release-assets
+      - name: Validate reused installer and publish release
+        shell: bash
+        run: |
+          set -euo pipefail
+          is_prerelease=false
+          if [[ "$tag" == *-* ]]; then is_prerelease=true; fi
+          archive_dir=release-assets/archives
+          installer=("$archive_dir"/Nova-*-installer.exe)
+          [[ ${#installer[@]} -eq 1 ]] || { echo 'Expected exactly one installer asset.' >&2; exit 1; }
+          checksum="$archive_dir/SHA256SUMS"
+          sources="$archive_dir/BUILD-SOURCES.json"
+          for file in "${installer[0]}" "$checksum" "$sources"; do
+            [[ -s "$file" ]] || { echo "Missing release asset: $file" >&2; exit 1; }
+          done
+          expected_hash="$(awk -v file="$(basename "${installer[0]}")" '{ sub(/\r$/, "", $2) } $2 == file || $2 == "*" file { print $1 }' "$checksum")"
+          actual_hash="$(sha256sum "${installer[0]}" | awk '{print $1}')"
+          [[ "$expected_hash" == "$actual_hash" ]] || { echo 'Installer SHA256 does not match SHA256SUMS.' >&2; exit 1; }
+          jq -e --arg sha "$candidate_sha" --arg plugins "$PLUGINS_SHA" '.source_commit == $sha and .plugin_source_commit == $plugins' "$sources" >/dev/null || {
+            echo 'BUILD-SOURCES.json does not match the candidate commit and pinned plugin source.' >&2
+            exit 1
+          }
+          nova_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/nova" --jq '.object.sha')"
+          relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$candidate_sha...$nova_sha" --jq '.status')"
+          if [[ "$relation" != identical && "$relation" != ahead ]]; then
+            echo "Fork nova is not a descendant of candidate $candidate_sha (compare status: $relation)." >&2
+            exit 1
+          fi
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          Fork installer for upstream tag $tag.
+
+          Built from fork commit $candidate_sha. Plugin sources are pinned at $PLUGINS_SHA.
+
+          SHA256SUMS and BUILD-SOURCES.json are attached for verification.
+          EOF
+          existing_release_id="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId --jq '.databaseId' 2>/dev/null || true)"
+          tag_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)"
+          prerelease=()
+          if [[ "$is_prerelease" == true ]]; then prerelease+=(--prerelease); fi
+          if [[ -z "$tag_ref" ]]; then
+            if [[ -n "$existing_release_id" ]]; then
+              echo "Release $tag exists without its tag ref; refusing an unsafe repair." >&2
+              exit 1
+            fi
+            gh release create "$tag" "${installer[0]}" "$checksum" "$sources" \
+              --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" \
+              --title "Nova $tag (fork installer)" --notes-file "$notes" "${prerelease[@]}"
+            exit 0
+          fi
+          object_type="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.type')"
+          if [[ "$object_type" == tag ]]; then
+            tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_ref" --jq '.object.sha')"
+          else
+            tag_commit="$tag_ref"
+          fi
+          if [[ "$tag_commit" != "$candidate_sha" ]]; then
+            if [[ -z "$existing_release_id" ]]; then
+              echo "Tag $tag points to $tag_commit and has no Release to update." >&2
+              exit 1
+            fi
+            relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$tag_commit...$candidate_sha" --jq '.status')"
+            if [[ "$relation" != ahead ]]; then
+              echo "Existing tag $tag is not an ancestor of candidate $candidate_sha (compare status: $relation)." >&2
+              exit 1
+            fi
+            updated_ref="$(gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f "sha=$candidate_sha" -F force=true --jq '.object.sha')"
+            [[ "$updated_ref" == "$candidate_sha" ]] || { echo 'Tag update did not point to tested candidate.' >&2; exit 1; }
+          fi
+          if [[ -n "$existing_release_id" ]]; then
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" --title "Nova $tag (fork installer)" --notes-file "$notes"
+            gh release upload "$tag" "${installer[0]}" "$checksum" "$sources" --repo "$GITHUB_REPOSITORY" --clobber
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$existing_release_id" -F "prerelease=$is_prerelease"
+            installer_count="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name | select(endswith("-installer.exe"))] | length')"
+            [[ "$installer_count" == 1 ]] || { echo "Expected one installer after update, found $installer_count." >&2; exit 1; }
+          else
+            gh release create "$tag" "${installer[0]}" "$checksum" "$sources" \
+              --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" \
+              --title "Nova $tag (fork installer)" --notes-file "$notes" "${prerelease[@]}"
+          fi
