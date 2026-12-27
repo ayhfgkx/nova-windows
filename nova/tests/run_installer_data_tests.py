@@ -247,6 +247,7 @@ class InstallerDataTests(unittest.TestCase):
         self.assertNotIn('set -x', publish_step)
         self.assertIn('--target "$candidate_sha"', workflow)
         self.assertEqual(workflow.count('is_prerelease=false'), 2)
+        self.assertEqual(workflow.count("jq -r '.object.sha // empty' <<< \"$tag_json\" 2>/dev/null || true"), 2)
         self.assertEqual(workflow.count('if [[ "$tag" == *-* ]]; then is_prerelease=true; fi'), 2)
         self.assertEqual(workflow.count('if [[ "$is_prerelease" == true ]]; then prerelease+=(--prerelease); fi'), 2)
         self.assertEqual(workflow.count('"${prerelease[@]}"'), 3)

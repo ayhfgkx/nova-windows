@@ -564,7 +564,8 @@ jobs:
           SHA256SUMS and BUILD-SOURCES.json are attached for verification.
           EOF
           existing_release_id="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId --jq '.databaseId' 2>/dev/null || true)"
-          tag_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)"
+          tag_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null || true)"
+          tag_ref="$(jq -r '.object.sha // empty' <<< "$tag_json" 2>/dev/null || true)"
           if [[ -z "$tag_ref" ]]; then
             tag_commit="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$candidate_sha" --jq '.object.sha')"
           else
@@ -687,7 +688,8 @@ jobs:
           echo 'Checkpoint: viewing existing release'
           existing_release_id="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId --jq '.databaseId' 2>/dev/null || true)"
           echo 'Checkpoint: querying tag ref'
-          tag_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)"
+          tag_json="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" 2>/dev/null || true)"
+          tag_ref="$(jq -r '.object.sha // empty' <<< "$tag_json" 2>/dev/null || true)"
           prerelease=()
           if [[ "$is_prerelease" == true ]]; then prerelease+=(--prerelease); fi
           if [[ -z "$tag_ref" ]]; then
