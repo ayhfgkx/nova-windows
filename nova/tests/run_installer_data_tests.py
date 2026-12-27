@@ -231,6 +231,20 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("BUILD-SOURCES.json does not match the candidate commit", workflow)
         self.assertIn("Existing tag $tag is not an ancestor of candidate", workflow)
         self.assertIn("compare/$candidate_sha...$nova_sha", workflow)
+        publish_step = workflow.split('  publish-existing-artifact:', 1)[1]
+        for marker in (
+            'Checkpoint: querying nova branch ref',
+            'Checkpoint: comparing candidate with nova branch',
+            'Checkpoint: viewing existing release',
+            'Checkpoint: querying tag ref',
+            'Checkpoint: resolving tag target',
+            'Checkpoint: comparing existing tag with candidate',
+            'Checkpoint: updating tag ref',
+            'Checkpoint: updating existing release',
+            'Checkpoint: creating release and tag',
+        ):
+            self.assertIn(marker, publish_step)
+        self.assertNotIn('set -x', publish_step)
         self.assertIn('--target "$candidate_sha"', workflow)
         self.assertEqual(workflow.count('is_prerelease=false'), 2)
         self.assertEqual(workflow.count('if [[ "$tag" == *-* ]]; then is_prerelease=true; fi'), 2)

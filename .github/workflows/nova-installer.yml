@@ -668,7 +668,9 @@ jobs:
             echo 'BUILD-SOURCES.json does not match the candidate commit and pinned plugin source.' >&2
             exit 1
           }
+          echo 'Checkpoint: querying nova branch ref'
           nova_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/nova" --jq '.object.sha')"
+          echo 'Checkpoint: comparing candidate with nova branch'
           relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$candidate_sha...$nova_sha" --jq '.status')"
           if [[ "$relation" != identical && "$relation" != ahead ]]; then
             echo "Fork nova is not a descendant of candidate $candidate_sha (compare status: $relation)." >&2
@@ -682,7 +684,9 @@ jobs:
 
           SHA256SUMS and BUILD-SOURCES.json are attached for verification.
           EOF
+          echo 'Checkpoint: viewing existing release'
           existing_release_id="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json databaseId --jq '.databaseId' 2>/dev/null || true)"
+          echo 'Checkpoint: querying tag ref'
           tag_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha' 2>/dev/null || true)"
           prerelease=()
           if [[ "$is_prerelease" == true ]]; then prerelease+=(--prerelease); fi
@@ -691,11 +695,13 @@ jobs:
               echo "Release $tag exists without its tag ref; refusing an unsafe repair." >&2
               exit 1
             fi
+            echo 'Checkpoint: creating release and tag'
             gh release create "$tag" "${installer[0]}" "$checksum" "$sources" \
               --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" \
               --title "Nova $tag (fork installer)" --notes-file "$notes" "${prerelease[@]}"
             exit 0
           fi
+          echo 'Checkpoint: resolving tag target'
           object_type="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.type')"
           if [[ "$object_type" == tag ]]; then
             tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_ref" --jq '.object.sha')"
@@ -707,21 +713,25 @@ jobs:
               echo "Tag $tag points to $tag_commit and has no Release to update." >&2
               exit 1
             fi
+            echo 'Checkpoint: comparing existing tag with candidate'
             relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$tag_commit...$candidate_sha" --jq '.status')"
             if [[ "$relation" != ahead ]]; then
               echo "Existing tag $tag is not an ancestor of candidate $candidate_sha (compare status: $relation)." >&2
               exit 1
             fi
+            echo 'Checkpoint: updating tag ref'
             updated_ref="$(gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f "sha=$candidate_sha" -F force=true --jq '.object.sha')"
             [[ "$updated_ref" == "$candidate_sha" ]] || { echo 'Tag update did not point to tested candidate.' >&2; exit 1; }
           fi
           if [[ -n "$existing_release_id" ]]; then
+            echo 'Checkpoint: updating existing release'
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" --title "Nova $tag (fork installer)" --notes-file "$notes"
             gh release upload "$tag" "${installer[0]}" "$checksum" "$sources" --repo "$GITHUB_REPOSITORY" --clobber
             gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$existing_release_id" -F "prerelease=$is_prerelease"
             installer_count="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name | select(endswith("-installer.exe"))] | length')"
             [[ "$installer_count" == 1 ]] || { echo "Expected one installer after update, found $installer_count." >&2; exit 1; }
           else
+            echo 'Checkpoint: creating release and tag'
             gh release create "$tag" "${installer[0]}" "$checksum" "$sources" \
               --repo "$GITHUB_REPOSITORY" --target "$candidate_sha" \
               --title "Nova $tag (fork installer)" --notes-file "$notes" "${prerelease[@]}"
