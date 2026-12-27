@@ -623,7 +623,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       PUBLISH_RUN_ID: ${{ inputs.publish_run_id }}
-      PLUGINS_SHA: ${{ env.NOVA_PLUGINS_COMMIT }}
+      PLUGINS_SHA: 1fd3fa52c7cbac2e99347e8278377dcb4c4ed44c
     steps:
       - name: Verify successful installer run and download its artifact
         shell: bash
