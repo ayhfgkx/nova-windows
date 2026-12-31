@@ -608,7 +608,10 @@ int main(){
   ctrlLetter.OnTestKeyUp(&ctx,'W',static_cast<LPARAM>(0x80000011u),&ctrlEaten);
   ctrlLetter.OnKeyUp(&ctx,'W',static_cast<LPARAM>(0x80000011u),&ctrlEaten);
   ctrlEaten=FALSE;
-  check(ctrlLetter.OnTestKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten)==S_OK&&ctrlEaten&&ctrlLetter.calls==0&&ctrlLetter.m_client.calls==1,"Ctrl+letter cursor keeps its owned Ctrl release and dispatch");
+  const int ctrlLetterSlot=edgeSlot(VK_LCONTROL,false);
+  const HRESULT ctrlLetterUpResult=ctrlLetter.OnTestKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
+  if(ctrlLetterUpResult!=S_OK||!ctrlEaten||ctrlLetter.calls!=0||ctrlLetter.m_client.calls!=1)std::fprintf(stderr,"Ctrl+letter up debug: hr=%ld eaten=%d bypass=%d judged=%d chord=%d slot=%d calls=%u plugin=%u armed=%d\\n",static_cast<long>(ctrlLetterUpResult),ctrlEaten?1:0,ctrlLetter._novaModifierEdgeBypass[ctrlLetterSlot]?1:0,ctrlLetter._novaModifierEdgeJudged[ctrlLetterSlot]?1:0,ctrlLetter._novaModifierEdgeChord[ctrlLetterSlot]?1:0,ctrlLetterSlot,ctrlLetter.calls,ctrlLetter.m_client.calls,ctrlLetter._LetterJumpArmed()?1:0);
+  check(ctrlLetterUpResult==S_OK&&ctrlEaten&&ctrlLetter.calls==0&&ctrlLetter.m_client.calls==1,"Ctrl+letter cursor keeps its owned Ctrl release and dispatch");
   ctrlLetter.OnKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
   check(ctrlLetter.calls==0&&ctrlLetter.m_client.calls==1,"successful Ctrl+letter Test/Real release never enters mode path twice");
   WeaselTSF ctrlMiss;ctrlMiss.physicalModifiers=0;ctrlEaten=FALSE;
