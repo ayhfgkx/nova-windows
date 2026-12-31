@@ -33,6 +33,11 @@ public static class NovaSettingsSmoke {
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] public static extern int MapWindowPoints(IntPtr from, IntPtr to, ref Rect rect, uint count);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    public static void ResizeForSmoke(IntPtr hwnd, int width, int height) {
+        if (!SetWindowPos(hwnd, IntPtr.Zero, 0, 0, width, height, 0x0016))
+            throw new InvalidOperationException("Cannot resize settings window for smoke");
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
     [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp, uint flags, uint timeout, out IntPtr result);
@@ -214,6 +219,8 @@ try {
     Assert-True $result.fresh_settings 'Fresh plugin settings must be absent before default checks.'
 
     $window = Open-Window $Deployer '/nova' 'NovaSettingsWindow' 'Nova 星语 设置'
+    # Hosted Windows runners can expose a 768px desktop. Give the smoke a tall client so every options control is inspectable.
+    [NovaSettingsSmoke]::ResizeForSmoke($window, 760, 1200)
     $manage = [NovaSettingsSmoke]::GetDlgItem($window, 161)
     Assert-True ([NovaSettingsSmoke]::Text($manage) -ceq '打开插件中心…') 'Missing input-page plugin center entry.'
     Assert-InClient $window $manage
