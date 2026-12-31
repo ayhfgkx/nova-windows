@@ -128,6 +128,7 @@ class WeaselTSF {
   // H2: 修饰键边沿闩锁，按 (vk, extended) 组合独立记账（12 组）。
   bool _novaModifierEdgeBypass[12]{};
   bool _novaModifierEdgeJudged[12]{};
+  bool _novaModifierEdgeChord[12]{};
   // J: 补注入状态机与注入批次记录（生产实现用 SendInput，测试只记录批次）。
   nova::tsf::LetterJumpReinject _novaReinject;
   unsigned _novaHookOwnedSlots=0;
