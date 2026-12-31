@@ -238,7 +238,10 @@ int main(){
   traceEaten=FALSE; traceFailure.OnTestKeyDown(&ctx,'W',down(0x11),&traceEaten);
   check(traceEaten && traceFailure.m_client.calls==1,"failed diagnostic post does not change dispatch");
   failDiagnosticPost=false;
-  check(alt._RouteLetterJumpKey(&ctx,VK_MENU,static_cast<LPARAM>(0x80000000u),&eaten,false)&&eaten,"armed Alt release is eaten in the Test phase too");
+  const int altSlot=edgeSlot(VK_MENU,false);
+  const bool altReleaseHandled=alt._RouteLetterJumpKey(&ctx,VK_MENU,static_cast<LPARAM>(0x80000000u),&eaten,false);
+  if(!altReleaseHandled||!eaten)std::fprintf(stderr,"Alt up debug: ret=%d eaten=%d bypass=%d judged=%d chord=%d slot=%d config=%u physical=%u\\n",altReleaseHandled?1:0,eaten?1:0,alt._novaModifierEdgeBypass[altSlot]?1:0,alt._novaModifierEdgeJudged[altSlot]?1:0,alt._novaModifierEdgeChord[altSlot]?1:0,altSlot,alt._novaKeyCapture.tsfModifier(),alt.physicalModifiers);
+  check(altReleaseHandled&&eaten,"armed Alt release is eaten in the Test phase too");
   alt.authorizedState=false;alt.physicalModifiers=0;check(alt._RouteLetterJumpKey(&ctx,VK_MENU,static_cast<LPARAM>(0x80000000u),&eaten,true)&&eaten&&alt.m_client.calls==1,"eaten Alt release stays eaten after authorization changes");
   // Test -> Real without Preserved is the authoritative route.
   configuredModifier=1;configuredScope=0;WeaselTSF direct;direct.physicalModifiers=1;direct._novaKeyCapture.letters[22]=true;
