@@ -95,7 +95,9 @@ function Assert-InClient([IntPtr]$Window, [IntPtr]$Control) {
     Assert-True ([NovaSettingsSmoke]::GetClientRect($Window, [ref]$client)) 'Cannot read client bounds.'
     Assert-True ([NovaSettingsSmoke]::GetWindowRect($Control, [ref]$rect)) 'Cannot read control bounds.'
     [void][NovaSettingsSmoke]::MapWindowPoints([IntPtr]::Zero, $Window, [ref]$rect, 2)
-    Assert-True ($rect.Left -ge 0 -and $rect.Top -ge 0 -and $rect.Right -le $client.Right -and $rect.Bottom -le $client.Bottom -and $rect.Right -gt $rect.Left -and $rect.Bottom -gt $rect.Top) "Control outside client: $([NovaSettingsSmoke]::Text($Control))"
+    $inside = $rect.Left -ge 0 -and $rect.Top -ge 0 -and $rect.Right -le $client.Right -and $rect.Bottom -le $client.Bottom -and $rect.Right -gt $rect.Left -and $rect.Bottom -gt $rect.Top
+    $bounds = "rect=[$($rect.Left),$($rect.Top),$($rect.Right),$($rect.Bottom)] client=[$($client.Right),$($client.Bottom)]"
+    Assert-True $inside "Control outside client: $([NovaSettingsSmoke]::Text($Control)); $bounds"
 }
 function Open-Window([string]$Exe, [string]$Arguments, [string]$Class, [string]$Title) {
     Assert-True ($null -eq $script:process) 'A test-owned process is still open.'
