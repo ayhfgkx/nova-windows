@@ -24,8 +24,13 @@ on:
         description: 'Publish the installer artifact from a successful prior run'
         required: false
         type: string
+      reuse_build_run_id:
+        description: 'Reuse compiled output from a successful prior installer-build run; rerun package and downstream checks only'
+        required: false
+        type: string
 
 permissions:
+  actions: read
   contents: read
 
 env:
@@ -176,7 +181,7 @@ jobs:
 
   installer-build:
     needs: [source-tests]
-    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && (inputs.sync_upstream || inputs.publish_run_id != '')) }}
+    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && (inputs.sync_upstream || inputs.publish_run_id != '' || inputs.reuse_build_run_id != '')) }}
     runs-on: windows-2022
     timeout-minutes: 180
     defaults:
@@ -308,7 +313,7 @@ jobs:
 
   installer:
     needs: [source-tests, installer-build]
-    if: ${{ github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && (inputs.sync_upstream || inputs.publish_run_id != '')) }}
+    if: ${{ always() && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && (inputs.sync_upstream || inputs.publish_run_id != '')) && needs.source-tests.result == 'success' && (needs.installer-build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.reuse_build_run_id != '' && needs.installer-build.result == 'skipped')) }}
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -365,16 +370,59 @@ jobs:
           if (!(Test-Path -LiteralPath "$env:ProgramFiles/7-Zip/7z.exe")) { throw '7-Zip is required' }
           New-Item -ItemType Directory -Force "$env:NOVA_ROOT/logs" | Out-Null
       - name: Download compiled output for package and Rime gates
+        if: ${{ inputs.reuse_build_run_id == '' }}
         uses: actions/download-artifact@v4
         with:
           name: Nova-build-${{ github.sha }}
           path: nova-build
+      - name: Verify prior successful build run and source delta
+        id: reuse_build
+        if: ${{ inputs.reuse_build_run_id != '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REUSE_BUILD_RUN_ID: ${{ inputs.reuse_build_run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:REUSE_BUILD_RUN_ID -notmatch '^[0-9]+$') { throw 'Invalid reused build run ID' }
+          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $run = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:REUSE_BUILD_RUN_ID"
+          if ($run.repository.full_name -cne $env:GITHUB_REPOSITORY -or $run.status -cne 'completed') { throw 'Reusable build run must be completed in this repository' }
+          $jobs = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:REUSE_BUILD_RUN_ID/jobs?per_page=100"
+          $buildJobs = @($jobs.jobs | Where-Object { $_.name -eq 'installer-build' })
+          if ($buildJobs.Count -ne 1) { throw 'Reusable run must contain exactly one installer-build job' }
+          if ($buildJobs[0].status -cne 'completed' -or $buildJobs[0].conclusion -cne 'success') { throw 'Reusable run must have a successful installer-build job' }
+          $buildSha = "$($run.head_sha)".ToLowerInvariant()
+          if ($buildSha -notmatch '^[0-9a-f]{40}$') { throw 'Reusable build run has an invalid source commit' }
+          git merge-base --is-ancestor $buildSha $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Current package source is not a descendant of the build source' }
+          $changed = @(git diff --name-only $buildSha $env:GITHUB_SHA)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect changes since the reusable build' }
+          $unexpected = @($changed | Where-Object { $_ -notlike 'nova/tests/*' -and $_ -cne '.github/workflows/nova-installer.yml' -and $_ -cne 'nova/win-setup/package-installer.ps1' })
+          if ($unexpected.Count -gt 0) { throw "Reusable binary source differs in product files: $($unexpected -join ', ')" }
+          "build_sha=$buildSha" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+      - name: Download compiled output from a prior successful build
+        if: ${{ inputs.reuse_build_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: Nova-build-${{ steps.reuse_build.outputs.build_sha }}
+          path: nova-build
+          run-id: ${{ inputs.reuse_build_run_id }}
+          github-token: ${{ github.token }}
       - name: Verify reusable build artifact
         run: |
-          foreach ($path in @('output/nova-data/build/nova.schema.yaml', 'output/rime.dll', '../src/librime/dist/bin/rime_deployer.exe', '../logs/data-source.json')) {
+          foreach ($path in @('output/nova-data/build/nova.schema.yaml', 'output/navigation-runtime-source.json', 'output/rime.dll', '../src/librime/dist/bin/rime_deployer.exe', '../logs/data-source.json')) {
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Reusable build artifact is missing: $path" }
           }
           if (!(Test-Path -LiteralPath '.cache/rime_api.h' -PathType Leaf) -and !(Test-Path -LiteralPath 'include/rime_api.h' -PathType Leaf)) { throw 'Reusable build artifact is missing rime_api.h' }
+      - name: Verify reused build source receipt
+        if: ${{ inputs.reuse_build_run_id != '' }}
+        env:
+          REUSE_BUILD_SHA: ${{ steps.reuse_build.outputs.build_sha }}
+        run: |
+          $dataSource = Get-Content -LiteralPath '../logs/data-source.json' -Raw | ConvertFrom-Json
+          $receipt = Get-Content -LiteralPath 'output/navigation-runtime-source.json' -Raw | ConvertFrom-Json
+          if ($dataSource.runtime.build_commit -cne $env:REUSE_BUILD_SHA) { throw 'Compiled artifact provenance does not match the selected build run' }
+          if (($dataSource.runtime | ConvertTo-Json -Depth 12 -Compress) -cne ($receipt | ConvertTo-Json -Depth 12 -Compress)) { throw 'Compiled runtime receipt differs from data-source provenance' }
       - name: Test bundled plugins with the built Rime engine
         run: |
           $ErrorActionPreference = 'Stop'
@@ -388,6 +436,8 @@ jobs:
             }
           } finally { Pop-Location }
       - name: Package installer and build provenance
+        env:
+          REUSE_BUILD_RUN_ID: ${{ inputs.reuse_build_run_id }}
         run: ./nova/win-setup/package-installer.ps1
       - name: Upload installer, checksum and build sources
         uses: actions/upload-artifact@v4
@@ -475,7 +525,7 @@ jobs:
           retention-days: 14
 
   promote-to-nova:
-    if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream && inputs.publish_run_id == '')) }}
+    if: ${{ always() && github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream && inputs.publish_run_id == '')) && needs.source-tests.result == 'success' && (needs.installer-build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.reuse_build_run_id != '' && needs.installer-build.result == 'skipped')) && needs.installer.result == 'success' && needs.installer-smoke.result == 'success' }}
     needs: [source-tests, installer-build, installer, installer-smoke]
     runs-on: ubuntu-24.04
     permissions:

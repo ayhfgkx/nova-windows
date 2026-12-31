@@ -18,6 +18,23 @@ focus_spec.loader.exec_module(focus_patch)
 
 
 class InstallerDataTests(unittest.TestCase):
+    def test_lua_fixture_executor_supports_safe_directory_probe(self):
+        import os
+        runner_path = SOURCE.parents[1] / "tests" / "run_lua_script.py"
+        runner_spec = importlib.util.spec_from_file_location("run_lua_script_fixture", runner_path)
+        runner = importlib.util.module_from_spec(runner_spec)
+        runner_spec.loader.exec_module(runner)
+        previous = Path.cwd()
+        try:
+            os.chdir(SOURCE.parents[2])
+            root = Path.cwd().resolve()
+            self.assertEqual(runner.fixture_execute("test -d nova", root), 0)
+            self.assertEqual(runner.fixture_execute("test -d __missing_fixture_dir__", root), 1)
+            with self.assertRaisesRegex(ValueError, "outside checkout"):
+                runner.fixture_execute("test -d ../outside", root)
+        finally:
+            os.chdir(previous)
+
     def test_numeric_plugin_build_version(self):
         import os
         import subprocess
@@ -208,10 +225,14 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("python -X utf8 -B ../nova-plugins/scripts/novaplugin.py check ../nova-plugins/plugins/aux-code-hint", workflow)
         self.assertIn("--plugin-dir ../nova-plugins/plugins/aux-code-hint", workflow)
         self.assertIn("--plugin-dir ../nova-plugins/plugins/keymap-letter-cursor", workflow)
-        self.assertEqual(workflow.count("actions/download-artifact@v4"), 3)
+        self.assertEqual(workflow.count("actions/download-artifact@v4"), 4)
         self.assertIn("name: Nova-installer-${{ github.sha }}", workflow)
         self.assertIn("publish-release:", workflow)
         self.assertIn("publish_run_id:", workflow)
+        self.assertIn("reuse_build_run_id:", workflow)
+        self.assertIn("name: Nova-build-${{ steps.reuse_build.outputs.build_sha }}", workflow)
+        self.assertIn("needs.installer-build.result == 'skipped'", workflow)
+        self.assertIn("dataSource.runtime.build_commit", workflow)
         self.assertIn("publish-existing-artifact:", workflow)
         self.assertIn("inputs.publish_run_id != ''", workflow)
         self.assertIn("inputs.sync_upstream || inputs.publish_run_id != ''", workflow)

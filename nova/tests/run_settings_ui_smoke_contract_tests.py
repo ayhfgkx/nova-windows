@@ -64,7 +64,7 @@ class SettingsSmokeContracts(unittest.TestCase):
         self.assertNotIn("plugin-package:", WORKFLOW)
         self.assertIn("NOVA_PLUGINS_COMMIT", WORKFLOW)
         self.assertIn("publish-release:", WORKFLOW)
-        self.assertEqual(WORKFLOW.count("actions/download-artifact@v4"), 3)
+        self.assertEqual(WORKFLOW.count("actions/download-artifact@v4"), 4)
         self.assertIn("installer-smoke:", WORKFLOW)
         self.assertIn("needs: [source-tests, installer-build, installer, installer-smoke]", WORKFLOW)
         self.assertLess(WORKFLOW.index("name: Upload installer, checksum and build sources"), WORKFLOW.index("name: Download packaged installer and smoke inputs"))

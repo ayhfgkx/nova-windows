@@ -11,7 +11,7 @@ import tempfile
 
 
 def fixture_execute(command, root):
-    """Support the three file commands used by upstream Lua fixtures."""
+    """Support the read-only test -d and three file commands in Lua fixtures."""
     def owned(value):
         target = Path(value).resolve()
         if not target.is_relative_to(root):
@@ -29,6 +29,11 @@ def fixture_execute(command, root):
                 shutil.rmtree(target)
             elif target.exists():
                 target.unlink()
+    elif len(parts) == 3 and parts[:2] == ["test", "-d"]:
+        target = Path(parts[2]).resolve()
+        if not target.is_relative_to(Path.cwd().resolve()):
+            raise ValueError(f"Fixture check outside checkout: {target}")
+        return 0 if target.is_dir() else 1
     elif parts and parts[0] == "cp":
         sources = parts[2:-1] if parts[1] == "-R" else parts[1:-1]
         destination = owned(parts[-1])

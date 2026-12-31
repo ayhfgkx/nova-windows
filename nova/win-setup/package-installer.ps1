@@ -33,10 +33,19 @@ try {
     if ($sharedCommit -ne '091dcb48053c08644b1d92abebbbdfa137b2f938') { throw 'Unpinned shared sources' }
     $sourceCommit = Get-Commit $repo
     if ($env:GITHUB_SHA -and $sourceCommit -ne $env:GITHUB_SHA) { throw 'Build source does not match selected workflow revision' }
-    if (!(Test-Path -LiteralPath "$output/navigation-runtime-source.json" -PathType Leaf)) { throw 'Prepare the verified navigation runtime first' }
-    $runtimeSource = & python -B -I "$PSScriptRoot/stage_navigation_runtime.py" --shared "$root/nova-macos" --data "$output/nova-data" --patch "$repo/nova/patches/shared-windows-runtime.patch"
-    if ($LASTEXITCODE -ne 0) { throw 'Navigation runtime no longer matches its build inputs' }
-    $runtimeSource = $runtimeSource | ConvertFrom-Json
+    $receiptPath = Join-Path $output 'navigation-runtime-source.json'
+    if (!(Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw 'Prepare the verified navigation runtime first' }
+    if ($env:REUSE_BUILD_RUN_ID) {
+        $runtimeSource = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+        $runtimePatch = Join-Path $repo 'nova/patches/shared-windows-runtime.patch'
+        if ($runtimeSource.shared.commit -cne $sharedCommit) { throw 'Reused runtime receipt has a different shared source pin' }
+        if ($runtimeSource.shared.patch_sha256 -cne (Get-Digest $runtimePatch)) { throw 'Reused runtime receipt has a different shared patch' }
+        if ($runtimeSource.staging_script_sha256 -cne (Get-Digest "$PSScriptRoot/stage_navigation_runtime.py")) { throw 'Reused runtime receipt has a different staging script' }
+    } else {
+        $runtimeSource = & python -B -I "$PSScriptRoot/stage_navigation_runtime.py" --shared "$root/nova-macos" --data "$output/nova-data" --patch "$repo/nova/patches/shared-windows-runtime.patch"
+        if ($LASTEXITCODE -ne 0) { throw 'Navigation runtime no longer matches its build inputs' }
+        $runtimeSource = $runtimeSource | ConvertFrom-Json
+    }
     $dataSource = Get-Content -LiteralPath "$logs/data-source.json" -Raw | ConvertFrom-Json
     if (($dataSource.runtime | ConvertTo-Json -Depth 12 -Compress) -cne ($runtimeSource | ConvertTo-Json -Depth 12 -Compress)) {
         throw 'Static data provenance differs from the verified navigation runtime'
