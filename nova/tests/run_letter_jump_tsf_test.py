@@ -433,13 +433,18 @@ int main(){
    t.authorizedState=false;t.physicalModifiers=0;
    edges+=appPress(t,ctx,VK_CONTROL,static_cast<LPARAM>(down(0x1d)|0x80000000u));
    check(edges==0,"an eaten Ctrl down keeps its release after the composition ended");}
-  // 9) left and right are equivalent: each side pairs with its own release.
+  // 9) left and right Ctrl taps pair their own edges and reach mode handling once.
   configuredModifier=1;configuredScope=0;
   for(WPARAM side:{WPARAM(VK_LCONTROL),WPARAM(VK_RCONTROL)}){
-   WeaselTSF t;t.physicalModifiers=1;unsigned edges=0;
-   edges+=appPress(t,ctx,side,down(0x1d));
-   edges+=appPress(t,ctx,side,static_cast<LPARAM>(down(0x1d)|0x80000000u));
-   check(edges==0,"left and right Ctrl are eaten completely while armed");}
+   WeaselTSF t;t.physicalModifiers=1;BOOL ctrlEaten=FALSE;
+   t.OnTestKeyDown(&ctx,side,down(0x1d),&ctrlEaten);
+   check(ctrlEaten&&t._novaModifierEdgeBypass[edgeSlot(side,false)],"left/right Ctrl down is owned by locator");
+   t.OnKeyDown(&ctx,side,down(0x1d),&ctrlEaten);
+   t.physicalModifiers=0;ctrlEaten=FALSE;
+   t.OnTestKeyUp(&ctx,side,static_cast<LPARAM>(down(0x1d)|0x80000000u),&ctrlEaten);
+   check(ctrlEaten&&t.calls==1&&t.m_client.calls==1,"left/right Ctrl Test-up reaches mode handler once");
+   t.OnKeyUp(&ctx,side,static_cast<LPARAM>(down(0x1d)|0x80000000u),&ctrlEaten);
+   check(ctrlEaten&&t.calls==1&&t.m_client.calls==1,"left/right Ctrl Real-up does not double-process");}
   configuredModifier=2;configuredScope=0;
   for(WPARAM side:{WPARAM(VK_LMENU),WPARAM(VK_RMENU)}){
    WeaselTSF t;t.physicalModifiers=2;unsigned edges=0;
