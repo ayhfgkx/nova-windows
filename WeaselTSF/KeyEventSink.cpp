@@ -793,7 +793,8 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
     // 抬起、重复按下和 Real 阶段沿用首次判定，避免应用只收到半个组合键。
     if (keyUp || (judged && (modifierRepeat || bypass || realEvent))) {
       if (bypass) {
-        if (keyUp && !_novaModifierEdgeChord[slot]) {
+        if (keyUp && modifierGroup == nova::tsf::kControl &&
+            !_novaModifierEdgeChord[slot]) {
           if (realEvent) {
             judged = false;
             bypass = false;

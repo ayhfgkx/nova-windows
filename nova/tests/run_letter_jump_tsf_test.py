@@ -645,7 +645,7 @@ def main():
         # S1: the armed modifier edge must be eaten, not passed to the application.
         "mutant_alt_eaten":lambda c:c.replace("_novaReinject.NoteOwnedEdge(static_cast<std::size_t>(slot),\n                                  static_cast<unsigned>(wParam),\n                                  modifierExtended);\n      *pfEaten = TRUE;","_novaReinject.NoteOwnedEdge(static_cast<std::size_t>(slot),\n                                  static_cast<unsigned>(wParam),\n                                  modifierExtended);\n      *pfEaten = FALSE;",1),
         # S5: the release of an eaten modifier down must stay eaten as well.
-        "mutant_alt_release":lambda c:c.replace("if (bypass) {\n        if (keyUp && !_novaModifierEdgeChord[slot]) {","if (false) {\n        if (keyUp && !_novaModifierEdgeChord[slot]) {",1),
+        "mutant_alt_release":lambda c:c.replace("if (bypass) {\n        if (keyUp && modifierGroup == nova::tsf::kControl &&\n            !_novaModifierEdgeChord[slot]) {","if (false) {\n        if (keyUp && modifierGroup == nova::tsf::kControl &&\n            !_novaModifierEdgeChord[slot]) {",1),
         # H2: the Ctrl edge must be taken exactly like the Alt edge.
         "mutant_ctrl_not_eaten":lambda c:c.replace("!altGrChord && (configured & modifierGroup) != 0 &&","!altGrChord && (configured & modifierGroup) != 0 && modifierGroup != nova::tsf::kControl &&",1),
         # H2: the two sides of a modifier must never pair with each other.
