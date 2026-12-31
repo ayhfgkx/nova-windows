@@ -634,7 +634,7 @@ def main():
     args=ap.parse_args()
     source=SOURCE.read_text(encoding="utf-8-sig");policy=POLICY.read_text(encoding="utf-8")
     names=("_RouteLetterJumpKey","_NovaReplayLetter","_DispatchLetterJump","_NovaNoteHookOwnedEdge","OnTestKeyDown","OnKeyDown","OnTestKeyUp","OnKeyUp","OnPreservedKey")
-    methods="\n\n".join(extract(source,n) for n in names)
+    methods="\n\n".join((extract(source,"IsModeKeyRelease",prefix=r"static bool "), *(extract(source,n) for n in names)))
     guid=extract(source,"LetterJumpGuid",prefix=r"GUID ")+"\n"+extract(source,"LetterJumpModifierSlot",prefix=r"int ")
     code=HARNESS.replace("// @POLICY@",policy).replace("// @GUID@",guid).replace("// @METHODS@",methods)
     mutants={
