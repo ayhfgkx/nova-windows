@@ -626,8 +626,11 @@ int main(){
   ctrlOtherKey.OnKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
   ctrlOtherKey.OnTestKeyDown(&ctx,VK_MENU,down(0x38),&ctrlEaten);
   check(ctrlOtherKey._novaModifierEdgeChord[edgeSlot(VK_LCONTROL,false)],"second modifier down marks Ctrl press as chord");
+  const unsigned beforeCtrlRelease=ctrlOtherKey.calls;
   ctrlOtherKey.OnTestKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
-  check(ctrlEaten&&ctrlOtherKey.calls==0,"second modifier chord cannot enter mode path");
+  check(ctrlEaten&&ctrlOtherKey.calls==beforeCtrlRelease,"second modifier chord cannot enter mode path");
+  ctrlOtherKey.OnKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
+  check(ctrlEaten&&ctrlOtherKey.calls==beforeCtrlRelease,"second modifier Real-up remains paired without mode dispatch");
   std::puts("PASS: plugin masks, exact modifiers, Alt latch, callback orders, held repeat, stale debt reclaim, absent snapshot and Ctrl release routing");
 }
 '''
