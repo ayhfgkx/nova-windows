@@ -391,12 +391,18 @@ int main(){
    edges+=appPress(t,ctx,VK_MENU,down(0x38));
    edges+=appPress(t,ctx,VK_MENU,static_cast<LPARAM>(down(0x38)|0x80000000u));
    check(edges==2,"an unarmed Alt down and release still reach the application");}
-  // 3) configured Ctrl: while armed the application receives 0 Ctrl edges.
+  // 3) configured Ctrl: a solitary release reaches the beta15 mode handler once.
   configuredModifier=1;configuredScope=0;
-  {WeaselTSF t;t.physicalModifiers=1;unsigned edges=0;
-   edges+=appPress(t,ctx,VK_CONTROL,down(0x1d));
-   edges+=appPress(t,ctx,VK_CONTROL,static_cast<LPARAM>(down(0x1d)|0x80000000u));
-   check(edges==0,"configured Ctrl: an armed Ctrl down and release never reach the application");}
+  {WeaselTSF t;t.physicalModifiers=1;BOOL ctrlEaten=FALSE;
+   t.OnTestKeyDown(&ctx,VK_CONTROL,down(0x1d),&ctrlEaten);
+   check(ctrlEaten&&t._novaModifierEdgeBypass[edgeSlot(VK_CONTROL,false)],"armed standalone Ctrl down is owned");
+   t.OnKeyDown(&ctx,VK_CONTROL,down(0x1d),&ctrlEaten);
+   check(ctrlEaten,"armed standalone Ctrl Real-down stays paired");
+   t.physicalModifiers=0;ctrlEaten=FALSE;
+   t.OnTestKeyUp(&ctx,VK_CONTROL,static_cast<LPARAM>(down(0x1d)|0x80000000u),&ctrlEaten);
+   check(ctrlEaten&&t.calls==1&&t.m_client.calls==1,"standalone Ctrl Test-up reaches mode handler once");
+   t.OnKeyUp(&ctx,VK_CONTROL,static_cast<LPARAM>(down(0x1d)|0x80000000u),&ctrlEaten);
+   check(ctrlEaten&&t.calls==1&&t.m_client.calls==1,"standalone Ctrl Real-up does not double-process");}
   // 4) not armed: the application keeps the Ctrl edges exactly as before.
   {WeaselTSF t;t.physicalModifiers=1;t.authorizedState=false;unsigned edges=0;
    edges+=appPress(t,ctx,VK_CONTROL,down(0x1d));
