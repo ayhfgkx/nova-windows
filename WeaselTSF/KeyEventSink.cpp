@@ -790,24 +790,33 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
         _LetterJumpArmed())
       nova::keyhook::OnModifierPressed(modifierGroup);
     bool& judged = _novaModifierEdgeJudged[slot];
+    // A fresh physical down after a Test-only release must not inherit the old edge.
+    if (!keyUp && !modifierRepeat && !judged) {
+      bypass = false;
+      _novaModifierEdgeChord[slot] = false;
+      _novaReinject.ClearOwnedEdge(static_cast<std::size_t>(slot));
+    }
     // 抬起、重复按下和 Real 阶段沿用首次判定，避免应用只收到半个组合键。
     if (keyUp || (judged && (modifierRepeat || bypass || realEvent))) {
       if (bypass) {
         if (keyUp && modifierGroup == nova::tsf::kControl &&
             !_novaModifierEdgeChord[slot]) {
+          judged = false;
           if (realEvent) {
-            judged = false;
             bypass = false;
+            _novaModifierEdgeChord[slot] = false;
             _novaReinject.ClearOwnedEdge(static_cast<std::size_t>(slot));
           }
           return false;
         }
         *pfEaten = TRUE;
-        if (keyUp && realEvent) {
+        if (keyUp) {
           judged = false;
-          bypass = false;
-          _novaModifierEdgeChord[slot] = false;
-          _novaReinject.ClearOwnedEdge(static_cast<std::size_t>(slot));
+          if (realEvent) {
+            bypass = false;
+            _novaModifierEdgeChord[slot] = false;
+            _novaReinject.ClearOwnedEdge(static_cast<std::size_t>(slot));
+          }
         }
         return true;
       }
