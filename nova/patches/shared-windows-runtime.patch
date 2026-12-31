@@ -90,12 +90,14 @@ index 3c03340..103732e 100644
  end
  local active_lookup_count = 0
  local rng_seeded = false
-@@ -174,6 +179,8 @@ local READABLE_PROPS = {
+@@ -223,8 +223,10 @@ local READABLE_PROPS = {
+     nova_cursor = true,
      nova_idle_state = true,
      nova_idle_ms = true,
      nova_plugins_gen = true,
 +    nova_aux_scheme = true,
 +    nova_aux_dir = true,
+     nova_candidate_count = true,
  }
  
  local function unwrap_ctx(c)
@@ -270,8 +272,7 @@ diff --git a/nova-schema/lua/nova_navigation.lua b/nova-schema/lua/nova_navigati
 index 22ba3d8..85b5b19 100644
 --- a/nova-schema/lua/nova_navigation.lua
 +++ b/nova-schema/lua/nova_navigation.lua
-@@ -166,8 +166,17 @@ function M.move(ctx, position, before)
-     end
+@@ -183,3 +183,12 @@ function M.move(ctx, position, before)
      if not quanpin.navigation_move(ctx, position) then tree_keys.set_cursor(ctx, position, true) end
      local cursor = ctx:get_property("nova_cursor") or ""
 +    local caret = tonumber(cursor)
@@ -284,6 +285,7 @@ index 22ba3d8..85b5b19 100644
 +        tree_keys.mark_char(ctx)
 +    end
      ctx:set_property("nova_jump_before", before and (state.input .. "|" .. cursor) or "")
+@@ -195,4 +204,4 @@ function M.move(ctx, position, before)
 -    -- 轮选中的整段拆音词仍由原来的列表确认；只迁移光标签名，不改写输入。
 +    -- 候选重译后继续保留轮选上下文；输入编码本身不改写。
      ctx:set_property("nova_cycle", cycle and (cycle .. ":" .. cursor .. ":" .. state.input) or "")
