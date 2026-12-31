@@ -233,7 +233,7 @@ int main(){
   }
   // Default scope owns only the live w/u/m initials, and reacts to set/scope changes.
   { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k); configuredScope=0;
-    check(i._InitPreservedKey(),"dynamic-scope manager initialization");i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;publish(i);
+    check(i._InitPreservedKey(),"dynamic-scope manager initialization");i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpContext=&ctx1;i._novaLetterJumpAborted=FALSE;publish(i);
     i._novaKeyCapture.letters = (1u << 22) | (1u << 20) | (1u << 12);
     i._RefreshLetterJumpPreservedKeys();
     for(int l=0;l<26;++l) check(k.present[0][l]==(l==22||l==20||l==12),"default scope registers only w/u/m");
@@ -260,7 +260,7 @@ int main(){
     doc.topHr=E_FAIL;check(!i._LetterJumpAuthorized(&ctx1),"GetTop failure denied");doc.topHr=S_OK;
   }
   // Failed per-key Preserve and Unpreserve retain truthful ownership and retry.
-  { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k); check(i._InitPreservedKey(),"init for partial failures");i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;publish(i);
+  { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k); check(i._InitPreservedKey(),"init for partial failures");i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpContext=&ctx1;i._novaLetterJumpAborted=FALSE;publish(i);
     k.preserveFail[0][2]=true;i._RefreshLetterJumpPreservedKeys();check(!i._novaLetterJumpOwned[0][2]&&!k.present[0][2],"failed preserve is not owned");
     k.preserveFail[0][2]=false;i._RefreshLetterJumpPreservedKeys();check(i._novaLetterJumpOwned[0][2]&&k.present[0][2],"failed preserve retried");
     configuredScope=0;i._novaKeyCapture.scope=0;i._novaKeyCapture.letters[3]=false;i._RefreshLetterJumpPreservedKeys();
@@ -274,7 +274,7 @@ int main(){
     k.unpreserveFail[0][4]=false;i._RefreshLetterJumpPreservedKeys();check(!i._novaLetterJumpOwned[0][4]&&!k.present[0][4],"failed unpreserve retried");
   }
   // A replacement manager cannot inherit/erase an old manager's failed ledger.
-  { ITfThreadMgr oldT,newT; ITfKeystrokeMgr oldK,newK; WeaselTSF i; setup(i,oldT,oldK);check(i._InitPreservedKey(),"old manager init");i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;publish(i);i._RefreshLetterJumpPreservedKeys();
+  { ITfThreadMgr oldT,newT; ITfKeystrokeMgr oldK,newK; WeaselTSF i; setup(i,oldT,oldK);check(i._InitPreservedKey(),"old manager init");i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpContext=&ctx1;i._novaLetterJumpAborted=FALSE;publish(i);i._RefreshLetterJumpPreservedKeys();
     oldK.unpreserveFail[0][7]=true; i._pThreadMgr=&newT;newT.keys=&newK;
     check(!i._InitPreservedKey(),"manager switch blocked while cleanup incomplete");
     check(i._novaLetterJumpMgr==&oldK&&i._novaLetterJumpOwned[0][7]&&oldK.present[0][7],"old manager and ledger retained");
@@ -293,7 +293,7 @@ int main(){
   // Stale response refreshes cannot undo invalidation; a new valid input can.
   { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k);
     check(i._InitPreservedKey(),"manager init for input restoration");
-    i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;publish(i);
+    i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpContext=&ctx1;i._novaLetterJumpAborted=FALSE;publish(i);
     i._RefreshLetterJumpPreservedKeys();check(k.present[0][0],"initial registration before invalidation");
     for(unsigned cause=0;cause<3;++cause) {
       // Exercise abort, lost context, and their combined cleanup independently.
@@ -404,7 +404,7 @@ int main(){
   }
   { ITfThreadMgr t; ITfKeystrokeMgr k; WeaselTSF i; setup(i,t,k);
     check(i._InitPreservedKey(), "manager init before context switch");
-    i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;
+    i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpContext=&ctx1;i._novaLetterJumpAborted=FALSE;
     i._novaKeyCapture=nova::ParseKeyCapture(L"v1,4,0,33554433,1,0");
     i._RefreshLetterJumpKeyHook();i._RefreshLetterJumpPreservedKeys();
     check(i._novaLetterJumpHookState.armed && i._novaLetterJumpHookState.candidateMask==33554433 &&
