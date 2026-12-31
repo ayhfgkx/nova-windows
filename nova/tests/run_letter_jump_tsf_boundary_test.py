@@ -216,7 +216,7 @@ int main(){
           "queued tap from old focus generation cannot authorize the new context");
   }
   // Only configured group is registered: 26 keys, and a second refresh is stable.
-  { WeaselTSF i; ITfThreadMgr t; ITfKeystrokeMgr k; setup(i,t,k); check(i._InitPreservedKey(),"manager initialization"); i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;publish(i);i._RefreshLetterJumpPreservedKeys();
+  { WeaselTSF i; ITfThreadMgr t; ITfKeystrokeMgr k; setup(i,t,k); check(i._InitPreservedKey(),"manager initialization"); i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpContext=&ctx1;i._novaLetterJumpAborted=FALSE;publish(i);i._RefreshLetterJumpPreservedKeys();
     unsigned n=0; for(int g=0;g<3;++g)for(int l=0;l<26;++l){check(i._novaLetterJumpOwned[g][l]==(g==0),"only selected group ownership");check(k.present[g][l]==(g==0),"only selected group registration");n+=k.present[g][l];}
     check(n==26&&k.preserveCalls==26,"exactly 26 selected keys");i._RefreshLetterJumpPreservedKeys();check(k.preserveCalls==26,"idempotent refresh"); }
   // If disarm publishes off but its uninstall message fails, identical capture must retry arm.
