@@ -597,9 +597,9 @@ int main(){
   standaloneCtrl.OnKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
   ctrlEaten=FALSE;
   standaloneCtrl.OnTestKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
-  check(!ctrlEaten&&standaloneCtrl.calls==1,"standalone Ctrl Test-up reaches the beta15 mode-release path");
+  check(ctrlEaten&&standaloneCtrl.calls==1&&standaloneCtrl.m_client.calls==1,"standalone Ctrl Test-up reaches and is consumed by the beta15 mode-release path once");
   standaloneCtrl.OnKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
-  check(standaloneCtrl.calls==1&&standaloneCtrl.m_client.calls==1,"standalone Ctrl Test/Real pair applies exactly one beta15 mode release");
+  check(ctrlEaten&&standaloneCtrl.calls==1&&standaloneCtrl.m_client.calls==1,"standalone Ctrl Real-up is paired without duplicate processing");
   WeaselTSF ctrlLetter;ctrlLetter.physicalModifiers=0;ctrlEaten=FALSE;
   ctrlLetter.OnTestKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
   ctrlLetter.OnKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
@@ -684,7 +684,8 @@ def main():
                       "wrong-scan key-up cannot release", "mode change after Test preserves Preserved debt",
                       "pending one-key syllable b locates in every mode", "Preserved/Test/Real single dispatch",
                       "configured Ctrl+Alt: invalid plugin capture", "a left Ctrl down is never released by a right Ctrl up",
-                      "standalone Ctrl Test/Real pair applies exactly one beta15 mode release",
+                      "standalone Ctrl Test-up reaches and is consumed by the beta15 mode-release path once",
+                      "standalone Ctrl Real-up is paired without duplicate processing",
                       "Ctrl+noncandidate miss is marked chord before complete application replay",
                       "second modifier down marks Ctrl press as chord",
                       "successful Ctrl+letter Test/Real release never enters mode path twice",
