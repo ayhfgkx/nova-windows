@@ -75,7 +75,9 @@ class SettingsSmokeContracts(unittest.TestCase):
         self.assertNotIn("-PluginPackage", WORKFLOW)
 
     def test_only_owned_process_is_closed_or_stopped(self):
-        self.assertIn("ResizeForSmoke($window, 760, 1200)", SOURCE)
+        self.assertNotIn("ResizeForSmoke", SOURCE)
+        self.assertIn("Core option button is hidden: $id", SOURCE)
+        self.assertIn("Assert-InClient $window $control", SOURCE)
         self.assertEqual(SOURCE.count("Start-Process"), 1)
         self.assertIn("$script:process = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru", SOURCE)
         self.assertEqual(SOURCE.count(".Kill()"), 1)
