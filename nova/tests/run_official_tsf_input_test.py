@@ -12,12 +12,13 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "66ca80b04b58bc6e70ea25c01cb65ad2d75b889f"  # Beta15 includes the single-Ctrl mode-release fix.
 NAMES = ("OnTestKeyDown", "OnKeyDown", "OnTestKeyUp", "OnKeyUp")
+HELPERS = ("IsModeKeyRelease",)
 
 
-def extract(source, name):
-    matches = list(re.finditer(r"^STDMETHODIMP WeaselTSF::" + name + r"\([^{};]*\)\s*\{", source, re.M))
+def extract_definition(source, name, pattern, description):
+    matches = list(re.finditer(pattern, source, re.M))
     if len(matches) != 1:
-        raise ValueError(name + ": expected exactly one official callback")
+        raise ValueError(name + ": expected exactly one " + description)
     start = matches[0].start()
     end = matches[0].end()
     # Mask literals/comments for brace balancing without changing source offsets.
@@ -28,9 +29,18 @@ def extract(source, name):
         depth += (structural[end] == "{") - (structural[end] == "}")
         end += 1
     if depth:
-        raise ValueError(name + ": unbalanced official callback")
-    body = source[start:end]
-    return body
+        raise ValueError(name + ": unbalanced " + description)
+    return source[start:end]
+
+
+def extract(source, name):
+    pattern = r"^STDMETHODIMP WeaselTSF::" + name + r"\([^{};]*\)\s*\{"
+    return extract_definition(source, name, pattern, "official callback")
+
+
+def extract_static_helper(source, name):
+    pattern = r"^static\s+bool\s+" + name + r"\([^{};]*\)\s*\{"
+    return extract_definition(source, name, pattern, "static helper")
 
 
 HARNESS = r'''
@@ -182,7 +192,9 @@ def main():
         if current != extract(official, name):
             raise ValueError(name + ": ordinary callback differs from official fallback")
         ordinary.append(current)
-    methods = "\n\n".join(extract(source, name) for name in NAMES)
+    methods = "\n\n".join(
+        [extract_static_helper(source, name) for name in HELPERS] +
+        [extract(source, name) for name in NAMES])
     print("PASS: four ordinary callback fallbacks match official baseline; narrow route extracted", flush=True)
     if args.self_test:
         return
