@@ -800,7 +800,7 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
     if (keyUp || (judged && (modifierRepeat || bypass || realEvent))) {
       if (bypass) {
         if (keyUp && modifierGroup == nova::tsf::kControl &&
-            !_novaModifierEdgeChord[slot]) {
+            !_novaModifierEdgeChord[slot] && _LetterJumpArmed()) {
           judged = false;
           if (realEvent) {
             bypass = false;
