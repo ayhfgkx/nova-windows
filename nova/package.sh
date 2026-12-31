@@ -149,7 +149,7 @@ rm -rf "$D"
   shared="$stage/nova-macos"
   git clone -q --shared --no-checkout . "$windows"
   git clone -q --shared --no-checkout -c core.autocrlf=false "$MACOS" "$shared"
-  git -C "$shared" checkout -q --detach c62b89e4be2ec939cd2c3fa4b7f8419e1aaed24d
+  git -C "$shared" checkout -q --detach 091dcb48053c08644b1d92abebbbdfa137b2f938
   D="$windows/output/nova-data"
   mkdir -p "$windows/nova/win-setup" "$windows/nova/patches" "$D"
   cp nova/win-setup/stage_navigation_runtime.py "$windows/nova/win-setup/"
