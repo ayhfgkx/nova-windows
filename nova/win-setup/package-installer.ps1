@@ -30,7 +30,7 @@ function Get-Digest([string]$Path) {
 }
 try {
     $sharedCommit = Get-Commit "$root/nova-macos"
-    if ($sharedCommit -ne 'd808dbcbd71684c85a46ab9ffbe53f52abd691b1') { throw 'Unpinned shared sources' }
+    if ($sharedCommit -ne 'c62b89e4be2ec939cd2c3fa4b7f8419e1aaed24d') { throw 'Unpinned shared sources' }
     $sourceCommit = Get-Commit $repo
     if ($env:GITHUB_SHA -and $sourceCommit -ne $env:GITHUB_SHA) { throw 'Build source does not match selected workflow revision' }
     if (!(Test-Path -LiteralPath "$output/navigation-runtime-source.json" -PathType Leaf)) { throw 'Prepare the verified navigation runtime first' }

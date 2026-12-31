@@ -22,6 +22,8 @@ enum : unsigned {
 
 // 钩子线程向跳转窗口发的消息(带字母下标)。
 constexpr UINT kJumpMessage = WM_APP + 0x51;
+// A swallowed standalone Ctrl tap is delivered to the TSF owner on its UI thread.
+constexpr UINT kModeTapMessage = WM_APP + 0x59;
 // 有限 Alt+J/W 决策诊断；由 TSF 窗口记录，不在低层回调写文件。
 constexpr UINT kHookDiagnosticMessage = WM_APP + 0x52;
 constexpr UINT kTsfRouteDiagnosticMessage = WM_APP + 0x53;
@@ -84,6 +86,7 @@ struct Snapshot {
   std::atomic<unsigned> configured{0};
   std::atomic<unsigned> scope{0};
   std::atomic<unsigned> candidateMask{0};
+  std::atomic<unsigned> generation{0};
   std::atomic<HWND> window{nullptr};
 };
 
@@ -97,7 +100,8 @@ bool UpdateArmed(HWND window,
                  unsigned configuredModifier,
                  unsigned scope,
                  unsigned candidateMask,
-                 bool enabled);
+                 bool enabled,
+                 unsigned generation = 0);
 
 // 武装状态下用户按下了配置的那个修饰键:装上/换手钩子,并把该修饰键记进钩子
 // 自己的按键状态机(装钩子时异步键状态可能还没更新)。
@@ -106,6 +110,7 @@ void OnModifierPressed(unsigned modifierGroup);
 // 纯判定(单元测试直接编译本实现来验证)。
 struct Event {
   unsigned vk = 0;
+  unsigned scanCode = 0;
   bool extended = false;
   bool keyUp = false;
   unsigned physical = 0;
@@ -117,11 +122,12 @@ struct Decision {
   bool chord = false;
   bool edge = false;  // 本钩子接管的修饰键按下/抬起边沿
   bool rearm = false;  // 新修饰键按下后,让后续字母先到本钩子
+  bool modeTap = false;
   int index = -1;
   unsigned modifier = 0;
 };
 Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask,
-                unsigned ownedEdges = 0);
+                unsigned ownedEdges = 0, unsigned chordUsed = 0);
 
 }  // namespace keyhook
 }  // namespace nova

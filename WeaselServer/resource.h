@@ -46,6 +46,8 @@
 #define ID_NOVA_LAST_ALTS               40037
 #define ID_NOVA_ENGLISH                 40036
 #define ID_NOVA_EXPORT_LOGS             40037
+#define ID_NOVA_JIANPIN                 40038
+#define ID_NOVA_TYPO_CORRECT            40039
 
 // Next default values for new objects
 // 

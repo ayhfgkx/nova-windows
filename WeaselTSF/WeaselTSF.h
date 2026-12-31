@@ -294,6 +294,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   bool _novaLetterJumpOwned[3][26] = {};
   BOOL _novaLetterJumpHasFocus = FALSE;
   BOOL _novaLetterJumpAborted = TRUE;
+  unsigned _novaModeTapGeneration = 1;
   com_ptr<ITfContext> _novaLetterJumpContext;
   nova::tsf::LetterJumpDispatch _novaLetterJumpDispatch;
   nova::KeyCapture _novaKeyCapture;
@@ -305,12 +306,14 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   // 槽位编号 = vk 序号（Ctrl: 0/1/2，Alt: 3/4/5）× extended
   // 位（0=左/通用，1=右）， 共 12 组；每个 (vk, extended) 组合各自独立记录，
   // 所以「左 Ctrl 的 down」永远不会被「右 Ctrl 的 up」配对吃掉。
-  // _novaModifierEdgeBypass 为真表示：这一次按下已经被输入法吞掉
-  // （应用看不到它的 down/up），因此配对的 up 也必须由输入法吞掉。
+  // _novaModifierEdgeBypass 为真表示这次 down 被输入法吞掉。
+  // _novaModifierEdgeChord 只在它随后组成已派发的定位 chord 时置位；孤立 Ctrl up
+  // 仍需交给 ascii_composer 处理单键模式切换。
   // _novaModifierEdgeJudged 为真表示：这一次按下的归属已经判定过，
   // Real 阶段必须沿用同一判定，不能在一次按下的中途翻转归属。
   bool _novaModifierEdgeBypass[12] = {};
   bool _novaModifierEdgeJudged[12] = {};
+  bool _novaModifierEdgeChord[12] = {};
 
   // Nova 最高优先级模式:把「武装状态 + 候选集合 + 配置修饰键」发布给低层钩子。
   // 只在有候选框的窗口期装上钩子,组字结束就拆掉;默认关闭(插件 capture opt-in)。
@@ -320,10 +323,12 @@ class WeaselTSF : public ITfTextInputProcessorEx,
     unsigned configured = 0;
     unsigned scope = 0;
     unsigned candidateMask = 0;
+    unsigned generation = 0;
     bool operator==(const LetterJumpHookState& other) const {
       return armed == other.armed && enabled == other.enabled &&
              configured == other.configured && scope == other.scope &&
-             candidateMask == other.candidateMask;
+             candidateMask == other.candidateMask &&
+             generation == other.generation;
     }
   };
   void _RefreshLetterJumpKeyHook();

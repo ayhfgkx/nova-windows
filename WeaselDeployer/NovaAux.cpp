@@ -67,7 +67,10 @@ std::wstring scheme_name(const std::wstring& id) {
 }
 
 bool needs_rebuild() {
-  return current() != nova::kNativeAux &&
+  const std::wstring cur = current();
+  if (nova::aux_built_scheme() != cur)
+    return true;
+  return cur != nova::kNativeAux &&
          nova::reg_string(L"NovaAuxStamp") != base_stamp();
 }
 
@@ -192,6 +195,7 @@ bool Builder::run(const std::wstring& scheme) {
       return false;
     nova::set_reg_string(L"NovaAux", L"");
     nova::set_reg_string(L"NovaAuxStamp", L"");
+    nova::set_aux_built_scheme(nova::kNativeAux);
     end();
     return true;
   }
@@ -257,6 +261,7 @@ bool Builder::run(const std::wstring& scheme) {
 
   nova::set_reg_string(L"NovaAux", scheme);
   nova::set_reg_string(L"NovaAuxStamp", base_stamp());
+  nova::set_aux_built_scheme(scheme);
   end();
   return true;
 }

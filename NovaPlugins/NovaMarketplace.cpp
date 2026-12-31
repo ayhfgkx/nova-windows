@@ -600,6 +600,10 @@ bool parse_json(const std::string& utf8, JsonValue* out, std::string* error) {
 std::string MarketEntry::type_name() const {
   if (type == "shuangpin")
     return u8"双拼方案";
+  if (type == "engine")
+    return u8"输入引擎";
+  if (type == "phonoshape")
+    return u8"智能音形";
   if (type == "table")
     return u8"码表方案";
   if (type == "aux")
@@ -1171,7 +1175,7 @@ static std::wstring download_package(const MarketEntry& entry,
     return L"插件「" + u8tow(entry.name) + L"」没有可用的下载地址。";
   }
 
-  const uint64_t max_bytes = (entry.type == "model") ? kMaxModelBytes : kMaxPluginBytes;
+  const uint64_t max_bytes = (entry.type == "model" || entry.type == "voice") ? kMaxModelBytes : kMaxPluginBytes;
   if (entry.size > 0 && static_cast<uint64_t>(entry.size) > max_bytes) {
     return L"插件包大小超过安全上限。";
   }

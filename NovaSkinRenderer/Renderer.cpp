@@ -21,8 +21,11 @@ using Microsoft::WRL::ComPtr;
 class Skin {
  public:
   bool Read(const fs::path& dir);
-  bool Arrange(const NovaUIRegions& regions, Layout& result);
-  bool Paint(ID2D1RenderTarget* target);
+  bool Arrange(const NovaUIRegions& regions,
+               const NovaUIChipRegion* chips,
+               int chip_count,
+               Layout& result);
+  bool Paint(ID2D1RenderTarget* target, int z_layer);
   void Invalidate() { plan_.reset(); }
 
  private:
@@ -154,21 +157,26 @@ D2D1_RECT_F Rect(const NovaUIRect& r) {
                      float(r.y + r.height));
 }
 
-bool Skin::Arrange(const NovaUIRegions& regions, Layout& result) {
-  plan_.reset(nova_skin_arrange(spec_.get(), sizes_.data(),
-                                static_cast<int>(sizes_.size()), &regions));
+bool Skin::Arrange(const NovaUIRegions& regions,
+                   const NovaUIChipRegion* chips,
+                   int chip_count,
+                   Layout& result) {
+  plan_.reset(nova_skin_arrange_v2(spec_.get(), sizes_.data(),
+                                   static_cast<int>(sizes_.size()), &regions,
+                                   chips, chip_count));
   const auto* plan = nova_skin_plan_view(plan_.get());
-  if (!plan || !plan->cmd_count)
+  if (!plan)
     return false;
   const auto& e = plan->extra;
   result.extra = {float(e.left), float(e.top), float(e.right), float(e.bottom)};
   result.frame = Rect(plan->frame_rect);
+  result.replaces = plan->replaces;
   return true;
 }
 
-bool Skin::Paint(ID2D1RenderTarget* target) {
+bool Skin::Paint(ID2D1RenderTarget* target, int z_layer) {
   const auto* plan = nova_skin_plan_view(plan_.get());
-  if (!target || !plan || !plan->cmd_count)
+  if (!target || !plan)
     return false;
   if (target_.Get() != target) {
     bitmaps_.clear();
@@ -196,6 +204,8 @@ bool Skin::Paint(ID2D1RenderTarget* target) {
   target->GetTransform(&matrix);
   for (int i = 0; i < plan->cmd_count; ++i) {
     const auto& cmd = plan->cmds[i];
+    if (cmd.z_layer != z_layer)
+      continue;
     auto dest = Rect(cmd.dst_rect);
     if (cmd.is_frame_patch && matrix._11 > 0 && matrix._22 > 0 &&
         matrix._12 == 0 && matrix._21 == 0) {
@@ -236,6 +246,8 @@ void WINAPI Close(void* handle) noexcept {
 
 BOOL WINAPI Arrange(void* handle,
                     const NovaUIRegions* view,
+                    const NovaUIChipRegion* chips,
+                    int chip_count,
                     Layout* result) noexcept {
   if (result)
     *result = {};
@@ -243,19 +255,21 @@ BOOL WINAPI Arrange(void* handle,
   if (!skin)
     return FALSE;
   skin->Invalidate();
-  if (!view || !result)
+  if (!view || !result || chip_count < 0 || (chip_count > 0 && !chips))
     return FALSE;
   try {
-    return skin->Arrange(*view, *result);
+    return skin->Arrange(*view, chips, chip_count, *result);
   } catch (...) {
     skin->Invalidate();
     return FALSE;
   }
 }
 
-BOOL WINAPI Paint(void* handle, ID2D1RenderTarget* target) noexcept {
+BOOL WINAPI Paint(void* handle,
+                  ID2D1RenderTarget* target,
+                  int z_layer) noexcept {
   try {
-    return handle && static_cast<Skin*>(handle)->Paint(target);
+    return handle && static_cast<Skin*>(handle)->Paint(target, z_layer);
   } catch (...) {
     return FALSE;
   }

@@ -275,6 +275,7 @@ STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
 }
 STDMETHODIMP WeaselTSF::OnKillThreadFocus() {
   _novaLetterJumpHasFocus = FALSE;
+  _ResetLetterJumpContext();
   _novaInputModeTip.Hide();
   try {
     _AbortComposition();
@@ -310,7 +311,7 @@ STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
   }
 
   if (!isActivated) {
-    _novaLetterJumpAborted = TRUE;
+    _ResetLetterJumpContext();
     _novaKeyCapture = {};
     _RefreshLetterJumpKeyHook();
     _RefreshLetterJumpPreservedKeys();

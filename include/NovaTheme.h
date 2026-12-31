@@ -31,6 +31,7 @@
 #include <atomic>
 #include <cwctype>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -447,6 +448,83 @@ inline ThemePtr current(fs::path* skin_theme_path = nullptr) {
                            ? cached_path
                            : fs::path();
   return cached;
+}
+
+inline bool is_input_box_mode() {
+  ThemePtr t = current();
+  const char* mode = t ? nova_ui_theme_get(t.get(), "layout/mode") : nullptr;
+  return mode && std::string(mode) == "input_box";
+}
+
+#else
+
+inline bool is_input_box_mode() {
+  const fs::path p = current_path();
+  if (p.empty())
+    return false;
+  std::ifstream in(p, std::ios::binary);
+  if (!in)
+    return false;
+  auto trim_ascii = [](const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r'))
+      ++a;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r'))
+      --b;
+    return s.substr(a, b - a);
+  };
+  auto unquote = [&](const std::string& raw) {
+    const std::string s = trim_ascii(raw);
+    if (s.size() >= 2 && s.front() == s.back() &&
+        (s.front() == '"' || s.front() == '\''))
+      return s.substr(1, s.size() - 2);
+    return s;
+  };
+  auto strip_comment = [](const std::string& s) {
+    char q = 0;
+    for (size_t i = 0; i < s.size(); ++i) {
+      const char c = s[i];
+      if (q) {
+        if (q == '"' && c == '\\' && i + 1 < s.size())
+          ++i;
+        else if (c == q)
+          q = 0;
+      } else if (c == '"' || c == '\'') {
+        q = c;
+      } else if (c == '#' && (i == 0 || s[i - 1] == ' ' || s[i - 1] == '\t')) {
+        return s.substr(0, i);
+      }
+    }
+    return s;
+  };
+  std::string line, mode;
+  bool in_layout = false;
+  bool first = true;
+  while (std::getline(in, line)) {
+    if (first) {
+      first = false;
+      if (line.size() >= 3 && line.compare(0, 3, "\xEF\xBB\xBF") == 0)
+        line = line.substr(3);
+    }
+    const std::string clean = strip_comment(line);
+    const std::string t = trim_ascii(clean);
+    if (t.empty() || t[0] == '#')
+      continue;
+    const bool indented =
+        !clean.empty() && (clean[0] == ' ' || clean[0] == '\t');
+    const size_t colon = t.find(':');
+    if (colon == std::string::npos)
+      continue;
+    const std::string key = unquote(t.substr(0, colon));
+    const std::string val_raw = trim_ascii(t.substr(colon + 1));
+    if (!indented) {
+      in_layout = (key == "layout" && val_raw.empty());
+      continue;
+    }
+    if (in_layout && key == "mode")
+      mode = unquote(val_raw);
+  }
+  return mode == "input_box";
 }
 
 #endif  // NOVA_THEME_HAS_UI

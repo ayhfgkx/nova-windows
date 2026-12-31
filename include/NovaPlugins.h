@@ -494,6 +494,7 @@ inline std::vector<std::string> split_flow_items(const std::string& s) {
   std::vector<std::string> out;
   std::string buf;
   char quote = 0;
+  int depth = 0;
   for (char c : s) {
     if (quote) {
       if (c == quote)
@@ -502,7 +503,14 @@ inline std::vector<std::string> split_flow_items(const std::string& s) {
     } else if (c == '"' || c == '\'') {
       quote = c;
       buf += c;
-    } else if (c == ',') {
+    } else if (c == '[' || c == '{') {
+      ++depth;
+      buf += c;
+    } else if (c == ']' || c == '}') {
+      if (depth > 0)
+        --depth;
+      buf += c;
+    } else if (c == ',' && depth == 0) {
       out.push_back(buf);
       buf.clear();
     } else {
@@ -784,6 +792,12 @@ inline const std::set<std::string>& font_only_extensions() {
   return v;
 }
 
+// 只有语音模型插件可以带这些扩展名。
+inline const std::set<std::string>& voice_only_extensions() {
+  static const std::set<std::string> v = {"onnx"};
+  return v;
+}
+
 // 打包工具顺手带进来的，忽略。
 inline bool ignored_name(const std::string& name) {
   return name == ".DS_Store" || name == "__MACOSX";
@@ -878,13 +892,13 @@ struct Check {
   static bool supports_type(const std::string& value) {
     static const std::unordered_set<std::string> kTypes = {
         "shuangpin", "aux",  "table",   "dict",  "theme", "keymap",
-        "phrase",    "hook", "algebra", "model", "punct", "font"};
+        "phrase",    "hook", "algebra", "model", "punct", "font", "voice", "phonoshape", "engine"};
     return kTypes.count(value) != 0;
   }
 
   static bool supports_capability(const std::string& value) {
     static const std::unordered_set<std::string> kCaps = {
-        "candidate_annotation", "navigation", "capture_keys", "clear_composition", "override_empty_tree", "toggle_mode",
+        "candidate_annotation", "candidate_column", "navigation", "capture_keys", "clear_composition", "override_empty_tree", "toggle_mode",
         "transform_text"};
     return kCaps.count(value) != 0;
   }
@@ -919,7 +933,7 @@ struct Check {
     if (!supports_type(type)) {
       errors.push_back(
           u8"type 只能是 shuangpin | aux | table | dict | theme | keymap | "
-          u8"phrase | hook | algebra | model | punct | font");
+          u8"phrase | hook | algebra | model | punct | font | voice | phonoshape | engine");
     } else {
       static const std::unordered_set<std::string> kCommonKeys = {
           "id",       "type",        "name",        "version",  "author",
@@ -942,6 +956,9 @@ struct Check {
                 "reranker_weight", "eval", "charmap", "rare"}},
               {"punct", {}},
               {"font", {"families"}},
+              {"voice", {}},
+              {"phonoshape", {}},
+              {"engine", {}},
           };
       const auto& extra = kTypeKeys.at(type);
       for (const auto& k : m.keys) {
@@ -1058,6 +1075,8 @@ struct Check {
     check_settings();
     const char* need = type == "shuangpin" ? "keys.tsv"
                        : type == "aux"     ? "codes.tsv"
+                       : type == "phonoshape" ? "phonoshape.tsv"
+                       : type == "engine"  ? "engine.tsv"
                        : type == "table"   ? "table.tsv"
                        : type == "dict"    ? "words.tsv"
                        : type == "theme"   ? "theme.yaml"
@@ -1067,6 +1086,7 @@ struct Check {
                        : type == "algebra" ? "rules.tsv"
                        : type == "model"   ? "model.gguf"
                        : type == "punct"   ? "symbols.yaml"
+                       : type == "voice"   ? "model.int8.onnx"
                                            : nullptr;
     if (need) {
       auto it = files.find(need);
@@ -1076,6 +1096,21 @@ struct Check {
         check_shuangpin(it->second, syllables);
       else if (type == "aux")
         check_aux(it->second, base);
+      else if (type == "phonoshape") {
+        if (id != "smart-phonoshape" || m.has("settings") ||
+            files.size() != 1 + files.count("README.md") ||
+            it->second != "sp\tzrm\tflypy\tmspy\tsogou\naux\tzrm\tflypy\tmoqi\ndefault\tzrm\tzrm\n")
+          errors.push_back(u8"智能音形声明不符合 V1 规范");
+      } else if (type == "engine") {
+        const std::string expected =
+            (id == "engine-phonoshape") ? "engine\tphonoshape\n"
+            : (id == "engine-classic")  ? "engine\tclassic\n"
+                                        : "";
+        if (expected.empty() || m.has("settings") ||
+            files.size() != 1 + files.count("README.md") ||
+            it->second != expected)
+          errors.push_back(u8"输入引擎声明不符合 V1 规范");
+      }
       else if (type == "table")
         check_table(it->second);
       else if (type == "dict")
@@ -1094,6 +1129,8 @@ struct Check {
         check_model(it->second);
       else if (type == "punct")
         check_punct(it->second);
+      else if (type == "voice")
+        check_voice(files);
     } else if (type == "font") {
       check_font(files);
     }
@@ -1117,10 +1154,13 @@ struct Check {
       if (forbidden_extensions().count(ext) &&
           !(type == "hook" && name == "hook.lua"))
         errors.push_back(name + u8"：插件只能带数据，不能带脚本或可执行文件");
-      else if (model_only_extensions().count(ext) && type != "model")
+      else if (model_only_extensions().count(ext) &&
+               !(type == "model" || (type == "voice" && ext == "json")))
         errors.push_back(name + u8"：只有模型插件可以带 ." + ext + u8" 文件");
       else if (font_only_extensions().count(ext) && type != "font")
         errors.push_back(name + u8"：只有字体插件可以带 ." + ext + u8" 文件");
+      else if (voice_only_extensions().count(ext) && type != "voice")
+        errors.push_back(name + u8"：只有语音模型插件可以带 ." + ext + u8" 文件");
       else if (hash != listed.end()) {
         std::string actual;
         if (precomputed_hashes) {
@@ -1597,6 +1637,12 @@ struct Check {
     static const std::unordered_set<std::string> kDecoKeys = {
         "image", "side",    "mode",    "layer", "width", "x",
         "y",     "opacity", "spacing", "count", "avoid"};
+    static const std::unordered_set<std::string> kSlotKeys = {
+        "preedit_skin",     "candidates_skin", "chip_skin",
+        "chip_blue_skin",   "chip_purple_skin", "chip_orange_skin",
+        "chip_green_skin",  "chip_focus_skin"};
+    static const std::unordered_set<std::string> kSlotFields = {
+        "image", "slice", "padding", "opacity"};
     static const std::unordered_set<std::string> kSides = {"left", "right",
                                                            "top", "bottom"};
     static const std::unordered_set<std::string> kModes = {
@@ -1619,10 +1665,12 @@ struct Check {
     bool in_decorations = false;
     std::set<std::string> seen;
     bool has_version = false;
+    int skin_version = 1;
     std::string frame_name;
     bool has_slice = false;
     std::array<int, 4> slice_vals{};
     std::vector<std::string> raw_decorations;
+    std::map<std::string, std::string> raw_slots;
     bool too_many_decos = false;
     bool bad_deco_fmt = false;
 
@@ -1668,10 +1716,12 @@ struct Check {
       int iv = 0;
       std::array<int, 4> ins{};
       if (key == "version") {
-        if (!parse_skin_int(val, 1, 1, &iv))
-          errors.push_back(u8"skin.yaml 的 version 必须为 1");
-        else
+        if (!parse_skin_int(val, 1, 2, &iv)) {
+          errors.push_back(u8"skin.yaml 的 version 必须为 1 或 2");
+        } else {
+          skin_version = iv;
           has_version = true;
+        }
       } else if (key == "wrap") {
         const std::string sv = detail::scalar(val);
         if (sv != "panel" && sv != "main_row")
@@ -1709,6 +1759,8 @@ struct Check {
           in_decorations = true;
         else if (val != "[]")
           errors.push_back(u8"skin.yaml 的 decorations 格式不对");
+      } else if (kSlotKeys.count(key)) {
+        raw_slots[key] = val;
       } else {
         errors.push_back(u8"skin.yaml 含有未知字段：" + key);
       }
@@ -1716,14 +1768,81 @@ struct Check {
 
     if (!has_version)
       errors.push_back(u8"skin.yaml 缺少 version");
-    if (frame_name.empty())
-      errors.push_back(u8"skin.yaml 缺少 frame");
-    if (!has_slice)
-      errors.push_back(u8"skin.yaml 缺少 slice");
+    const bool has_frame = !frame_name.empty();
+    if (skin_version == 1) {
+      if (!raw_slots.empty())
+        errors.push_back(u8"skin.yaml 的部件皮肤槽位需要 version: 2");
+      if (!has_frame)
+        errors.push_back(u8"skin.yaml 缺少 frame");
+      if (!has_slice)
+        errors.push_back(u8"skin.yaml 缺少 slice");
+    } else {
+      if (has_frame != has_slice)
+        errors.push_back(u8"skin.yaml 的 frame 与 slice 必须同时指定");
+      if (!has_frame && raw_slots.empty())
+        errors.push_back(
+            u8"skin.yaml 的 version 2 至少需要 frame 或一个部件皮肤槽位");
+    }
 
     std::vector<std::pair<std::string, int>> deco_dims;
     std::set<std::string> missing_reported;
     bool deco_dim_err = false;
+    struct SlotSliceCheck {
+      std::string slot;
+      std::string img;
+      std::array<int, 4> slice;
+    };
+    std::vector<SlotSliceCheck> slot_slices;
+    if (skin_version == 2) {
+      for (const auto& kv_slot : raw_slots) {
+        const std::string& slot = kv_slot.first;
+        std::map<std::string, std::string> m;
+        if (!parse_skin_inline_map(kv_slot.second, &m)) {
+          errors.push_back(u8"skin.yaml 的 " + slot + u8" 格式不对");
+          continue;
+        }
+        for (const auto& kv : m) {
+          if (!kSlotFields.count(kv.first))
+            errors.push_back(u8"skin.yaml 的 " + slot + u8" 含有未知字段：" +
+                             kv.first);
+        }
+        auto it_img = m.find("image");
+        const std::string img =
+            it_img == m.end() ? std::string() : it_img->second;
+        if (!is_png_name(img)) {
+          errors.push_back(u8"skin.yaml 的 " + slot + u8" 缺少合法 PNG 图片");
+        } else {
+          referenced.insert(img);
+          if (!files.count(img) && !missing_reported.count(img)) {
+            errors.push_back(u8"skin.yaml 引用的图片不在插件里：" + img);
+            missing_reported.insert(img);
+          }
+        }
+        auto it_slice = m.find("slice");
+        std::array<int, 4> sv{};
+        if (it_slice == m.end() ||
+            !parse_skin_insets(it_slice->second, static_cast<int>(kSkinMaxEdge),
+                               &sv)) {
+          errors.push_back(u8"skin.yaml 的 " + slot +
+                           u8" 的 slice 应为 4 个 0 到 2048 的整数");
+        } else if (is_png_name(img)) {
+          slot_slices.push_back({slot, img, sv});
+        }
+        auto it_pad = m.find("padding");
+        std::array<int, 4> pv{};
+        if (it_pad != m.end() && !parse_skin_insets(it_pad->second, 256, &pv)) {
+          errors.push_back(u8"skin.yaml 的 " + slot +
+                           u8" 的 padding 应为 4 个 0 到 256 的整数");
+        }
+        auto it_op = m.find("opacity");
+        int op = 0;
+        if (it_op != m.end() && !parse_skin_int(it_op->second, 0, 100, &op)) {
+          errors.push_back(u8"skin.yaml 的 " + slot +
+                           u8" 的 opacity 应为 0 到 100 的整数");
+        }
+      }
+    }
+
     for (const auto& raw_item : raw_decorations) {
       std::map<std::string, std::string> m;
       if (!parse_skin_inline_map(raw_item, &m)) {
@@ -1807,13 +1926,23 @@ struct Check {
       total_pixels += static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
     }
 
-    if (has_slice) {
+    if (has_slice && !frame_name.empty()) {
       auto fit = png_sizes.find(frame_name);
       if (fit != png_sizes.end()) {
         const uint64_t fw = fit->second.first, fh = fit->second.second;
         if (static_cast<uint64_t>(slice_vals[0]) + slice_vals[2] >= fw ||
             static_cast<uint64_t>(slice_vals[1]) + slice_vals[3] >= fh)
           errors.push_back(u8"skin.yaml 的 slice 超出框体图片尺寸");
+      }
+    }
+
+    for (const auto& sc : slot_slices) {
+      auto sit = png_sizes.find(sc.img);
+      if (sit != png_sizes.end()) {
+        const uint64_t sw = sit->second.first, sh = sit->second.second;
+        if (static_cast<uint64_t>(sc.slice[0]) + sc.slice[2] >= sw ||
+            static_cast<uint64_t>(sc.slice[1]) + sc.slice[3] >= sh)
+          errors.push_back(u8"skin.yaml 的 " + sc.slot + u8" 的 slice 超出图片尺寸");
       }
     }
 
@@ -1871,11 +2000,12 @@ struct Check {
              {"card_radius", "chip_radius", "chip_padding", "connector",
               "branch", "divider", "syllable_separator", "selected_char",
               "preview_alt", "candidate_container", "highlight",
-              "label_format"}},
+              "label_format", "chip_border", "chip_fill", "card_border"}},
             {"colors",
              {"blue", "purple", "orange", "green", "chip_text", "focus",
               "focus_text", "alt_fill", "alt_hover", "card", "text", "dim",
-              "share", "branch", "preedit", "divider", "connector"}},
+              "share", "branch", "preedit", "divider", "connector",
+              "chip_border", "card_border"}},
         };
     bool has_content = false;
     bool has_name = false;
@@ -1997,6 +2127,25 @@ struct Check {
     }
     if (font_count == 0)
       errors.push_back(u8"font 插件至少要有一个字体文件（.ttf / .otf / .ttc）");
+  }
+
+  void check_voice(const Files& files) {
+    for (const auto& kv : files) {
+      const std::string& name = kv.first;
+      const std::string& data = kv.second;
+      const std::string ext = lower(path_extension(name));
+      if (voice_only_extensions().count(ext)) {
+        if (data.empty())
+          errors.push_back(name + u8" 为空");
+      } else if (ext == "txt" || ext == "json" || name == "README.md" ||
+                 name == "LICENSE" || name == "LICENSE.txt") {
+        continue;
+      } else {
+        errors.push_back(
+            name +
+            u8"：voice 插件只能包含语音模型及词表文件（.onnx / .txt / .json）、README.md 或 LICENSE");
+      }
+    }
   }
 
   void check_punct(const std::string& data) {
@@ -2760,6 +2909,8 @@ struct Plugin {
   fs::path dir;
   bool builtin = false;
   bool overrides = false;  // 用户插件，id 和某个内置插件相同（盖住了它）
+  bool uses_semicolon = false;  // 双拼插件是否占用分号键
+  bool has_candidate_annotation = false;  // 钩子插件是否声明 candidate_annotation 只读注释能力
   bool has_static_skin = false;  // 主题清单列出了 skin.yaml，供插件中心提示选装
   std::string preview_sha256;  // 仅记录主题预览图的摘要，扫描时不缓存图片
   std::vector<std::string>
@@ -2773,6 +2924,10 @@ struct Plugin {
       return u8"双拼方案";
     if (type == "aux")
       return u8"辅助码";
+    if (type == "phonoshape")
+      return u8"智能音形";
+    if (type == "engine")
+      return u8"输入引擎";
     if (type == "table")
       return u8"形码方案";
     if (type == "dict")
@@ -2796,7 +2951,9 @@ struct Plugin {
 // 内置插件的排列顺序；其余的（用户导入的）按名字排在后面。
 inline const std::vector<std::string>& builtin_order() {
   static const std::vector<std::string> v = {
-      "zrm", "flypy", "mspy", "sogou", "aux-zrm", "aux-flypy", "aux-moqi"};
+      "zrm",      "flypy",     "mspy",
+      "sogou",    "aux-zrm",   "aux-flypy",
+      "aux-moqi", "engine-phonoshape", "engine-classic"};
   return v;
 }
 
@@ -2830,7 +2987,8 @@ inline Folder read_folder(const fs::path& dir) {
       continue;
     }
     const std::string ext = lower(path_extension(name));
-    if (name == "model.gguf" || font_only_extensions().count(ext)) {
+    if (name == "model.gguf" || font_only_extensions().count(ext) ||
+        voice_only_extensions().count(ext)) {
       std::error_code fec;
       const auto fsz = fs::file_size(e.second, fec);
       if (!fec && fsz > 1024 * 1024) {
@@ -2927,6 +3085,31 @@ inline Plugin make_plugin_from_manifest(
           "默认仅作备选（不抢日常首选），手选一次即由当前 App "
           "记忆提权；仅建议个人小词库或术语表开启。";
       p.settings.push_back(std::move(ps));
+    }
+  }
+  if (p.type == "shuangpin") {
+    p.uses_semicolon = (m.str("semicolon", "false") == "true");
+  } else if (p.type == "hook") {
+    std::vector<std::string> caps;
+    if (auto it = m.lists.find("capabilities"); it != m.lists.end()) {
+      caps = it->second;
+    } else if (const auto* v = m.get("capabilities")) {
+      std::string cur;
+      for (char c : *v) {
+        if (c == ',') {
+          if (!cur.empty()) caps.push_back(trim(cur));
+          cur.clear();
+        } else {
+          cur.push_back(c);
+        }
+      }
+      if (!cur.empty()) caps.push_back(trim(cur));
+    }
+    for (const auto& cap : caps) {
+      if (cap == "candidate_annotation") {
+        p.has_candidate_annotation = true;
+        break;
+      }
     }
   }
   if (p.type == "model") {
@@ -3359,8 +3542,12 @@ inline ImportResult install_folder(
   r.problems = f.errors;
   r.problems.insert(r.problems.end(), check.errors.begin(), check.errors.end());
   const std::string id = check.manifest.str("id");
+  const std::string type = check.manifest.str("type");
+  if (type == "engine") {
+    r.problems.push_back(u8"当前版本暂不支持导入外部输入引擎插件");
+  }
   for (const auto& old : builtins)
-    if (old.builtin && old.id == id && old.type != check.manifest.str("type")) {
+    if (old.builtin && old.id == id && old.type != type) {
       r.problems.push_back(u8"和内置的「" + old.name + u8"」同 id，类型却不同");
       break;
     }
@@ -3416,7 +3603,7 @@ inline ImportResult install_folder(
 inline bool default_on(const std::string& id) {
   static const std::set<std::string> v = {
       "zrm", "flypy", "mspy", "sogou", "aux-zrm", "aux-flypy", "aux-moqi",
-      "keymap-letter-cursor", "aux-code-hint"};
+      "keymap-letter-cursor", "aux-code-hint", "engine-phonoshape"};
   return v.count(id) > 0;
 }
 

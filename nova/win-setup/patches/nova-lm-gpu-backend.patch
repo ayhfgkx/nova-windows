@@ -253,7 +253,7 @@
    auto m = std::make_shared<Model>(model_path);
    if (!m->lm.load(model_path, threads, cap, backend_dir(), false, false, true, prefer_gpu)) return nullptr;
    m->general = true;
-@@ -1271,9 +1286,19 @@
+@@ -1271,8 +1286,18 @@
      base_reranker_w_ = reranker_w_;
      base_memory_syllables_ = memory_syllables_;
      g_want_ent = entity_;
@@ -272,7 +272,6 @@
 +#endif
      if (ready()) announce(engine_->context());
      if (reranker_ready() && engine_->context()) engine_->context()->set_property("nova_lm_reranker_ready", "1");
-     commit_ =engine_->context()->commit_notifier().connect([this](rime::Context *ctx) {
 @@ -1370,6 +1395,43 @@
    }
  

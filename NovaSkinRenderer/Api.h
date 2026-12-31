@@ -7,7 +7,7 @@
 // The client owns COM initialization, the D2D draw pass and the text layout.
 namespace nova_skin {
 
-inline constexpr UINT kVersion = 4;
+inline constexpr UINT kVersion = 5;
 
 struct Insets {
   float left, top, right, bottom;
@@ -17,6 +17,7 @@ struct Insets {
 struct Layout {
   Insets extra;
   D2D1_RECT_F frame;
+  unsigned int replaces = 0;
 };
 
 // Resolve NovaSkinGetApi(kVersion) once. Keep the DLL loaded until close.
@@ -29,8 +30,12 @@ struct Api {
   void*(WINAPI* open)(const wchar_t* theme_path);
   void(WINAPI* close)(void* handle);
   BOOL(WINAPI* arrange)
-  (void* handle, const NovaUIRegions* regions, Layout* result);
-  BOOL(WINAPI* paint)(void* handle, ID2D1RenderTarget* target);
+  (void* handle,
+   const NovaUIRegions* regions,
+   const NovaUIChipRegion* chips,
+   int chip_count,
+   Layout* result);
+  BOOL(WINAPI* paint)(void* handle, ID2D1RenderTarget* target, int z_layer);
 };
 
 using GetApi = const Api*(WINAPI*)(UINT version);

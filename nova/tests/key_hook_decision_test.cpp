@@ -13,6 +13,10 @@ static unsigned diagnostics = 0, hookKeyDiagnostics = 0;
 static WPARAM lastDiagnostic = 0, lastHookKey = 0;
 static LPARAM lastDiagnosticReason = 0, lastDiagnosticTick = 0, lastHookExtra = 0;
 static bool failDiagnosticPost = false;
+static unsigned modeTapPosts = 0;
+static WPARAM lastModeTap = 0;
+static LPARAM lastModeTapMetadata = 0;
+static bool failModeTapPost = false;
 static bool concurrentDiagnosticTest = false;
 static std::atomic<unsigned> concurrentPosts{0}, concurrentLimitPosts{0};
 static unsigned threadMessages = 0;
@@ -27,7 +31,13 @@ static BOOL RecordJump(HWND, UINT message, WPARAM index, LPARAM detail) {
     concurrentLimitPosts.fetch_add(1, std::memory_order_relaxed);
     return TRUE;
   }
-  if (message == nova::keyhook::kJumpMessage) {
+  if (message == nova::keyhook::kModeTapMessage) {
+    if (failModeTapPost)
+      return FALSE;
+    ++modeTapPosts;
+    lastModeTap = index;
+    lastModeTapMetadata = detail;
+  } else if (message == nova::keyhook::kJumpMessage) {
     if (failJumpPost)
       return FALSE;
     ++jumps;
@@ -420,8 +430,80 @@ static void CheckHookWorkerDesktopBinding() {
         completed && probe.success);
 }
 
+static void CheckHookCtrlTapAndChords() {
+  using namespace nova::keyhook;
+  MakeState(g_state, true, kCtrl, 0, 1u << ('W' - 'A'));
+  g_state.window.store(HWND_MESSAGE, std::memory_order_relaxed);
+  g_state.generation.store(0x12345, std::memory_order_relaxed);
+  g_state.version.store(0, std::memory_order_relaxed);
+  g_thread_id.store(1, std::memory_order_relaxed);
+  g_physical.store(0, std::memory_order_relaxed);
+  g_owned_edges.store(0, std::memory_order_relaxed);
+  g_chord_used.store(0, std::memory_order_relaxed);
+  g_held_letters.store(0, std::memory_order_relaxed);
+  modeTapPosts = 0;
+  const auto send = [](DWORD vk, DWORD flags, DWORD scan = 0x1d) {
+    KBDLLHOOKSTRUCT key{vk, scan, flags, 0, 0};
+    const WPARAM msg = (flags & LLKHF_UP) ? WM_KEYUP : WM_KEYDOWN;
+    return HookProc(HC_ACTION, msg, reinterpret_cast<LPARAM>(&key)) == 1;
+  };
+  Check("hook standalone right Ctrl down swallowed",
+        send(VK_RCONTROL, LLKHF_EXTENDED, 0x1d));
+  Check("hook standalone right Ctrl up preserves tap metadata",
+        send(VK_RCONTROL, LLKHF_UP | LLKHF_EXTENDED, 0x1d) &&
+            modeTapPosts == 1 &&
+            (lastModeTap & 0xffu) == VK_RCONTROL &&
+            ((lastModeTap >> 8) & 0x00ffffffu) == 0x12345 &&
+            lastModeTapMetadata == static_cast<LPARAM>(0x011d0000u));
+
+  g_physical.store(0, std::memory_order_relaxed);
+  g_owned_edges.store(0, std::memory_order_relaxed);
+  g_chord_used.store(0, std::memory_order_relaxed);
+  failModeTapPost = true;
+  Check("failed mode tap still swallows Ctrl up and clears ownership",
+        send(VK_LCONTROL, 0) && send(VK_LCONTROL, LLKHF_UP) &&
+            (g_owned_edges.load(std::memory_order_relaxed) & kCtrl) == 0 &&
+            (g_chord_used.load(std::memory_order_relaxed) & kCtrl) == 0);
+  failModeTapPost = false;
+
+  modeTapPosts = 0;
+  Check("hook Ctrl+candidate Ctrl down", send(VK_LCONTROL, 0));
+  Check("hook Ctrl+candidate W consumed", send('W', 0));
+  Check("hook Ctrl+candidate Ctrl up swallowed without toggle",
+        send(VK_LCONTROL, LLKHF_UP) && modeTapPosts == 0);
+
+  g_physical.store(0, std::memory_order_relaxed);
+  g_owned_edges.store(0, std::memory_order_relaxed);
+  g_chord_used.store(0, std::memory_order_relaxed);
+  Check("hook Ctrl+noncandidate Ctrl down", send(VK_LCONTROL, 0));
+  Check("hook Ctrl+noncandidate letter passes", !send('Y', 0));
+  Check("hook Ctrl+noncandidate Ctrl up stays chord",
+        send(VK_LCONTROL, LLKHF_UP) && modeTapPosts == 0);
+
+  g_physical.store(0, std::memory_order_relaxed);
+  g_owned_edges.store(0, std::memory_order_relaxed);
+  g_chord_used.store(0, std::memory_order_relaxed);
+  g_held_letters.store(0, std::memory_order_relaxed);
+  Check("hook Ctrl+C Ctrl down", send(VK_LCONTROL, 0));
+  Check("hook Ctrl+C passes intact", !send('C', 0));
+  Check("hook Ctrl+C release does not become tap",
+        send(VK_LCONTROL, LLKHF_UP) && modeTapPosts == 0);
+
+  g_physical.store(0, std::memory_order_relaxed);
+  g_owned_edges.store(0, std::memory_order_relaxed);
+  g_chord_used.store(0, std::memory_order_relaxed);
+  Check("hook second-modifier Ctrl down", send(VK_LCONTROL, 0));
+  Check("hook second modifier passes", !send(VK_LMENU, 0));
+  Check("hook second-modifier Ctrl up does not become tap",
+        send(VK_LCONTROL, LLKHF_UP) && modeTapPosts == 0);
+  g_thread_id.store(0, std::memory_order_relaxed);
+  g_state.armed.store(false, std::memory_order_relaxed);
+  g_state.window.store(nullptr, std::memory_order_relaxed);
+}
+
 int main() {
   using namespace nova::keyhook;
+  CheckHookCtrlTapAndChords();
   const unsigned ctrl = kCtrl;
   const unsigned alt = kAlt;
   const unsigned ctrlAlt = kCtrl | kAlt;
@@ -488,7 +570,11 @@ int main() {
     Decision up = Decide(Key(VK_CONTROL, true, 0), s, 0);
     Check("modifier up without owned edge passes", !up.swallow);
     Decision ownedUp = Decide(Key(VK_CONTROL, true, 0), s, 0, ctrl);
-    Check("modifier up releases an owned edge", ownedUp.swallow && ownedUp.release);
+    Check("standalone Ctrl up is marked for mode tap",
+          ownedUp.swallow && ownedUp.release && ownedUp.modeTap);
+    Decision chordUp = Decide(Key(VK_CONTROL, true, 0), s, 0, ctrl, ctrl);
+    Check("Ctrl chord up stays swallowed without mode tap",
+          chordUp.swallow && chordUp.release && !chordUp.modeTap);
     Check("alt edge passes (not configured)", !Decide(Key(VK_MENU, false, alt), s, 0).swallow);
     Check("shift edge passes", !Decide(Key(VK_SHIFT, false, kShift), s, 0).swallow);
     Check("right ctrl edge passes when extra modifier",

@@ -234,6 +234,14 @@ make("font-no-files", base_m("font-no-files", "font"), {"README.md": "# Only rea
 make("font-bad-ext", base_m("font-bad-ext", "font"), {"Good.otf": b"OTTO\x00\x00", "extra.txt": "nope\n"})
 make("non-font-with-otf", base_m("non-font-with-otf", "phrase"), {"phrases.tsv": "星语\txy\n", "Sneaky.otf": b"OTTO\x00\x00"})
 
+# voice (valid onnx+txt+json, missing model.int8.onnx, empty onnx, bad ext, onnx in non-voice plugin)
+make("voice-ok", base_m("voice-ok", "voice"),
+     {"model.int8.onnx": b"\x08\x07\x12\x00", "tokens.txt": "a 0\n", "route12.json": "{}\n", "README.md": "# Voice\n"})
+make("voice-missing-model", base_m("voice-missing-model", "voice"), {"tokens.txt": "a 0\n"})
+make("voice-empty-onnx", base_m("voice-empty-onnx", "voice"), {"model.int8.onnx": b""})
+make("voice-bad-ext", base_m("voice-bad-ext", "voice"), {"model.int8.onnx": b"\x08\x07", "extra.png": b"\x89PNG"})
+make("non-voice-with-onnx", base_m("non-voice-with-onnx", "phrase"), {"phrases.tsv": "星语\txy\n", "Sneaky.onnx": b"\x08\x07"})
+
 # Cross-validator edge cases (api_version, priority, whitespace, capabilities, lang)
 make("edge-api-leading-zero", hk("edge-api-leading-zero", "api_version: 01\n"), {"hook.lua": "return {}\n"})
 make("edge-priority-huge", hk("edge-priority-huge", "priority: 99999999999999999999\n"), {"hook.lua": "return {}\n"})
@@ -311,10 +319,94 @@ make("theme-skin-bad-fields", base_m("theme-skin-bad-fields", "theme"), {
     "frame.png": fake_png(100, 100),
     "deco.png": fake_png(32, 32),
     "skin.yaml": (
-        "version: 2\nwrap: bogus\nframe: frame.png\nslice: [10, 10]\n"
+        "version: 3\nwrap: bogus\nframe: frame.png\nslice: [10, 10]\n"
         "padding: [1, 1, 1, 1]\nframe_padding: [2, 2, 2, 2]\nmystery: 1\n"
         "decorations:\n"
         "  - {image: deco.png, side: left, mode: repeat, layer: mid, avoid: diagonal, badk: 1, opacity: 200}\n"
+    ),
+})
+make("theme-skin-v2-components-ok", base_m("theme-skin-v2-components-ok", "theme"), {
+    "theme.yaml": THEME_V1,
+    "preedit.png": fake_png(48, 32),
+    "cands.png": fake_png(64, 64),
+    "chip.png": fake_png(36, 36),
+    "skin.yaml": (
+        "version: 2\nwrap: panel\n"
+        "preedit_skin: {image: preedit.png, slice: [8, 6, 8, 6], padding: [4, 2, 4, 2], opacity: 95}\n"
+        "candidates_skin: {image: cands.png, slice: [10, 10, 10, 10], padding: [6, 6, 6, 6]}\n"
+        "chip_skin: {image: chip.png, slice: [6, 6, 6, 6], opacity: 100}\n"
+    ),
+})
+make("theme-skin-v2-full-ok", base_m("theme-skin-v2-full-ok", "theme"), {
+    "theme.yaml": (
+        "version: 1\nname: 全套皮肤\nappearance: dark\n"
+        "layout:\n  mode: classic\n  candidate_direction: horizontal\n  item_gap: 6\n"
+        "style:\n  candidate_container: card\n  highlight: indicator\n  label_format: dot\n"
+        "  chip_border: 1.5\n  chip_fill: tint\n  card_border: 1\n"
+        "colors:\n  chip_border: '#5588ff'\n  card_border: '#444444'\n"
+    ),
+    "frame.png": fake_png(120, 80),
+    "preedit.png": fake_png(40, 30),
+    "cands.png": fake_png(48, 48),
+    "chip.png": fake_png(32, 32),
+    "chip_b.png": fake_png(32, 32),
+    "chip_p.png": fake_png(32, 32),
+    "chip_o.png": fake_png(32, 32),
+    "chip_g.png": fake_png(32, 32),
+    "chip_f.png": fake_png(32, 32),
+    "deco.png": fake_png(40, 20),
+    "skin.yaml": (
+        "version: 2\nwrap: panel\nframe: frame.png\nslice: [20, 16, 20, 16]\n"
+        "preedit_skin: {image: preedit.png, slice: [6, 6, 6, 6]}\n"
+        "candidates_skin: {image: cands.png, slice: [8, 8, 8, 8]}\n"
+        "chip_skin: {image: chip.png, slice: [6, 6, 6, 6]}\n"
+        "chip_blue_skin: {image: chip_b.png, slice: [6, 6, 6, 6]}\n"
+        "chip_purple_skin: {image: chip_p.png, slice: [6, 6, 6, 6]}\n"
+        "chip_orange_skin: {image: chip_o.png, slice: [6, 6, 6, 6]}\n"
+        "chip_green_skin: {image: chip_g.png, slice: [6, 6, 6, 6]}\n"
+        "chip_focus_skin: {image: chip_f.png, slice: [6, 6, 6, 6], padding: [2, 2, 2, 2]}\n"
+        "decorations:\n"
+        "  - {image: deco.png, side: top, mode: center, layer: foreground}\n"
+    ),
+})
+make("theme-skin-v1-component-bad", base_m("theme-skin-v1-component-bad", "theme"), {
+    "theme.yaml": "version: 1\nname: v1带部件\n",
+    "frame.png": fake_png(100, 100),
+    "chip.png": fake_png(32, 32),
+    "skin.yaml": (
+        "version: 1\nframe: frame.png\nslice: [10, 10, 10, 10]\n"
+        "chip_skin: {image: chip.png, slice: [4, 4, 4, 4]}\n"
+    ),
+})
+make("theme-skin-v2-unpaired-frame-bad", base_m("theme-skin-v2-unpaired-frame-bad", "theme"), {
+    "theme.yaml": "version: 1\nname: 缺slice\n",
+    "frame.png": fake_png(100, 100),
+    "chip.png": fake_png(32, 32),
+    "skin.yaml": (
+        "version: 2\nframe: frame.png\n"
+        "chip_skin: {image: chip.png, slice: [4, 4, 4, 4]}\n"
+    ),
+})
+make("theme-skin-v2-slot-oob-bad", base_m("theme-skin-v2-slot-oob-bad", "theme"), {
+    "theme.yaml": "version: 1\nname: 部件切片越界\n",
+    "chip_f.png": fake_png(24, 24),
+    "skin.yaml": (
+        "version: 2\n"
+        "chip_focus_skin: {image: chip_f.png, slice: [12, 12, 12, 12]}\n"
+    ),
+})
+make("theme-skin-v2-empty-bad", base_m("theme-skin-v2-empty-bad", "theme"), {
+    "theme.yaml": "version: 1\nname: 空v2皮肤\n",
+    "skin.yaml": "version: 2\nwrap: panel\n",
+})
+make("theme-skin-v2-slot-bad-fields", base_m("theme-skin-v2-slot-bad-fields", "theme"), {
+    "theme.yaml": "version: 1\nname: 部件字段错误\n",
+    "chip.png": fake_png(32, 32),
+    "skin.yaml": (
+        "version: 2\n"
+        "preedit_skin: not_a_map\n"
+        "candidates_skin: {image: missing.png, slice: [1, 2], padding: [300, 0, 0, 0], opacity: 120, extra: 1}\n"
+        "chip_skin: {image: chip.png, slice: [4, 4, 4, 4]}\n"
     ),
 })
 make("theme-skin-too-many-decos", base_m("theme-skin-too-many-decos", "theme"), {
@@ -361,3 +453,18 @@ make("theme-preview-corrupt", base_m("theme-preview-corrupt", "theme"), {
 })
 
 print(f"{len(list(OUT.iterdir()))} 个插件文件夹：{OUT}")
+
+# 音形只允许固定声明，不包含代码或自定义键位。
+ps = sp("smart-phonoshape").replace("type: shuangpin", "type: phonoshape")
+declaration = "sp\tzrm\tflypy\tmspy\tsogou\naux\tzrm\tflypy\tmoqi\ndefault\tzrm\tzrm\n"
+make("smart-phonoshape", ps, {"phonoshape.tsv": declaration})
+make("bad-shape", ps, {"phonoshape.tsv": declaration.replace("moqi", "custom")})
+make("shape-script", ps, {"phonoshape.tsv": declaration, "hook.lua": "return {}"})
+
+# 输入引擎只允许内置两套固定声明，不包含代码、settings 或其他文件。
+eng_ps = base_m("engine-phonoshape", "engine")
+eng_cl = base_m("engine-classic", "engine")
+make("engine-phonoshape", eng_ps, {"engine.tsv": "engine\tphonoshape\n"})
+make("engine-classic", eng_cl, {"engine.tsv": "engine\tclassic\n"})
+make("bad-engine", base_m("bad-engine", "engine"), {"engine.tsv": "engine\tcustom\n"})
+make("engine-script", eng_ps, {"engine.tsv": "engine\tphonoshape\n", "hook.lua": "return {}"})

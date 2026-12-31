@@ -36,6 +36,7 @@ HARNESS = r'''#include <windows.h>
 #define ITfDocumentMgr FakeITfDocumentMgr
 #define ITfKeystrokeMgr FakeITfKeystrokeMgr
 #define ITfThreadMgr FakeITfThreadMgr
+#define PeekMessageW FakePeekMessageW
 
 // Small owning-shape stand-in for the repository com_ptr. COM interfaces below
 // are borrowed test objects, so releasing them is intentionally a no-op.
@@ -82,6 +83,11 @@ struct ITfThreadMgr {
 static BYTE keyboard[256]{}; static bool keyboardOk=true;
 static DWORD configuredOption=4, configuredScope=1; static bool disabled=false, keyboardOpen=true;
 static bool fakeHookArmed=false, failNextHookDisarm=false; static unsigned fakeHookUpdateCalls=0;
+static unsigned modeTapDrainCalls=0;
+static BOOL FakePeekMessageW(LPMSG, HWND, UINT first, UINT last, UINT) {
+  if (first == WM_APP + 0x59 && last == first) ++modeTapDrainCalls;
+  return FALSE;
+}
 
 static BOOL FakeGetKeyboardState(PBYTE out) { if(!keyboardOk)return FALSE; std::memcpy(out,keyboard,256); return TRUE; }
 static bool IsKeyboardDisabled() { return disabled; }
@@ -91,7 +97,7 @@ namespace nova { namespace keyhook {
   inline unsigned OwnedEdgeVk() { return 0; }
   inline bool OwnedEdgeExtended() { return false; }
   inline void OnModifierPressed(unsigned) {}
-  inline bool UpdateArmed(HWND, bool armed, unsigned, unsigned, unsigned, bool) {
+  inline bool UpdateArmed(HWND, bool armed, unsigned, unsigned, unsigned, bool, unsigned = 0) {
     ++fakeHookUpdateCalls; fakeHookArmed=armed;
     if(failNextHookDisarm&&!armed){failNextHookDisarm=false;return false;}
     return true;
@@ -100,6 +106,7 @@ namespace nova { namespace keyhook {
   inline void Stop() {}
   inline bool PostDiagnostic(HWND, UINT, WPARAM, LPARAM) { return false; }
   constexpr unsigned kJumpMessage = 0x8000 + 0x51;
+  constexpr unsigned kModeTapMessage = WM_APP + 0x59;
   constexpr unsigned kTsfRouteDiagnosticMessage = WM_APP + 0x53;
   constexpr unsigned kTsfPreservedDiagnosticMessage = WM_APP + 0x56;
 }  // namespace keyhook
@@ -127,6 +134,7 @@ class WeaselTSF {
   std::vector<std::vector<nova::tsf::LetterJumpChordEvent>> chords;
   void _NovaSendChord(const std::vector<nova::tsf::LetterJumpChordEvent>& events){chords.push_back(events);}
   BOOL _novaLetterJumpHasFocus=FALSE, _novaLetterJumpAborted=TRUE;
+  unsigned _novaModeTapGeneration=1;
   com_ptr<ITfContext> _novaLetterJumpContext;
   com_ptr<ITfContext> _pTextEditSinkContext, _pEditSessionContext;
   BOOL _async_edit=FALSE, _fTestKeyDownPending=FALSE, _fTestKeyUpPending=FALSE;
@@ -155,9 +163,9 @@ class WeaselTSF {
   void _UninitPreservedKey();
   // Nova 最高优先级模式:钩子状态发布(测试里不需要真实钩子)。
   struct LetterJumpHookState {
-    bool armed=false; bool enabled=false; unsigned configured=0; unsigned scope=0; unsigned candidateMask=0;
+    bool armed=false; bool enabled=false; unsigned configured=0; unsigned scope=0; unsigned candidateMask=0; unsigned generation=0;
     bool operator==(const LetterJumpHookState& o) const {
-      return armed==o.armed&&enabled==o.enabled&&configured==o.configured&&scope==o.scope&&candidateMask==o.candidateMask; }
+      return armed==o.armed&&enabled==o.enabled&&configured==o.configured&&scope==o.scope&&candidateMask==o.candidateMask&&generation==o.generation; }
   };
   LetterJumpHookState _novaLetterJumpHookState;
   bool _novaLetterJumpHookRetry = true;
@@ -190,6 +198,22 @@ static void publish(WeaselTSF& ime) {
   ime._novaKeyCapture={true,configuredOption,configuredScope,(1u<<26)-1,false};
 }
 int main(){
+  // A focus reset invalidates the tap generation and drains only mode-tap messages.
+  { WeaselTSF i; ITfThreadMgr t; ITfKeystrokeMgr k; setup(i,t,k);
+    const unsigned generation=i._novaModeTapGeneration, drains=modeTapDrainCalls;
+    i._ResetLetterJumpContext();
+    check(i._novaModeTapGeneration!=generation&&modeTapDrainCalls==drains+1&&
+          i._novaLetterJumpHookState.generation==i._novaModeTapGeneration,
+          "focus reset invalidates queued taps, drains only that message, and republishes generation");
+    check(!i._LetterJumpAuthorized(&ctx1)&&i.dispatches==0,
+          "tap after focus loss is rejected without Rime dispatch");
+    const unsigned staleGeneration=generation;
+    doc.top=&ctx2;
+    i._novaLetterJumpHasFocus=TRUE; i._novaLetterJumpContext=&ctx2;
+    i._novaLetterJumpAborted=FALSE; i._novaKeyCapture={true,4,1,(1u<<26)-1,false};
+    check(staleGeneration!=i._novaModeTapGeneration&&i._LetterJumpAuthorized(&ctx2),
+          "queued tap from old focus generation cannot authorize the new context");
+  }
   // Only configured group is registered: 26 keys, and a second refresh is stable.
   { WeaselTSF i; ITfThreadMgr t; ITfKeystrokeMgr k; setup(i,t,k); check(i._InitPreservedKey(),"manager initialization"); i._novaLetterJumpHasFocus=TRUE;i._novaLetterJumpAborted=FALSE;publish(i);i._RefreshLetterJumpPreservedKeys();
     unsigned n=0; for(int g=0;g<3;++g)for(int l=0;l<26;++l){check(i._novaLetterJumpOwned[g][l]==(g==0),"only selected group ownership");check(k.present[g][l]==(g==0),"only selected group registration");n+=k.present[g][l];}
@@ -447,6 +471,10 @@ def main():
         assert "_novaLetterJumpAltConsumed" not in code
         assert "_novaLetterJumpLetters" not in code and "_novaLetterJumpRaw" not in code
         assert "_RouteLetterJumpKey" in methods and "_RefreshLetterJumpPreservedKeys" in methods
+        sink=(ROOT/"WeaselTSF/KeyEventSink.cpp").read_text(encoding="utf-8-sig")
+        assert "((wParam >> 8) & 0x00ffffffu) == self->_novaModeTapGeneration" in sink
+        assert "_LetterJumpAuthorized(self->_novaLetterJumpContext)" in sink
+        assert "kModeTapMessage, PM_REMOVE" in methods
         assert "bool _novaLetterJumpHookRetry = true;" in code
         compartment=(ROOT/"WeaselTSF/Compartment.cpp").read_text(encoding="utf-8-sig")
         assert "  _RefreshLetterJumpKeyHook();\n  _RefreshLetterJumpPreservedKeys();" in compartment

@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 
-SHARED_BASE = "d808dbcbd71684c85a46ab9ffbe53f52abd691b1"
+SHARED_BASE = "c62b89e4be2ec939cd2c3fa4b7f8419e1aaed24d"
 BUILD_REPO = Path(__file__).resolve().parents[2]
 LUA_PATH = "nova-schema/lua"
 

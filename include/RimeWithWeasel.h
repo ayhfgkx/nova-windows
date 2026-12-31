@@ -187,6 +187,12 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   std::string m_nova_layout = "zrm";
   std::string m_nova_layout_type;
   std::string m_nova_layout_dir;
+  std::string m_nova_ps_sp;
+  std::string m_nova_ps_sp_dir;
+  std::string m_nova_ps_aux;
+  std::string m_nova_ps_aux_dir;
+  std::string m_nova_ps_aux_mode;
+  std::string m_nova_ps_lead;
   std::string m_nova_user_lua_dir;
   std::string m_nova_dicts;
   std::string m_nova_hooks;

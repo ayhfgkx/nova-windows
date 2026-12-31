@@ -2,6 +2,7 @@
 #include "../NovaSkinRenderer/Api.h"
 #include <NovaLoaderLock.h>
 #include <NovaTheme.h>
+#include <nova_skin.h>
 
 #include <algorithm>
 #include <atomic>
@@ -282,6 +283,7 @@ struct NovaRenderer::Impl {
   const NovaUILayoutView* view = nullptr;
   const NovaUIRegions* regions = nullptr;
   const NovaUIContent* source = nullptr;
+  std::vector<NovaUIChipRegion> chips;
 
   void ReleaseLayout() {
     if (layout)
@@ -293,6 +295,7 @@ struct NovaRenderer::Impl {
     view = nullptr;
     regions = nullptr;
     source = nullptr;
+    chips.clear();
   }
 
   IDWriteTextFormat* Format(NovaUIFont role, float size) {
@@ -426,6 +429,7 @@ void NovaRenderer::DisableSkin() {
   // cause an endless cycle of load, paint failure and redraw.
   impl_->pending.reset();
   impl_->skin.reset();
+  impl_->decoration = {};
 }
 
 bool NovaRenderer::SkinReady() const {
@@ -642,6 +646,12 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
   }
   d.view = nova_ui_layout_view(d.layout);
   d.regions = nova_ui_layout_regions(d.layout);
+  int chip_count = 0;
+  const NovaUIChipRegion* raw_chips = nova_ui_layout_chips(d.layout, &chip_count);
+  if (raw_chips && chip_count > 0)
+    d.chips.assign(raw_chips, raw_chips + chip_count);
+  else
+    d.chips.clear();
   left_ = top_ = 0;
   width_ = d.view->width;
   height_ = d.view->height;
@@ -664,7 +674,10 @@ bool NovaRenderer::BuildContent(IDWriteFactory* dwrite,
 #endif
   if (d.skin) {
     if (d.regions &&
-        d.skin->api->arrange(d.skin->handle, d.regions, &d.decoration)) {
+        d.skin->api->arrange(
+            d.skin->handle, d.regions,
+            d.chips.empty() ? nullptr : d.chips.data(),
+            static_cast<int>(d.chips.size()), &d.decoration)) {
       const auto& e = d.decoration.extra;
       FitMargins(e.left, e.top, e.right, e.bottom);
     } else {
@@ -696,8 +709,8 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
     rt->SetDpi(old_dx, old_dy);
     return false;
   }
-  auto fill = [&](const NovaUIBox& b, NovaUIColor color) {
-    brush->SetColor(ColorOf(theme, color));
+  auto fill_color = [&](const NovaUIBox& b, const D2D1_COLOR_F& col) {
+    brush->SetColor(col);
     D2D1_RECT_F r = D2D1::RectF((float)b.rect.x, (float)b.rect.y,
                                 (float)(b.rect.x + b.rect.width),
                                 (float)(b.rect.y + b.rect.height));
@@ -707,17 +720,27 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
     else
       rt->FillRectangle(r, brush.Get());
   };
+  auto fill = [&](const NovaUIBox& b, NovaUIColor color) {
+    fill_color(b, ColorOf(theme, color));
+  };
 
-  const bool skinned = d.skin && d.skin->api->paint(d.skin->handle, rt);
-  if (!skinned && d.regions && d.regions->has_backdrop) {
-    NovaUIBox card = {d.regions->backdrop_rect,
-                      nova_ui_style_corner_radius(&d.ui), NOVA_COLOR_CARD};
-    fill(card, NOVA_COLOR_CARD);
-  } else if (!skinned && v.card) {
-    NovaUIBox card = {{0, 0, v.width, v.height},
-                      nova_ui_style_corner_radius(&d.ui),
-                      NOVA_COLOR_CARD};
-    fill(card, NOVA_COLOR_CARD);
+  const bool has_skin = d.skin != nullptr;
+  bool skin_ok = true;
+  if (has_skin)
+    skin_ok = !!d.skin->api->paint(d.skin->handle, rt, NOVA_SKIN_Z_PANEL_BG);
+  const unsigned int replaces =
+      (has_skin && skin_ok) ? d.decoration.replaces : 0u;
+  if ((replaces & NOVA_SKIN_REPLACE_BACKDROP) == 0) {
+    if (d.regions && d.regions->has_backdrop) {
+      NovaUIBox card = {d.regions->backdrop_rect,
+                        nova_ui_style_corner_radius(&d.ui), NOVA_COLOR_CARD};
+      fill(card, NOVA_COLOR_CARD);
+    } else if (v.card) {
+      NovaUIBox card = {{0, 0, v.width, v.height},
+                        nova_ui_style_corner_radius(&d.ui),
+                        NOVA_COLOR_CARD};
+      fill(card, NOVA_COLOR_CARD);
+    }
   }
   if (d.regions && d.regions->has_divider) {
     const auto& r = *d.regions;
@@ -764,17 +787,71 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
     }
   }
 
+  if (has_skin && skin_ok)
+    skin_ok =
+        !!d.skin->api->paint(d.skin->handle, rt, NOVA_SKIN_Z_COMPONENT_BG);
+
+  for (int i = 0; i < v.tint_box_count; i++) {
+    const NovaUIBox& b = v.tint_boxes[i];
+    D2D1_COLOR_F col = ColorOf(theme, b.color);
+    col.a *= 0.16f;
+    fill_color(b, col);
+  }
+
+  auto box_suppressed = [&](int idx) -> bool {
+    if (!replaces || !v.box_roles)
+      return false;
+    switch (v.box_roles[idx]) {
+      case NOVA_BOX_ROLE_PREEDIT_BG:
+        return (replaces & NOVA_SKIN_REPLACE_PREEDIT) != 0;
+      case NOVA_BOX_ROLE_CANDIDATE_CARD:
+      case NOVA_BOX_ROLE_ALT_CELL:
+        return (replaces & NOVA_SKIN_REPLACE_CANDIDATES) != 0;
+      case NOVA_BOX_ROLE_CHIP_BLUE:
+        return (replaces & NOVA_SKIN_REPLACE_CHIP_BLUE) != 0;
+      case NOVA_BOX_ROLE_CHIP_PURPLE:
+        return (replaces & NOVA_SKIN_REPLACE_CHIP_PURPLE) != 0;
+      case NOVA_BOX_ROLE_CHIP_ORANGE:
+        return (replaces & NOVA_SKIN_REPLACE_CHIP_ORANGE) != 0;
+      case NOVA_BOX_ROLE_CHIP_GREEN:
+        return (replaces & NOVA_SKIN_REPLACE_CHIP_GREEN) != 0;
+      case NOVA_BOX_ROLE_CHIP_FOCUS:
+        return (replaces & NOVA_SKIN_REPLACE_CHIP_FOCUS) != 0;
+      default:
+        return false;
+    }
+  };
   const NovaUIHit* hovered =
       (hover >= 0 && hover < v.hit_count) ? &v.hits[hover] : nullptr;
   for (int i = 0; i < v.box_count; i++) {
     const NovaUIBox& b = v.boxes[i];
-    NovaUIColor color = b.color;
-    if (color == NOVA_COLOR_ALT_FILL && hovered &&
-        b.rect.x == hovered->rect.x && b.rect.y == hovered->rect.y &&
-        b.rect.width == hovered->rect.width &&
-        b.rect.height == hovered->rect.height)
-      color = NOVA_COLOR_ALT_HOVER;
-    fill(b, color);
+    const bool is_hovered =
+        (b.color == NOVA_COLOR_ALT_FILL && hovered &&
+         b.rect.x == hovered->rect.x && b.rect.y == hovered->rect.y &&
+         b.rect.width == hovered->rect.width &&
+         b.rect.height == hovered->rect.height);
+    if (!is_hovered && box_suppressed(i))
+      continue;
+    fill(b, is_hovered ? NOVA_COLOR_ALT_HOVER : b.color);
+  }
+
+  for (int i = 0; i < v.stroke_count; i++) {
+    const NovaUIStroke& s = v.strokes[i];
+    if (s.width <= 0 || s.rect.width <= 0 || s.rect.height <= 0)
+      continue;
+    const float w = (float)s.width;
+    const float half = w / 2.0f;
+    D2D1_RECT_F r = D2D1::RectF((float)s.rect.x + half, (float)s.rect.y + half,
+                                (float)(s.rect.x + s.rect.width) - half,
+                                (float)(s.rect.y + s.rect.height) - half);
+    if (r.right <= r.left || r.bottom <= r.top)
+      continue;
+    brush->SetColor(ColorOf(theme, s.color));
+    const float rad = (std::max)(0.0f, (float)s.radius - half);
+    if (rad > 0.0f)
+      rt->DrawRoundedRectangle(D2D1::RoundedRect(r, rad, rad), brush.Get(), w);
+    else
+      rt->DrawRectangle(r, brush.Get(), w);
   }
 
   Impl& dm = *const_cast<Impl*>(impl_);
@@ -803,9 +880,13 @@ bool NovaRenderer::Paint(ID2D1RenderTarget* rt, float scale, int hover) const {
         D2D1::Point2F((float)r.x, (float)(r.baseline - lm.baseline)), tl.Get(),
         brush.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
   }
+
+  if (has_skin && skin_ok)
+    skin_ok = !!d.skin->api->paint(d.skin->handle, rt, NOVA_SKIN_Z_PANEL_FG);
+
   rt->SetTransform(base);
   rt->SetDpi(old_dx, old_dy);
-  return !d.skin || skinned;
+  return !has_skin || skin_ok;
 }
 
 int NovaRenderer::HitTest(double x, double y) const {

@@ -10,7 +10,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "2b5859d49cb65b7dcb2f3db5a4c54776d6c47627"  # Reviewed pending-focus fix; ordinary callbacks remain unchanged.
+BASE = "66ca80b04b58bc6e70ea25c01cb65ad2d75b889f"  # Beta15 includes the single-Ctrl mode-release fix.
 NAMES = ("OnTestKeyDown", "OnKeyDown", "OnTestKeyUp", "OnKeyUp")
 
 

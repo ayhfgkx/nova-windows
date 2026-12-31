@@ -80,6 +80,7 @@ class WeaselTSF {
   // H2: 修饰键边沿闩锁，按 (vk, extended) 组合独立记账（12 组）。
   bool _novaModifierEdgeBypass[12]{};
   bool _novaModifierEdgeJudged[12]{};
+  bool _novaModifierEdgeChord[12]{};
   // J: 补注入状态机与注入批次记录（生产实现用 SendInput，测试只记录批次）。
   nova::tsf::LetterJumpReinject _novaReinject;
   std::vector<std::vector<nova::tsf::LetterJumpChordEvent>> chords;
@@ -106,9 +107,9 @@ class WeaselTSF {
   STDMETHODIMP OnPreservedKey(ITfContext*,REFGUID,BOOL*);
   // Nova 最高优先级模式:钩子状态发布(测试里不需要真实钩子)。
   struct LetterJumpHookState {
-    bool armed=false; bool enabled=false; unsigned configured=0; unsigned scope=0; unsigned candidateMask=0;
+    bool armed=false; bool enabled=false; unsigned configured=0; unsigned scope=0; unsigned candidateMask=0; unsigned generation=0;
     bool operator==(const LetterJumpHookState& o) const {
-      return armed==o.armed&&enabled==o.enabled&&configured==o.configured&&scope==o.scope&&candidateMask==o.candidateMask; }
+      return armed==o.armed&&enabled==o.enabled&&configured==o.configured&&scope==o.scope&&candidateMask==o.candidateMask&&generation==o.generation; }
   };
   LetterJumpHookState _novaLetterJumpHookState;
   void _RefreshLetterJumpKeyHook(){}
@@ -575,7 +576,45 @@ int main(){
   replayRejected._RouteLetterJumpKey(&ctx,VK_CONTROL,down(0x1d),&replayEaten,false);
   hostDown(replayRejected,ctx,'W',down(0x11),false);
   check(replayRejected.appKeys==0&&replayRejected.chords.size()==1&&replayRejected.chords[0].size()==4,"hook-owned navigation rejection replays the complete chord");
-  std::puts("PASS: plugin masks, exact modifiers, Alt latch, callback orders, held repeat, stale debt reclaim, absent snapshot and rejected navigation");
+  configuredModifier=1;configuredScope=0;configuredMode=1;
+  WeaselTSF standaloneCtrl;standaloneCtrl.physicalModifiers=0;
+  BOOL ctrlEaten=FALSE;
+  check(standaloneCtrl.OnTestKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten)==S_OK&&ctrlEaten,"armed standalone Ctrl down is owned");
+  standaloneCtrl.OnKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
+  ctrlEaten=FALSE;
+  standaloneCtrl.OnTestKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
+  check(!ctrlEaten&&standaloneCtrl.calls==1,"standalone Ctrl Test-up reaches the beta15 mode-release path");
+  standaloneCtrl.OnKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
+  check(standaloneCtrl.calls==1&&standaloneCtrl.m_client.calls==1,"standalone Ctrl Test/Real pair applies exactly one beta15 mode release");
+  WeaselTSF ctrlLetter;ctrlLetter.physicalModifiers=0;ctrlEaten=FALSE;
+  ctrlLetter.OnTestKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
+  ctrlLetter.OnKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
+  ctrlLetter.physicalModifiers=1;
+  hostDown(ctrlLetter,ctx,'W',down(0x11),false);
+  ctrlLetter.OnTestKeyUp(&ctx,'W',static_cast<LPARAM>(0x80000011u),&ctrlEaten);
+  ctrlLetter.OnKeyUp(&ctx,'W',static_cast<LPARAM>(0x80000011u),&ctrlEaten);
+  ctrlEaten=FALSE;
+  check(ctrlLetter.OnTestKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten)==S_OK&&ctrlEaten&&ctrlLetter.calls==0&&ctrlLetter.m_client.calls==1,"Ctrl+letter cursor keeps its owned Ctrl release and dispatch");
+  ctrlLetter.OnKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
+  check(ctrlLetter.calls==0&&ctrlLetter.m_client.calls==1,"successful Ctrl+letter Test/Real release never enters mode path twice");
+  WeaselTSF ctrlMiss;ctrlMiss.physicalModifiers=0;ctrlEaten=FALSE;
+  ctrlMiss.OnTestKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
+  ctrlMiss.OnKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
+  ctrlMiss.physicalModifiers=1;
+  hostDown(ctrlMiss,ctx,'Y',down(0x15),false);
+  check(ctrlMiss.chords.size()==1&&ctrlMiss._novaModifierEdgeChord[edgeSlot(VK_LCONTROL,false)],"Ctrl+noncandidate miss is marked chord before complete application replay");
+  ctrlEaten=FALSE;ctrlMiss.OnTestKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
+  check(ctrlEaten&&ctrlMiss.calls==0,"Ctrl+noncandidate Test-up cannot toggle mode");
+  ctrlMiss.OnKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
+  check(ctrlEaten&&ctrlMiss.calls==0,"Ctrl+noncandidate Real-up stays paired and cannot toggle mode");
+  WeaselTSF ctrlOtherKey;ctrlOtherKey.physicalModifiers=0;ctrlEaten=FALSE;
+  ctrlOtherKey.OnTestKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
+  ctrlOtherKey.OnKeyDown(&ctx,VK_LCONTROL,down(0x1d),&ctrlEaten);
+  ctrlOtherKey.OnTestKeyDown(&ctx,VK_MENU,down(0x38),&ctrlEaten);
+  check(ctrlOtherKey._novaModifierEdgeChord[edgeSlot(VK_LCONTROL,false)],"second modifier down marks Ctrl press as chord");
+  ctrlOtherKey.OnTestKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
+  check(ctrlEaten&&ctrlOtherKey.calls==0,"second modifier chord cannot enter mode path");
+  std::puts("PASS: plugin masks, exact modifiers, Alt latch, callback orders, held repeat, stale debt reclaim, absent snapshot and Ctrl release routing");
 }
 '''
 
@@ -606,7 +645,7 @@ def main():
         # S1: the armed modifier edge must be eaten, not passed to the application.
         "mutant_alt_eaten":lambda c:c.replace("_novaReinject.NoteOwnedEdge(static_cast<std::size_t>(slot),\n                                  static_cast<unsigned>(wParam),\n                                  modifierExtended);\n      *pfEaten = TRUE;","_novaReinject.NoteOwnedEdge(static_cast<std::size_t>(slot),\n                                  static_cast<unsigned>(wParam),\n                                  modifierExtended);\n      *pfEaten = FALSE;",1),
         # S5: the release of an eaten modifier down must stay eaten as well.
-        "mutant_alt_release":lambda c:c.replace("if (bypass) {\n        *pfEaten = TRUE;","if (false) {\n        *pfEaten = TRUE;",1),
+        "mutant_alt_release":lambda c:c.replace("if (bypass) {\n        if (keyUp && !_novaModifierEdgeChord[slot]) {","if (false) {\n        if (keyUp && !_novaModifierEdgeChord[slot]) {",1),
         # H2: the Ctrl edge must be taken exactly like the Alt edge.
         "mutant_ctrl_not_eaten":lambda c:c.replace("!altGrChord && (configured & modifierGroup) != 0 &&","!altGrChord && (configured & modifierGroup) != 0 && modifierGroup != nova::tsf::kControl &&",1),
         # H2: the two sides of a modifier must never pair with each other.
@@ -631,10 +670,23 @@ def main():
                       "wrong-scan key-up cannot release", "mode change after Test preserves Preserved debt",
                       "pending one-key syllable b locates in every mode", "Preserved/Test/Real single dispatch",
                       "configured Ctrl+Alt: invalid plugin capture", "a left Ctrl down is never released by a right Ctrl up",
+                      "standalone Ctrl Test/Real pair applies exactly one beta15 mode release",
+                      "Ctrl+noncandidate miss is marked chord before complete application replay",
+                      "second modifier down marks Ctrl press as chord",
+                      "successful Ctrl+letter Test/Real release never enters mode path twice",
                       "a missed letter never reaches the application as a bare letter", "the replayed events never trigger a second injection",
                       "published Ctrl mask reaches the plugin unchanged", "missing snapshot never claims a fresh chord"):
             assert token in code, "missing scenario: " + token
-        print("PASS: callback source extraction and scenario presence; no compile or execution")
+        focus_lifecycle=extract(source,"OnSetFocus")
+        uninit_lifecycle=extract(source,"_UninitPreservedKey",prefix=r"void WeaselTSF::")
+        reset_lifecycle=extract(source,"_ResetLetterJumpContext",prefix=r"void WeaselTSF::")
+        assert "OwnedEdgeMask().load" in focus_lifecycle and "GetAsyncKeyState(VK_CONTROL)" in focus_lifecycle, \
+            "focus gain must clear stale edges only after physical and hook-owned Ctrl are up"
+        assert "if (!modifierStillDown)" in uninit_lifecycle, \
+            "uninit must retain modifier pairing while a physical/owned modifier is down"
+        assert "_novaModifierEdgeChord[slot] = false" not in reset_lifecycle, \
+            "composition reset must preserve an in-flight physical modifier edge"
+        print("PASS: callback/source lifecycle contracts and scenario presence; no compile or execution")
         return
     compiler=shutil.which("cl")
     if not compiler:raise ValueError("cl required; run from VS Developer Command Prompt")

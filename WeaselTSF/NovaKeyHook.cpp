@@ -59,6 +59,7 @@ std::mutex g_thread_mutex;
 std::atomic<unsigned> g_physical{0};
 // 被我们吞掉的修饰键边沿(抬起也要吞),以及它的 vk/extended,供 TSF 层补注入用。
 std::atomic<unsigned> g_owned_edges{0};
+std::atomic<unsigned> g_chord_used{0};
 std::atomic<unsigned> g_owned_edge_vk{0};
 std::atomic<unsigned> g_owned_edge_extended{0};
 // 被吞下(因此必须连抬起一起吞)的字母。
@@ -129,6 +130,9 @@ bool LoadSnapshot(Snapshot& snapshot) {
                           std::memory_order_relaxed);
     snapshot.candidateMask.store(
         g_state.candidateMask.load(std::memory_order_relaxed),
+        std::memory_order_relaxed);
+    snapshot.generation.store(
+        g_state.generation.load(std::memory_order_relaxed),
         std::memory_order_relaxed);
     snapshot.window.store(g_state.window.load(std::memory_order_relaxed),
                           std::memory_order_relaxed);
@@ -243,6 +247,7 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   }
   Event event;
   event.vk = key->vkCode;
+  event.scanCode = key->scanCode;
   event.extended = (key->flags & LLKHF_EXTENDED) != 0;
   event.keyUp = (key->flags & LLKHF_UP) != 0;
   TrackModifier(event.vk, event.extended, event.keyUp);
@@ -265,7 +270,18 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
   }
   const unsigned held = g_held_letters.load(std::memory_order_relaxed);
   const unsigned owned = g_owned_edges.load(std::memory_order_relaxed);
-  const Decision decision = Decide(event, state, held, owned);
+  const unsigned eventGroup = GroupOfVk(event.vk);
+  const bool anotherModifierEdge =
+      eventGroup != 0 && (owned & eventGroup) != 0 &&
+      (event.vk != g_owned_edge_vk.load(std::memory_order_relaxed) ||
+       event.extended !=
+           (g_owned_edge_extended.load(std::memory_order_relaxed) != 0));
+  if (!event.keyUp && owned != 0 &&
+      (eventGroup == 0 || (owned & ~eventGroup) != 0 || anotherModifierEdge))
+    g_chord_used.fetch_or(owned, std::memory_order_relaxed);
+  const Decision decision = Decide(
+      event, state, held, owned,
+      g_chord_used.load(std::memory_order_relaxed));
   const bool diagnosticLetter = event.vk == 'W' || event.vk == 'J';
   const bool diagnosticKey = !event.keyUp && diagnosticLetter &&
                              ((key->flags & LLKHF_ALTDOWN) != 0 ||
@@ -327,7 +343,23 @@ LRESULT CALLBACK HookProc(int code, WPARAM wParam, LPARAM lParam) {
                            event.physical,
                            g_owned_edges.load(std::memory_order_relaxed), &state);
     } else {
+      if (decision.modeTap) {
+        const HWND window = state.window.load(std::memory_order_relaxed);
+        const WPARAM tap = (event.vk & 0xffu) |
+                           ((state.generation.load(std::memory_order_relaxed) &
+                             0x00ffffffu) << 8);
+        const LPARAM metadata =
+            static_cast<LPARAM>((event.scanCode & 0xffu) << 16) |
+            (event.extended ? static_cast<LPARAM>(0x01000000u) : 0);
+        const bool posted = window != nullptr &&
+                            PostMessageW(window, kModeTapMessage, tap, metadata);
+        g_owned_edges.fetch_and(~decision.modifier, std::memory_order_relaxed);
+        g_chord_used.fetch_and(~decision.modifier, std::memory_order_relaxed);
+        if (!posted)
+          return 1;  // The down edge was swallowed; never leak its orphan up.
+      }
       g_owned_edges.fetch_and(~decision.modifier, std::memory_order_relaxed);
+      g_chord_used.fetch_and(~decision.modifier, std::memory_order_relaxed);
     }
     return 1;
   }
@@ -635,8 +667,18 @@ void LogDiagnosticCounters(const char* stage, HWND window) {
 // ---------------------------------------------------------------------------
 
 Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask,
-                unsigned ownedEdges) {
+                unsigned ownedEdges, unsigned chordUsed) {
   Decision decision;
+  const unsigned group = GroupOfVk(event.vk);
+  if (event.keyUp && group != 0 && (ownedEdges & group) != 0) {
+    decision.swallow = true;
+    decision.edge = true;
+    decision.release = true;
+    decision.modifier = group;
+    decision.modeTap = state.armed.load(std::memory_order_relaxed) &&
+                       group == kCtrl && (chordUsed & group) == 0;
+    return decision;
+  }
   if (!state.armed.load(std::memory_order_relaxed))
     return decision;
 
@@ -644,7 +686,6 @@ Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask,
   if (configured == 0)
     return decision;
 
-  const unsigned group = GroupOfVk(event.vk);
   if (group != 0) {
     // 吞掉配置修饰键的按下与抬起;首次按下后重挂,让后续字母先到 Nova。
     // 别的修饰键(Shift/Win/AltGr 等)一律放行。
@@ -657,6 +698,7 @@ Decision Decide(const Event& event, const Snapshot& state, unsigned heldMask,
       decision.edge = true;
       decision.release = true;
       decision.modifier = group;
+      decision.modeTap = group == kCtrl && (chordUsed & group) == 0;
       return decision;
     }
     if (event.physical != configured)
@@ -818,7 +860,8 @@ bool UpdateArmed(HWND window,
                  unsigned configuredModifier,
                  unsigned scope,
                  unsigned candidateMask,
-                 bool enabled) {
+                 bool enabled,
+                 unsigned generation) {
   std::lock_guard<std::mutex> lock(g_state_mutex);
   const HWND owner = g_state.window.load(std::memory_order_acquire);
   const bool ownerArmed = g_state.armed.load(std::memory_order_acquire);
@@ -841,18 +884,21 @@ bool UpdateArmed(HWND window,
   const unsigned previousScope = g_state.scope.load(std::memory_order_relaxed);
   const unsigned previousCandidateMask =
       g_state.candidateMask.load(std::memory_order_relaxed);
+  const unsigned previousGeneration =
+      g_state.generation.load(std::memory_order_relaxed);
   // The owner window is released together with the armed state: a destroyed
   // window must never stay the jump target.
   const HWND nextWindow = armed ? window : nullptr;
   const auto publish = [&](bool nextEnabled, bool nextArmed, HWND publishedWindow,
                            unsigned nextConfigured, unsigned nextScope,
-                           unsigned nextCandidateMask) {
+                           unsigned nextCandidateMask, unsigned nextGeneration) {
     g_state.version.fetch_add(1, std::memory_order_acq_rel);
     g_enabled.store(nextEnabled, std::memory_order_relaxed);
     g_state.window.store(publishedWindow, std::memory_order_relaxed);
     g_state.configured.store(nextConfigured, std::memory_order_relaxed);
     g_state.scope.store(nextScope, std::memory_order_relaxed);
     g_state.candidateMask.store(nextCandidateMask, std::memory_order_relaxed);
+    g_state.generation.store(nextGeneration, std::memory_order_relaxed);
     g_state.armed.store(nextArmed, std::memory_order_relaxed);
     g_state.version.fetch_add(1, std::memory_order_release);
   };
@@ -864,13 +910,14 @@ bool UpdateArmed(HWND window,
             reinterpret_cast<void*>(window), configuredModifier, scope));
     return false;
   }
-  publish(enabled, armed, nextWindow, configuredModifier, scope, candidateMask);
+  publish(enabled, armed, nextWindow, configuredModifier, scope, candidateMask,
+          generation);
   if (armed != ownerArmed)
     LogDiagnosticCounters(armed ? "arm" : "disarm", window);
   if (armed) {
     if (!PostToHookThread(kMsgInstall)) {
       publish(previousEnabled, ownerArmed, previousWindow, previousConfigured,
-              previousScope, previousCandidateMask);
+              previousScope, previousCandidateMask, previousGeneration);
       nova_diag::LogIfChanged(
           "keyboard hook.update",
           nova_diag::Format(

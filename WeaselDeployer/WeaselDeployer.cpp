@@ -214,9 +214,10 @@ static int Run(int argc, wchar_t* argv[]) {
     return ShowNovaSettings();
   }
 
-  // Nova：用的不是自然码辅助码、而升级后词条表变了，部署前先按新词条重新生成词库。
+  // Nova：仅经典拼音引擎下检查词库辅助码与词条表版本是否对齐，智能音形不触发重编。
   if (IsOption(args.front(), L"/deploy") && args.size() == 1) {
-    nova_aux::rebuild_if_needed();
+    if (nova::engine_from_choices() == nova::kEngineClassic)
+      nova_aux::rebuild_if_needed();
     return configurator.UpdateWorkspace();
   }
 
@@ -230,7 +231,7 @@ static int Run(int argc, wchar_t* argv[]) {
   }
 
   bool installing = IsOption(args.front(), L"/install") && args.size() == 1;
-  if (installing)
+  if (installing && nova::engine_from_choices() == nova::kEngineClassic)
     nova_aux::rebuild_if_needed();
   return configurator.Run(installing);
 }

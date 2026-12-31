@@ -82,6 +82,7 @@ struct CategorySpec {
 
 constexpr CategorySpec kCategories[] = {
     {"", L"全部"},
+    {"engine", L"输入引擎"},
     {"shuangpin", L"双拼方案"},
     {"table", L"码表方案"},
     {"aux", L"辅助码"},
@@ -94,6 +95,7 @@ constexpr CategorySpec kCategories[] = {
     {"theme", L"外观主题"},
     {"punct", L"符号标点"},
     {"font", L"扩展字体"},
+    {"voice", L"语音模型"},
 };
 
 struct SettingCtrl {
@@ -499,6 +501,10 @@ bool contains_ci(const std::string& hay_utf8, const std::wstring& needle_lower) 
 std::string installed_type_label(const std::string& type) {
   if (type == "shuangpin")
     return u8"双拼方案";
+  if (type == "engine")
+    return u8"输入引擎";
+  if (type == "phonoshape")
+    return u8"智能音形";
   if (type == "table")
     return u8"码表方案";
   if (type == "aux")
@@ -1175,6 +1181,8 @@ BadgeSpec installed_status_badge(const np::Plugin& p) {
   }
   if (has_market_update(p))
     return make_status_badge(g->pal, L"可更新", 3);
+  if (p.type == "phonoshape")
+    return make_status_badge(g->pal, L"已取代", 0);
   // 升级时已换成内置模糊音开关的插件：保持开着（退回 1.0.6.2 时继续生效），这个版本不加载。
   if (p.type == "algebra" && nova::fuzzy_superseded(p.id))
     return make_status_badge(g->pal, L"已内置", 0);
@@ -1313,12 +1321,20 @@ void update_details() {
     if (p->type == "theme" && p->usable())
       meta += in_use ? L"\n正在生效。停用后将恢复默认选择。"
                      : L"\n启用后可在「Nova 星语 设置 → 外观」中预览和应用。";
+    else if (p->type == "engine" && p->usable())
+      meta += in_use
+                  ? L"\n当前正在使用该引擎；如需切换，请直接在另一个输入引擎上点击「启用插件」。"
+                  : L"\n启用后将自动停用当前正在使用的另一套输入引擎，并在「设置 → 输入方式」中同步生效。";
     else if (in_use)
       meta += L"\n当前正在使用该方案，如需停用请先在「Nova 星语 设置 → 输入方式」中切换到其他方案。";
     const bool superseded = p->type == "algebra" && nova::fuzzy_superseded(p->id);
+    const bool phonoshape_superseded = p->type == "phonoshape";
     if (superseded)
       meta += L"\n这个版本已内置模糊音，这些规则已换成「Nova 星语 设置 → 选项 → 模糊音」里的开关，在那里开关。"
               L"插件留着不再起作用，退回旧版本时继续生效；不需要可以删除。";
+    else if (phonoshape_superseded)
+      meta += L"\n这个版本已将智能音形内置为「输入法引擎 2.0」（输入引擎分类），旧版独立插件已不再加载；"
+              L"文件保留原样，退回旧版本时可继续使用，不需要可以卸载。";
     g->meta_text = meta;
     SetWindowTextW(g->meta_lbl, g->meta_text.c_str());
 
@@ -1334,6 +1350,9 @@ void update_details() {
       EnableWindow(g->btn_primary, FALSE);
     } else if (superseded) {
       SetWindowTextW(g->btn_primary, L"已内置");
+      EnableWindow(g->btn_primary, FALSE);
+    } else if (phonoshape_superseded) {
+      SetWindowTextW(g->btn_primary, L"已取代");
       EnableWindow(g->btn_primary, FALSE);
     } else if (nova_store::is_enabled(*p)) {
       SetWindowTextW(g->btn_primary, L"停用插件");
@@ -2086,10 +2105,14 @@ void toggle_selected_installed() {
   if (!sel || !sel->usable() || g->busy_task)
     return;
   const np::Plugin p = *sel;
-  if (p.type == "algebra" && nova::fuzzy_superseded(p.id))
+  if ((p.type == "algebra" && nova::fuzzy_superseded(p.id)) ||
+      p.type == "phonoshape")
     return;
   if (p.type != "theme" && nova_store::in_use(p, g->plugins, "")) {
-    set_status(L"「" + w(p.name) + L"」当前正在使用，请先在设置页切换其他方案后再停用。", true);
+    set_status(p.type == "engine"
+                   ? L"「" + w(p.name) + L"」当前正在使用；请直接在另一套输入引擎上点击「启用插件」切换。"
+                   : L"「" + w(p.name) + L"」当前正在使用，请先在设置页切换其他方案后再停用。",
+               true);
     return;
   }
   const bool next_on = !nova_store::is_enabled(p);
@@ -2101,7 +2124,14 @@ void toggle_selected_installed() {
   notify_server();
   populate_list(p.id);
 
-  if (p.type == "model") {
+  if (p.type == "engine") {
+    std::wstring msg = L"已切换为「" + w(p.name) + L"」，立即生效。";
+    if (p.id == "engine-classic" &&
+        nova::aux_built_scheme() != nova::aux()) {
+      msg += L"当前辅助码尚未重编词库，请打开「Nova 星语 设置 → 输入方式」自动对齐词库。";
+    }
+    set_status(msg, false);
+  } else if (p.type == "model") {
     set_status(next_on ? (L"已启用语言模型「" + w(p.name) + L"」，立即生效。")
                        : (L"已停用语言模型「" + w(p.name) + L"」，已切回默认模型。"),
                false);

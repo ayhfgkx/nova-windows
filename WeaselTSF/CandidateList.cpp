@@ -298,12 +298,12 @@ HWND CCandidateList::_GetActiveWnd() {
   // Reset current context
   _pContextDocument = nullptr;
 
-  if (pThreadMgr != nullptr && SUCCEEDED(pThreadMgr->GetFocus(&pDocumentMgr)) &&
-      SUCCEEDED(pDocumentMgr->GetTop(&pContext)) &&
-      SUCCEEDED(pContext->GetActiveView(&pContextView))) {
+  if (pThreadMgr && pThreadMgr->GetFocus(&pDocumentMgr) == S_OK &&
+      pDocumentMgr && pDocumentMgr->GetTop(&pContext) == S_OK && pContext) {
     // Set current context
     _pContextDocument = pContext;
-    pContextView->GetWnd(&w);
+    if (pContext->GetActiveView(&pContextView) == S_OK && pContextView)
+      pContextView->GetWnd(&w);
   }
 
   if (w == NULL)

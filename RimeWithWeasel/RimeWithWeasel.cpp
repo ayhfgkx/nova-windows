@@ -14,6 +14,7 @@
 #include <rime_api.h>
 #include <NovaOptions.h>
 #include <NovaPlugins.h>
+#include <NovaTheme.h>
 #include <NovaWireCodec.h>
 #include <dwrite_2.h>
 #include <wrl/client.h>
@@ -372,6 +373,8 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
   }
 
   for (auto& pair : m_session_status_map) {
+    if (pair.second.session_id)
+      _ApplyNovaOptions(pair.second.session_id);
     RIME_STRUCT(RimeStatus, status);
     if (rime_api->get_status(to_session_id(pair.first), &status)) {
       _LoadSchemaSpecificSettings(pair.first, std::string(status.schema_id));
@@ -974,8 +977,9 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
     return;
   _NovaResolveLayout();
   const std::string& cur = m_nova_layout;
-  rime_api->set_option(session_id, "zrm", Bool(cur == "zrm"));
-  rime_api->set_option(session_id, "quanpin", Bool(cur == "quanpin"));
+  const bool ps = m_nova_layout_type == "phonoshape";
+  rime_api->set_option(session_id, "zrm", Bool(!ps && cur == "zrm"));
+  rime_api->set_option(session_id, "quanpin", Bool(!ps && cur == "quanpin"));
   for (const char* legacy : {"flypy", "mspy", "sogou"})
     rime_api->set_option(session_id, legacy, False);
   rime_api->set_property(session_id, "nova_layout", cur.c_str());
@@ -993,6 +997,12 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
   rime_api->set_property(session_id, "nova_user_lua_dir",
                          m_nova_user_lua_dir.c_str());
   rime_api->set_property(session_id, "nova_dicts", m_nova_dicts.c_str());
+  rime_api->set_property(session_id, "nova_ps_sp", ps ? m_nova_ps_sp.c_str() : "");
+  rime_api->set_property(session_id, "nova_ps_sp_dir", ps ? m_nova_ps_sp_dir.c_str() : "");
+  rime_api->set_property(session_id, "nova_ps_aux", ps ? m_nova_ps_aux.c_str() : "");
+  rime_api->set_property(session_id, "nova_ps_aux_dir", ps ? m_nova_ps_aux_dir.c_str() : "");
+  rime_api->set_property(session_id, "nova_ps_aux_mode", ps ? m_nova_ps_aux_mode.c_str() : "");
+  rime_api->set_property(session_id, "nova_ps_lead", ps ? m_nova_ps_lead.c_str() : "");
   rime_api->set_property(session_id, "nova_hooks", m_nova_hooks.c_str());
   rime_api->set_property(session_id, "nova_phrases_dirs",
                          m_nova_phrases_dirs.c_str());
@@ -1016,17 +1026,24 @@ void RimeWithWeaselHandler::_ApplyNovaOptions(RimeSessionId session_id) {
                          m_nova_lm_reranker_weight.c_str());
   rime_api->set_property(session_id, "nova_overview_mode",
                          wtou8(nova::overview_mode()).c_str());
+  rime_api->set_property(session_id, "nova_candidate_count",
+                         std::to_string(nova::candidate_count()).c_str());
   rime_api->set_property(session_id, "nova_phrases_mode",
                          wtou8(nova::phrases_mode()).c_str());
   rime_api->set_property(session_id, "nova_lm_input_style",
                          wtou8(nova::input_style()).c_str());
   rime_api->set_property(session_id, "nova_lm_auto_fix",
                          std::to_string(nova::auto_fix_chars()).c_str());
-  rime_api->set_property(session_id, "nova_aux_scheme", wtou8(nova::aux()).c_str());
+  rime_api->set_property(session_id, "nova_aux_scheme",
+                         (ps && !m_nova_ps_aux.empty()) ? m_nova_ps_aux.c_str()
+                                                        : wtou8(nova::aux()).c_str());
+  rime_api->set_property(session_id, "nova_input_box",
+                         nova_theme::is_input_box_mode() ? "1" : "0");
   rime_api->set_property(session_id, "nova_plugins_gen",
                          std::to_string(nova::plugins_gen()).c_str());
-  for (const auto& t : nova::kToggles)
+  for (const auto& t : nova::kToggles) {
     rime_api->set_option(session_id, t.option, Bool(nova::toggle(t)));
+  }
   for (const auto& a : nova::kHotkeys) {
     const char* chosen = a.presets[nova::hotkey(a)].id;
     for (size_t i = 0; i < a.rime_preset_count; ++i) {
@@ -1235,12 +1252,24 @@ static std::string NovaLuaPath(const std::filesystem::path& dir) {
 
 void RimeWithWeaselHandler::_NovaResolveLayout() {
   const std::wstring stored = nova::layout();
-  const std::wstring key = stored + L"|" + std::to_wstring(nova::plugins_gen());
+  const std::wstring aux_pref = nova::aux();
+  const std::wstring eng_pref = nova::engine_from_choices();
+  const std::wstring ps_mode_pref = nova::ps_aux_mode();
+  const std::wstring ps_lead_pref = nova::ps_lead_key();
+  const std::wstring key = stored + L"|" + aux_pref + L"|" + eng_pref + L"|" +
+                           ps_mode_pref + L"|" + ps_lead_pref + L"|" +
+                           std::to_wstring(nova::plugins_gen());
   if (key == m_nova_layout_key)
     return;
   m_nova_layout_key = key;
   m_nova_layout_dir.clear();
   m_nova_layout_type.clear();
+  m_nova_ps_sp.clear();
+  m_nova_ps_sp_dir.clear();
+  m_nova_ps_aux.clear();
+  m_nova_ps_aux_dir.clear();
+  m_nova_ps_aux_mode.clear();
+  m_nova_ps_lead.clear();
   m_nova_dicts.clear();
   m_nova_hooks.clear();
   m_nova_phrases_dirs.clear();
@@ -1264,6 +1293,27 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
     std::filesystem::create_directories(user_root / L"plugin_settings", dir_ec);
   }
   m_nova_user_lua_dir = NovaLuaPath(user_root);
+  // 先解析打法方案（table 优先于拼音引擎）；选着的插件没了或文件坏了则退回自然码。
+  std::optional<nova_plugins::Plugin> sp_plugin;
+  if (stored != L"zrm" && stored != L"quanpin") {
+    sp_plugin =
+        nova_plugins::find_usable(builtin, user, m_nova_layout, "shuangpin");
+    if (sp_plugin) {
+      m_nova_layout_dir = NovaLuaPath(sp_plugin->dir);
+    } else {
+      auto tbl =
+          nova_plugins::find_usable(builtin, user, m_nova_layout, "table");
+      if (tbl) {
+        m_nova_layout_type = "table";
+        m_nova_layout_dir = NovaLuaPath(tbl->dir);
+      } else {
+        LOG(WARNING) << "Nova: layout plugin " << m_nova_layout
+                     << " is missing or broken, using zrm.";
+        m_nova_layout = "zrm";
+      }
+    }
+  }
+
   // 词库插件（type: dict）和脚本钩子插件（type: hook）等：收集启用的目录传给
   // lua；语言模型取首个启用的模型。
   std::map<std::string, bool> enabled_map;
@@ -1274,18 +1324,27 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
   // （插件保持开着，退回 1.0.6.2 时模糊音不丢；和 Mac 版
   // NovaOptions.migrateFuzzyPlugins 一样）。
   const bool migrate_fuzzy = !nova::reg_dword(L"NovaFuzzyMigrated", 0);
-  for (const auto& p : nova_plugins::scan(builtin, user, &enabled_map)) {
+  const auto scanned = nova_plugins::scan(builtin, user, &enabled_map);
+  bool has_engine_phonoshape = false;
+  bool has_engine_classic = false;
+  for (const auto& p : scanned) {
     if (!p.usable() ||
         !nova_plugins::is_enabled(enabled_map, p.id, p.builtin, p.type))
       continue;
-    if (p.type == "dict") {
+    if (p.type == "engine") {
+      if (p.id == "engine-phonoshape")
+        has_engine_phonoshape = true;
+      else if (p.id == "engine-classic")
+        has_engine_classic = true;
+    } else if (p.type == "dict") {
       if (!m_nova_dicts.empty())
         m_nova_dicts += '\n';
       m_nova_dicts += NovaLuaPath(p.dir);
     } else if (p.type == "hook") {
+      const std::string hpath = NovaLuaPath(p.dir);
       if (!m_nova_hooks.empty())
         m_nova_hooks += '\n';
-      m_nova_hooks += NovaLuaPath(p.dir);
+      m_nova_hooks += hpath;
     } else if (p.type == "phrase") {
       if (!m_nova_phrases_dirs.empty())
         m_nova_phrases_dirs += '\n';
@@ -1339,26 +1398,47 @@ void RimeWithWeaselHandler::_NovaResolveLayout() {
 
   if (migrate_fuzzy)
     nova::set_reg_dword(L"NovaFuzzyMigrated", 1);
-  if (stored == L"zrm" || stored == L"quanpin")
-    return;
-  // 选着的插件没了、文件坏了：用自然码（和 Mac 版 NovaOptions.layout 一样）。
-  auto plugin =
-      nova_plugins::find_usable(builtin, user, m_nova_layout, "shuangpin");
-  if (!plugin) {
-    plugin = nova_plugins::find_usable(builtin, user, m_nova_layout, "table");
-    if (plugin)
-      m_nova_layout_type = "table";
-  }
-  if (!plugin) {
-    LOG(WARNING) << "Nova: layout plugin " << m_nova_layout
-                 << " is missing or broken, using zrm.";
-    m_nova_layout = "zrm";
+
+  if (m_nova_layout_type == "table") {
+    LOG(INFO) << "Nova: table layout " << m_nova_layout << " from "
+              << m_nova_layout_dir;
     return;
   }
-  m_nova_layout_dir = NovaLuaPath(plugin->dir);
-  LOG(INFO) << "Nova: layout " << m_nova_layout << " from "
-            << (plugin->builtin ? "builtin" : "user") << " plugin "
-            << m_nova_layout_dir;
+
+  bool ps_engine = has_engine_phonoshape;
+  if (!has_engine_phonoshape && !has_engine_classic) {
+    // 防全关兜底：两套引擎插件存在但开关全关时默认回落到 engine-phonoshape。
+    if (nova_plugins::find_usable(builtin, user, "engine-phonoshape", "engine"))
+      ps_engine = true;
+  }
+  if (ps_engine) {
+    m_nova_layout_type = "phonoshape";
+    // 2.0 与 1.0 统一由 nova_hooks.lua 隔离冲突旧钩子，宿主下发全部已启用钩子目录。
+    const bool sp_is_qp = (m_nova_layout == "quanpin");
+    m_nova_ps_sp = m_nova_layout;
+    m_nova_ps_sp_dir = m_nova_layout_dir;
+    m_nova_layout_dir.clear();
+    const bool sp_uses_semi =
+        sp_is_qp ? false : (sp_plugin ? sp_plugin->uses_semicolon : false);
+    const std::string want_aux = wtou8(aux_pref);
+    auto aux_use = nova_plugins::find_usable(builtin, user, want_aux, "aux");
+    if (!aux_use)
+      aux_use = nova_plugins::find_usable(builtin, user, "aux-zrm", "aux");
+    m_nova_ps_aux = aux_use ? aux_use->id : "aux-zrm";
+    m_nova_ps_aux_dir = aux_use ? NovaLuaPath(aux_use->dir) : "";
+    m_nova_ps_aux_mode = sp_is_qp ? "explicit" : wtou8(ps_mode_pref);
+    const std::string lead = wtou8(ps_lead_pref);
+    m_nova_ps_lead =
+        (m_nova_ps_aux_mode == "explicit" && !(lead == ";" && sp_uses_semi))
+            ? lead
+            : "";
+    return;
+  }
+  if (!m_nova_layout_dir.empty()) {
+    LOG(INFO) << "Nova: layout " << m_nova_layout << " from "
+              << (sp_plugin && sp_plugin->builtin ? "builtin" : "user")
+              << " plugin " << m_nova_layout_dir;
+  }
 }
 
 bool RimeWithWeaselHandler::_NovaInlineOverride(UIStyle& style) {

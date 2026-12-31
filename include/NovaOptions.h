@@ -49,8 +49,10 @@ struct Toggle {
 inline const Toggle kToggles[] = {
     {ID_NOVA_FULL_SHAPE, "full_shape", L"NovaFullShape"},
     {ID_NOVA_ASCII_PUNCT, "ascii_punct", L"NovaAsciiPunct"},
-    // 中英混输：整串是一个英文词时出英文（lua/nova_english.lua）。默认开。
-    {ID_NOVA_ENGLISH, "english", L"NovaEnglish", true},
+    // 中英混输、简拼、智能纠错：均默认关。
+    {ID_NOVA_ENGLISH, "english", L"NovaEnglish", false},
+    {ID_NOVA_JIANPIN, "jianpin", L"NovaJianpin", false},
+    {ID_NOVA_TYPO_CORRECT, "typo_correct", L"NovaTypoCorrect", false},
     // 双拼简拼（末尾单打声母当简拼）和始终列出最后一个词的备选（默认关）。
     {ID_NOVA_SP_ABBREV, "sp_abbrev", L"NovaSpAbbrev"},
     {ID_NOVA_LAST_ALTS, "last_alts", L"NovaLastAlts"},
@@ -100,7 +102,10 @@ inline void set_layout(const wchar_t* key) {
 inline bool is_core_toggle(const char* option) {
   return option &&
          (strcmp(option, "full_shape") == 0 ||
-          strcmp(option, "ascii_punct") == 0 || strcmp(option, "english") == 0);
+          strcmp(option, "ascii_punct") == 0 ||
+          strcmp(option, "english") == 0 ||
+          strcmp(option, "jianpin") == 0 ||
+          strcmp(option, "typo_correct") == 0);
 }
 
 inline bool toggle(const Toggle& t) {
@@ -145,6 +150,8 @@ inline void set_reg_string(const wchar_t* name, const std::wstring& value) {
 // 换辅助码要重新编译词库，由设置窗口（WeaselDeployer /nova，见
 // WeaselDeployer/NovaAux.cpp）来做，这里只读。
 constexpr wchar_t kNativeAux[] = L"aux-zrm";
+constexpr wchar_t kEnginePhonoshape[] = L"engine-phonoshape";
+constexpr wchar_t kEngineClassic[] = L"engine-classic";
 
 inline std::wstring legacy_aux_id(const std::wstring& v) {
   if (v == L"zrm" || v == L"flypy" || v == L"moqi")
@@ -168,6 +175,98 @@ inline DWORD reg_dword(const wchar_t* name, DWORD fallback) {
 inline void set_reg_dword(const wchar_t* name, DWORD v) {
   RegSetKeyValueW(HKEY_CURRENT_USER, WEASEL_REG_KEY, name, REG_DWORD, &v,
                   sizeof(v));
+}
+
+inline bool reg_value_exists(const wchar_t* name) {
+  return RegGetValueW(HKEY_CURRENT_USER, WEASEL_REG_KEY, name, RRF_RT_ANY,
+                      NULL, NULL, NULL) == ERROR_SUCCESS;
+}
+
+inline std::wstring aux_built_scheme() {
+  const std::wstring v = legacy_aux_id(reg_string(L"NovaAuxBuiltScheme"));
+  if (valid_plugin_id(v))
+    return v;
+  // 尚未写过 NovaAuxBuiltScheme 的老用户：有 NovaAuxStamp 说明磁盘是 current()，否则仍是预编译自然码。
+  if (reg_string(L"NovaAuxStamp").empty())
+    return kNativeAux;
+  return aux();
+}
+
+inline void set_aux_built_scheme(const std::wstring& id) {
+  const std::wstring norm = legacy_aux_id(id);
+  if (norm.empty() || norm == kNativeAux)
+    set_reg_string(L"NovaAuxBuiltScheme", kNativeAux);
+  else if (valid_plugin_id(norm))
+    set_reg_string(L"NovaAuxBuiltScheme", norm);
+}
+
+// 音形下直接改写 NovaAux（不触发词库重编）；首次改写前记下磁盘已编词库的方案名。
+inline void set_aux_without_rebuild(const std::wstring& id) {
+  const std::wstring norm = legacy_aux_id(id);
+  if (!valid_plugin_id(norm))
+    return;
+  if (reg_string(L"NovaAuxBuiltScheme").empty())
+    set_aux_built_scheme(
+        reg_string(L"NovaAuxStamp").empty() ? std::wstring(kNativeAux) : aux());
+  set_reg_string(L"NovaAux", norm);
+}
+
+// 音形单独存储；旧版只读 NovaLayout，降级无需改写偏好。
+inline bool ps_active() { return reg_dword(L"NovaPSActive", 0) != 0; }
+inline DWORD ps_sp() {
+  auto sp = layout();
+  DWORD n = reg_dword(L"NovaPSSp", sp == L"flypy" ? 1 : sp == L"mspy" ? 2 :
+                                  sp == L"sogou" ? 3 : 0);
+  return n < 4 ? n : 0;
+}
+inline DWORD ps_aux() {
+  auto a = aux();
+  DWORD n = reg_dword(L"NovaPSAux", a == L"aux-flypy" ? 1 : a == L"aux-moqi" ? 2 : 0);
+  return n < 3 ? n : 0;
+}
+inline std::wstring ps_sp_id() {
+  const std::wstring v = reg_string(L"NovaPSSpId");
+  if (!v.empty()) return v;
+  static const wchar_t* const legacy[] = {L"zrm", L"flypy", L"mspy", L"sogou"};
+  return legacy[ps_sp()];
+}
+inline void set_ps_sp_id(const std::wstring& id) {
+  set_reg_string(L"NovaPSSpId", id.c_str());
+  // 同步写兼容旧版的 4 套内置编号，降级时旧客户端仍可读。
+  DWORD legacy = id == L"flypy" ? 1 : id == L"mspy" ? 2 : id == L"sogou" ? 3 : 0;
+  set_reg_dword(L"NovaPSSp", legacy);
+}
+inline std::wstring ps_aux_id() {
+  const std::wstring v = reg_string(L"NovaPSAuxId");
+  if (!v.empty()) {
+    return v.rfind(L"aux-", 0) == 0 ? v : (L"aux-" + v);
+  }
+  static const wchar_t* const legacy[] = {L"aux-zrm", L"aux-flypy", L"aux-moqi"};
+  return legacy[ps_aux()];
+}
+inline void set_ps_aux_id(const std::wstring& id) {
+  const std::wstring norm = id.rfind(L"aux-", 0) == 0 ? id : (L"aux-" + id);
+  set_reg_string(L"NovaPSAuxId", norm.c_str());
+  DWORD legacy = norm == L"aux-flypy" ? 1 : norm == L"aux-moqi" ? 2 : 0;
+  set_reg_dword(L"NovaPSAux", legacy);
+}
+inline std::wstring ps_aux_mode() {
+  const std::wstring v = reg_string(L"NovaPSAuxMode");
+  return v == L"lower" ? L"lower" : L"explicit";
+}
+inline void set_ps_aux_mode(const std::wstring& mode) {
+  set_reg_string(L"NovaPSAuxMode", mode == L"lower" ? L"lower" : L"explicit");
+}
+inline std::wstring ps_lead_key() {
+  const std::wstring v = reg_string(L"NovaPSLeadKey");
+  return (v == L";" || v == L"[" || v == L"/") ? v : L"";
+}
+inline void set_ps_lead_key(const std::wstring& lead) {
+  const wchar_t* v = (lead == L";" || lead == L"[" || lead == L"/") ? lead.c_str() : L"";
+  set_reg_string(L"NovaPSLeadKey", v);
+}
+inline std::wstring ps_effective_aux_mode() {
+  return layout() == L"quanpin" ? L"explicit" : ps_aux_mode();
 }
 
 // MARK: 插件开关（docs/plugins.md「开关的默认值」）
@@ -206,6 +305,34 @@ inline void set_plugin_enabled(const std::wstring& id, bool on) {
                   &v, sizeof(v));
 }
 
+inline bool has_plugin_choice(const wchar_t* id) {
+  DWORD v = 0, len = sizeof(v);
+  return RegGetValueW(HKEY_CURRENT_USER, kPluginsEnabledKey, id,
+                      RRF_RT_REG_DWORD, NULL, &v, &len) == ERROR_SUCCESS;
+}
+
+inline std::wstring engine_from_choices() {
+  DWORD classic = 0, len = sizeof(classic);
+  if (RegGetValueW(HKEY_CURRENT_USER, kPluginsEnabledKey, kEngineClassic,
+                   RRF_RT_REG_DWORD, NULL, &classic, &len) == ERROR_SUCCESS &&
+      classic != 0) {
+    DWORD ps = 0;
+    len = sizeof(ps);
+    const bool ps_on =
+        RegGetValueW(HKEY_CURRENT_USER, kPluginsEnabledKey, kEnginePhonoshape,
+                     RRF_RT_REG_DWORD, NULL, &ps, &len) != ERROR_SUCCESS ||
+        ps != 0;
+    if (!ps_on)
+      return kEngineClassic;
+  }
+  return kEnginePhonoshape;
+}
+
+inline bool ps_lower_conflict_active() {
+  return engine_from_choices() == kEnginePhonoshape &&
+         ps_effective_aux_mode() == L"lower";
+}
+
 // 删掉导入的插件后忘掉它的开关（有同 id 的内置插件时不调：开关归内置的）。
 inline void forget_plugin(const std::wstring& id) {
   RegDeleteKeyValueW(HKEY_CURRENT_USER, kPluginsEnabledKey, id.c_str());
@@ -229,6 +356,79 @@ inline void set_missing_glyph_notified() {
   set_reg_dword(L"NovaMissingGlyphNotified", 1);
 }
 
+// 一次性无损引擎迁移（和 Mac 版 NovaPluginMigration.migrateEngine 一致），绝不删旧键以保降级兼容：
+//   1. 已迁移或已有显式引擎开关：跳过；
+//   2. 旧 Beta 已开启 NovaPSActive == 1：启用 engine-phonoshape、停用 engine-classic，
+//      并将 NovaPSSp / NovaPSAux 迁入 NovaLayout / NovaAux（不触发词库重编）；
+//   3. 已有存量老用户（存在任意非仅安装器写入的旧配置键且 NovaPSActive == 0）：
+//      保留原习惯，启用 engine-classic、停用 engine-phonoshape；
+//   4. 全新安装：默认启用 engine-phonoshape、停用 engine-classic。
+inline void migrate_engine() {
+  if (reg_dword(L"NovaEngineMigrated", 0) != 0)
+    return;
+  const bool has_ps = has_plugin_choice(kEnginePhonoshape);
+  const bool has_classic = has_plugin_choice(kEngineClassic);
+  if (has_ps || has_classic) {
+    if (has_classic && !has_ps) {
+      DWORD v = 0, len = sizeof(v);
+      const bool classic_on =
+          RegGetValueW(HKEY_CURRENT_USER, kPluginsEnabledKey, kEngineClassic,
+                       RRF_RT_REG_DWORD, NULL, &v, &len) == ERROR_SUCCESS &&
+          v != 0;
+      set_plugin_enabled(kEnginePhonoshape, !classic_on);
+    } else if (has_ps && !has_classic) {
+      DWORD v = 0, len = sizeof(v);
+      const bool ps_on =
+          RegGetValueW(HKEY_CURRENT_USER, kPluginsEnabledKey, kEnginePhonoshape,
+                       RRF_RT_REG_DWORD, NULL, &v, &len) == ERROR_SUCCESS &&
+          v != 0;
+      set_plugin_enabled(kEngineClassic, !ps_on);
+    }
+    set_reg_dword(L"NovaEngineMigrated", 1);
+    return;
+  }
+  if (ps_active()) {
+    const std::wstring sp_id = ps_sp_id();
+    const std::wstring aux_id = ps_aux_id();
+    if (valid_plugin_id(sp_id))
+      set_layout(sp_id.c_str());
+    if (valid_plugin_id(aux_id)) {
+      if (reg_string(L"NovaAuxBuiltScheme").empty())
+        set_aux_built_scheme(
+            reg_string(L"NovaAuxStamp").empty() ? std::wstring(kNativeAux)
+                                                : aux());
+      set_reg_string(L"NovaAux", aux_id);
+    }
+    set_plugin_enabled(kEnginePhonoshape, true);
+    set_plugin_enabled(kEngineClassic, false);
+    set_reg_dword(L"NovaEngineMigrated", 1);
+    return;
+  }
+  const bool existing_user =
+      !plugin_choices().empty() ||
+      reg_value_exists(L"NovaPluginsMigrated") ||
+      reg_value_exists(L"NovaPluginsSwitchesMigrated") ||
+      reg_value_exists(L"NovaAux") ||
+      reg_value_exists(L"NovaAuxStamp") ||
+      reg_value_exists(L"NovaEnglish") ||
+      reg_value_exists(L"NovaFullShape") ||
+      reg_value_exists(L"NovaAsciiPunct") ||
+      reg_value_exists(L"NovaPluginsGen") ||
+      reg_value_exists(L"NovaFuzzyMigrated") ||
+      reg_value_exists(L"NovaInlineCandidate") ||
+      reg_value_exists(L"NovaInputStyle") ||
+      reg_value_exists(L"NovaCapsShiftToChinese") ||
+      reg_value_exists(L"NovaPSActive");
+  if (existing_user) {
+    set_plugin_enabled(kEngineClassic, true);
+    set_plugin_enabled(kEnginePhonoshape, false);
+  } else {
+    set_plugin_enabled(kEnginePhonoshape, true);
+    set_plugin_enabled(kEngineClassic, false);
+  }
+  set_reg_dword(L"NovaEngineMigrated", 1);
+}
+
 // 升级迁移（和 Mac 版 NovaPluginMigration
 // 一样），两步各做一次，做完各记一个标记：
 //   1. NovaAux 的 zrm flypy moqi 换成 aux-zrm aux-flypy
@@ -236,6 +436,7 @@ inline void set_missing_glyph_notified() {
 //   2. 正在用的打法和辅助码记成开，哪怕是默认关的新内置方案。
 // 设置窗口、部署、服务启动时都调；只读写注册表，很快。
 inline void migrate_plugins() {
+  migrate_engine();
   if (!reg_dword(L"NovaPluginsMigrated", 0)) {
     const std::wstring old = reg_string(L"NovaAux");
     if (old == L"zrm" || old == L"flypy" || old == L"moqi")
@@ -438,6 +639,25 @@ inline void set_overview_mode(const std::wstring& mode) {
   set_reg_string(L"NovaOverviewMode", v);
 }
 
+// 每页最大候选词数量（对应 Mac 版 NovaOptions.candidateCount），设给会话属性
+// nova_candidate_count：默认 8，钳制在 3..9 之间。
+inline DWORD candidate_count() {
+  const DWORD v = reg_dword(L"NovaCandidateCount", 8);
+  if (v < 3)
+    return 3;
+  if (v > 9)
+    return 9;
+  return v;
+}
+
+inline void set_candidate_count(DWORD count) {
+  if (count < 3)
+    count = 3;
+  else if (count > 9)
+    count = 9;
+  set_reg_dword(L"NovaCandidateCount", count);
+}
+
 // 自定义短语默认位置（对应 Mac 版 NovaOptions.phrasesMode），设给会话属性
 // nova_phrases_mode：top（默认置顶，适合快速输入）| alt（排在常用字后，挂树备选）。
 inline std::wstring phrases_mode() {
@@ -583,7 +803,7 @@ inline bool handle_menu(UINT id) {
       return true;
     }
   for (const auto& t : kToggles)
-    if (t.menu_id == id) {
+    if (is_core_toggle(t.option) && t.menu_id == id) {
       set_toggle(t, !toggle(t));
       return true;
     }
@@ -605,8 +825,9 @@ inline void check_menu(HMENU menu) {
     for (const auto& l : kLayouts)
       CheckMenuItem(menu, l.menu_id, MF_BYCOMMAND | MF_UNCHECKED);
   for (const auto& t : kToggles)
-    CheckMenuItem(menu, t.menu_id,
-                  MF_BYCOMMAND | (toggle(t) ? MF_CHECKED : MF_UNCHECKED));
+    if (is_core_toggle(t.option))
+      CheckMenuItem(menu, t.menu_id,
+                    MF_BYCOMMAND | (toggle(t) ? MF_CHECKED : MF_UNCHECKED));
 }
 
 // 即时造短语快捷键（仅在预编辑态生效；vk == 0 表示禁用；默认 Ctrl+Shift+;，避开

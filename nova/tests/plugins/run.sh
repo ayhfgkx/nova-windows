@@ -85,6 +85,10 @@ cp -R "$T/fx/semicolon-ok" "$T/wrap/inner"
 ! "$T/check" --install "$T/user/mspy" "$MACOS/plugins" "$T/u2" "$MACOS/nova-schema/nova_quanpin.txt" >"$T/inst.txt"
 grep -q '同 id，类型却不同' "$T/inst.txt"
 ! "$T/check" --install "$T/fx/dup-keys" "$MACOS/plugins" "$T/u2" "$MACOS/nova-schema/nova_quanpin.txt" >/dev/null
+for eng in engine-phonoshape engine-classic bad-engine; do
+  ! "$T/check" --install "$T/fx/$eng" "$MACOS/plugins" "$T/u2" "$MACOS/nova-schema/nova_quanpin.txt" >"$T/inst_eng.txt"
+  grep -q '当前版本暂不支持导入外部输入引擎插件' "$T/inst_eng.txt"
+done
 [ "$(ls -A "$T/u2")" = semicolon-ok ]
 echo "install：通过"
 

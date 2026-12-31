@@ -102,6 +102,26 @@ def contract_check():
     # the state has to be published atomically for the hook thread
     if "std::atomic" not in header:
         problems.append("the shared snapshot must be atomic")
+    if ("g_chord_used.fetch_or(owned" not in source or
+            "decision.modeTap" not in source or
+            "kModeTapMessage" not in source):
+        problems.append("hook Ctrl taps must forward only unchorded release edges to the owner")
+    if ("message == nova::keyhook::kModeTapMessage" not in sink or
+            "self->OnTestKeyUp" not in sink or "self->OnKeyUp" not in sink):
+        problems.append("owner UI thread must deliver a standalone hook tap through TSF key-up callbacks")
+    if "event.keyUp && group != 0 && (ownedEdges & group) != 0" not in source:
+        problems.append("owned modifier releases must remain paired after focus disables the hook")
+    if "unsigned chordUsed = 0" not in header or "!chordUp.modeTap" not in TEST.read_text(encoding="utf-8-sig"):
+        problems.append("pure decision and production-hook tests must distinguish Ctrl chords")
+    if ("if (!posted)" not in source or "return 1;  // The down edge was swallowed" not in source or
+            "lastModeTapMetadata" not in TEST.read_text(encoding="utf-8-sig")):
+        problems.append("failed tap posts must swallow the owned release and test its metadata")
+    if ("event.scanCode & 0xffu" not in source or "event.extended ?" not in source):
+        problems.append("mode taps must forward scan code and extended-key metadata")
+    if ("_LetterJumpAuthorized(self->_novaLetterJumpContext)" not in sink or
+            "_novaModeTapGeneration" not in sink or
+            "PeekMessageW(&pending" not in sink):
+        problems.append("mode taps must reject invalid contexts and drain old queued taps")
     return problems
 
 

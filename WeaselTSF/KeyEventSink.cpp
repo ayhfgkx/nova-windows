@@ -30,6 +30,13 @@ static bool IsShiftKey(WPARAM vk) {
   return vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT;
 }
 
+// Ctrl 切换由 ascii_composer 在松键时决定。即使按键透传，也要读取
+// 服务端返回的模式并刷新语言栏；不要在 Ctrl 按下时额外请求编辑会话。
+static bool IsModeKeyRelease(WPARAM vk) {
+  return IsShiftKey(vk) || vk == VK_CAPITAL || vk == VK_CONTROL ||
+         vk == VK_LCONTROL || vk == VK_RCONTROL;
+}
+
 static bool IsOtherModifier(WPARAM vk) {
   return vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
          vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN ||
@@ -348,6 +355,14 @@ bool WeaselTSF::_LetterJumpAuthorized(ITfContext* pContext) {
 }
 
 void WeaselTSF::_ResetLetterJumpContext() {
+  // Invalidate queued taps from the previous focus/context without touching other messages.
+  _novaModeTapGeneration = (_novaModeTapGeneration + 1) & 0x00ffffffu;
+  if (_novaModeTapGeneration == 0)
+    _novaModeTapGeneration = 1;
+  MSG pending;
+  while (PeekMessageW(&pending, _novaLetterJumpWindow,
+                      nova::keyhook::kModeTapMessage,
+                      nova::keyhook::kModeTapMessage, PM_REMOVE)) {}
   // 保留已吞下按键的配对状态，直到收到对应的抬起。
   _novaLetterJumpAborted = TRUE;
   _novaLetterJumpContext = nullptr;
@@ -366,11 +381,13 @@ void WeaselTSF::_RefreshLetterJumpKeyHook() {
   state.configured = _novaKeyCapture.tsfModifier();
   state.scope = _novaKeyCapture.scope;
   state.candidateMask = mask;
+  state.generation = _novaModeTapGeneration;
   if (state == _novaLetterJumpHookState && !_novaLetterJumpHookRetry)
     return;
   if (!nova::keyhook::UpdateArmed(_novaLetterJumpWindow, state.armed,
                                   state.configured, state.scope,
-                                  state.candidateMask, state.enabled)) {
+                                  state.candidateMask, state.enabled,
+                                  _novaModeTapGeneration)) {
     _novaLetterJumpHookRetry = true;
     return;
   }
@@ -581,6 +598,21 @@ LRESULT CALLBACK WeaselTSF::_NovaLetterJumpWindowProc(HWND hwnd,
         (data >> 17) & 1u, static_cast<unsigned long>(static_cast<DWORD>(lParam))));
     return 0;
   }
+  if (message == nova::keyhook::kModeTapMessage) {
+    const WPARAM vk = wParam & 0xffu;
+    if ((vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL) &&
+        self != nullptr &&
+        ((wParam >> 8) & 0x00ffffffu) == self->_novaModeTapGeneration &&
+        self->_novaLetterJumpContext != nullptr &&
+        self->_LetterJumpAuthorized(self->_novaLetterJumpContext)) {
+      BOOL eaten = FALSE;
+      const LPARAM keyUp = static_cast<LPARAM>(0xc0000001u) |
+                           (lParam & static_cast<LPARAM>(0x01ff0000u));
+      self->OnTestKeyUp(self->_novaLetterJumpContext, vk, keyUp, &eaten);
+      self->OnKeyUp(self->_novaLetterJumpContext, vk, keyUp, &eaten);
+    }
+    return 0;
+  }
   if (message == nova::keyhook::kJumpMessage) {
     if (self != NULL)
       self->_NovaLetterJumpChord(static_cast<int>(wParam));
@@ -650,8 +682,12 @@ bool WeaselTSF::_DispatchLetterJump(ITfContext* pContext,
   const bool accepted = m_client.ProcessKeyEvent(
       weasel::KeyEvent(static_cast<UINT>('a' + key - 'A'),
                        _novaKeyCapture.modifier));
-  if (accepted)
+  if (accepted) {
+    for (int slot = 0; slot < 6; ++slot)
+      if (_novaModifierEdgeBypass[slot])
+        _novaModifierEdgeChord[slot] = true;
     _UpdateComposition(pContext, true);
+  }
   return accepted;
 }
 
@@ -722,7 +758,30 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
     return true;
   }
   const int modifierSlot = LetterJumpModifierSlot(wParam);
+  if (!keyUp && modifierSlot < 0) {
+    for (int slot = 0; slot < 12; ++slot) {
+      if (_novaModifierEdgeBypass[slot] && slot < 6)
+        _novaModifierEdgeChord[slot] = true;
+    }
+  }
   if (modifierSlot >= 0) {
+    const int incomingSlot = modifierSlot * 2 + (modifierExtended ? 1 : 0);
+    if (!keyUp && incomingSlot >= 6) {
+      for (int slot = 0; slot < 6; ++slot) {
+        if (_novaModifierEdgeBypass[slot])
+          _novaModifierEdgeChord[slot] = true;
+      }
+    }
+    if (!keyUp && incomingSlot < 6) {
+      for (int slot = 0; slot < 6; ++slot) {
+        if (slot != incomingSlot && _novaModifierEdgeBypass[slot])
+          _novaModifierEdgeChord[slot] = true;
+      }
+      for (int slot = 6; slot < 12; ++slot) {
+        if (_novaModifierEdgeBypass[slot])
+          _novaModifierEdgeChord[slot] = true;
+      }
+    }
     const unsigned modifierGroup =
         modifierSlot < 3 ? nova::tsf::kControl : nova::tsf::kAlt;
     const int slot = modifierSlot * 2 + (modifierExtended ? 1 : 0);
@@ -734,13 +793,20 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
     // 抬起、重复按下和 Real 阶段沿用首次判定，避免应用只收到半个组合键。
     if (keyUp || (judged && (modifierRepeat || bypass || realEvent))) {
       if (bypass) {
-        *pfEaten = TRUE;
-        if (keyUp) {
-          judged = false;
+        if (keyUp && !_novaModifierEdgeChord[slot]) {
           if (realEvent) {
+            judged = false;
             bypass = false;
             _novaReinject.ClearOwnedEdge(static_cast<std::size_t>(slot));
           }
+          return false;
+        }
+        *pfEaten = TRUE;
+        if (keyUp && realEvent) {
+          judged = false;
+          bypass = false;
+          _novaModifierEdgeChord[slot] = false;
+          _novaReinject.ClearOwnedEdge(static_cast<std::size_t>(slot));
         }
         return true;
       }
@@ -1005,8 +1071,25 @@ void WeaselTSF::_RefreshLetterJumpPreservedKeys() {
 
 STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
   _novaLetterJumpHasFocus = fForeground;
-  if (!fForeground)
+  if (fForeground && nova::keyhook::OwnedEdgeMask().load(std::memory_order_relaxed) == 0 &&
+      (::GetAsyncKeyState(VK_CONTROL) & 0x8000) == 0 &&
+      (::GetAsyncKeyState(VK_MENU) & 0x8000) == 0 &&
+      (::GetAsyncKeyState(VK_LCONTROL) & 0x8000) == 0 &&
+      (::GetAsyncKeyState(VK_RCONTROL) & 0x8000) == 0 &&
+      (::GetAsyncKeyState(VK_LMENU) & 0x8000) == 0 &&
+      (::GetAsyncKeyState(VK_RMENU) & 0x8000) == 0) {
+    for (int slot = 0; slot < 12; ++slot) {
+      _novaModifierEdgeBypass[slot] = false;
+      _novaModifierEdgeJudged[slot] = false;
+      _novaModifierEdgeChord[slot] = false;
+    }
+    _novaReinject.Clear();
+    _novaHookOwnedSlots = 0;
+  }
+  if (!fForeground) {
+    _ResetLetterJumpContext();
     _novaKeyCapture = {};
+  }
   _RefreshLetterJumpKeyHook();
   try {
     _needSurroundingSync = true;
@@ -1152,7 +1235,7 @@ STDMETHODIMP WeaselTSF::OnTestKeyUp(ITfContext* pContext,
     }
     _fTestKeyUpPending = FALSE;
     _ProcessKeyEvent(wParam, lParam, pfEaten);
-    const bool isModeKey = IsShiftKey(wParam) || wParam == VK_CAPITAL;
+    const bool isModeKey = IsModeKeyRelease(wParam);
     if (*pfEaten || _status.composing || _IsComposing() || isModeKey)
       _UpdateComposition(pContext, true);
     if (*pfEaten) {
@@ -1184,7 +1267,7 @@ STDMETHODIMP WeaselTSF::OnKeyUp(ITfContext* pContext,
       *pfEaten = TRUE;
     } else {
       _ProcessKeyEvent(wParam, lParam, pfEaten);
-      const bool isModeKey = IsShiftKey(wParam) || wParam == VK_CAPITAL;
+      const bool isModeKey = IsModeKeyRelease(wParam);
       if (!_async_edit &&
           (*pfEaten || _status.composing || _IsComposing() || isModeKey))
         _UpdateComposition(pContext, true);
@@ -1297,18 +1380,27 @@ BOOL WeaselTSF::_InitPreservedKey() {
 
 void WeaselTSF::_UninitPreservedKey() {
   _novaLetterJumpHasFocus = FALSE;
-  _novaLetterJumpAborted = TRUE;
-  _novaKeyCapture = {};
-  _RefreshLetterJumpKeyHook();
+  _ResetLetterJumpContext();
   _novaLetterJumpDispatch.clear();
   _novaLetterJumpAppliedScope = static_cast<DWORD>(-1);
   _novaLetterJumpAppliedLetters = {};
-  for (int slot = 0; slot < 12; ++slot) {
-    _novaModifierEdgeBypass[slot] = false;
-    _novaModifierEdgeJudged[slot] = false;
+  const bool modifierStillDown =
+      (nova::keyhook::OwnedEdgeMask().load(std::memory_order_relaxed) != 0) ||
+      (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 ||
+      (::GetAsyncKeyState(VK_MENU) & 0x8000) != 0 ||
+      (::GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0 ||
+      (::GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0 ||
+      (::GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 ||
+      (::GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+  if (!modifierStillDown) {
+    for (int slot = 0; slot < 12; ++slot) {
+      _novaModifierEdgeBypass[slot] = false;
+      _novaModifierEdgeJudged[slot] = false;
+      _novaModifierEdgeChord[slot] = false;
+    }
+    _novaReinject.Clear();
+    _novaHookOwnedSlots = 0;
   }
-  _novaReinject.Clear();
-  _novaHookOwnedSlots = 0;
   _RefreshLetterJumpPreservedKeys();
   for (const auto& group : _novaLetterJumpOwned)
     for (bool owned : group)

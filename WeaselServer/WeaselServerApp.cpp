@@ -166,11 +166,12 @@ void WeaselServerApp::SetupMenuHandlers() {
       return true;
     });
   for (const auto& t : nova::kToggles)
-    m_server.AddMenuHandler(t.menu_id, [this, id = t.menu_id] {
-      nova::handle_menu(id);
-      m_handler->NovaOptionsChanged();
-      return true;
-    });
+    if (nova::is_core_toggle(t.option))
+      m_server.AddMenuHandler(t.menu_id, [this, id = t.menu_id] {
+        nova::handle_menu(id);
+        m_handler->NovaOptionsChanged();
+        return true;
+      });
   // 设置窗口改了注册表后发这个命令，让所有会话在下一次按键时重新读。
   m_server.AddMenuHandler(ID_NOVA_OPTIONS_CHANGED, [this, dir] {
     m_handler->NovaOptionsChanged();

@@ -102,6 +102,15 @@ bool set_enabled(const np::Plugin& p,
     return false;
   if (!on && p.type != "theme" && in_use(p, all, building_aux))
     return false;
+  if (on && p.type == "engine") {
+    const auto map = choices_map();
+    for (const auto& other : all) {
+      if (other.type == "engine" && other.id != p.id &&
+          np::is_enabled(map, other.id, other.builtin, other.type)) {
+        nova::set_plugin_enabled(u8tow(other.id), false);
+      }
+    }
+  }
   if (on && p.type == "model") {
     const auto map = choices_map();
     for (const auto& other : all) {
@@ -131,6 +140,20 @@ std::vector<np::Plugin> choices(const std::vector<np::Plugin>& all,
   return out;
 }
 
+std::string active_engine(const std::vector<np::Plugin>& all) {
+  const auto* ps = find(all, "engine-phonoshape", "engine");
+  const auto* classic = find(all, "engine-classic", "engine");
+  if (ps && is_enabled(*ps))
+    return ps->id;
+  if (classic && is_enabled(*classic))
+    return classic->id;
+  if (ps)
+    return ps->id;
+  if (classic)
+    return classic->id;
+  return "engine-classic";
+}
+
 std::string current_layout(const std::vector<np::Plugin>& all) {
   const std::string id = wtou8(nova::layout());
   if (id == "zrm" || id == "quanpin" || find(all, id, "shuangpin") ||
@@ -151,6 +174,8 @@ bool in_use(const np::Plugin& p,
             const std::string& building_aux) {
   if (!p.usable())
     return false;
+  if (p.type == "engine")
+    return active_engine(all) == p.id;
   if (p.type == "shuangpin" || p.type == "table")
     return current_layout(all) == p.id;
   if (p.type == "aux")

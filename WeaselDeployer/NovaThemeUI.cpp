@@ -7,7 +7,9 @@
 #include <NovaPlugins.h>
 #include <NovaTheme.h>
 #include <NovaThemeChange.h>
+#include <WeaselIPC.h>
 #include <WeaselUtility.h>
+#include <resource.h>
 #include <commctrl.h>
 #include <commdlg.h>
 #include <d2d1.h>
@@ -454,7 +456,13 @@ int text_height(const Fonts& fonts, const std::wstring& text, int width) {
   return MulDiv(r.bottom, 96, fonts.dpi) + 2;
 }
 
-std::wstring choice_name(const std::wstring& choice) {
+void notify_options_changed() {
+  weasel::Client client;
+  if (client.Connect())
+    client.TrayCommand(ID_NOVA_OPTIONS_CHANGED);
+}
+
+std::wstring choice_name(const std::string& key, const std::wstring& choice) {
   if (choice == L"dark")
     return L"深色";
   if (choice == L"light")
@@ -466,7 +474,57 @@ std::wstring choice_name(const std::wstring& choice) {
   if (choice == L"dashed")
     return L"虚线框";
   if (choice == L"solid")
-    return L"无虚线";
+    return key == "style/chip_fill" ? L"实底" : L"无虚线";
+  if (choice == L"segmented")
+    return L"分词词块";
+  if (choice == L"classic")
+    return L"传统整句";
+  if (choice == L"horizontal")
+    return key == "layout/mode" ? L"横轴单行" : L"横排";
+  if (choice == L"input_box")
+    return L"输入框";
+  if (choice == L"vertical")
+    return L"竖排";
+  if (choice == L"auto")
+    return L"自动";
+  if (choice == L"panel")
+    return L"整窗底板";
+  if (choice == L"main_row")
+    return L"仅主行底板";
+  if (choice == L"top")
+    return L"固定上方";
+  if (choice == L"pills")
+    return L"独立胶囊";
+  if (choice == L"card")
+    return L"连续卡片";
+  if (choice == L"fill")
+    return L"实底";
+  if (choice == L"indicator")
+    return L"指示条";
+  if (choice == L"border")
+    return L"边框";
+  if (choice == L"text")
+    return L"仅字色";
+  if (choice == L"plain")
+    return L"1 词";
+  if (choice == L"dot")
+    return key == "style/label_format" ? L"1. 词" : L"圆点";
+  if (choice == L"none")
+    return key == "style/chip_fill" ? L"无底色" : L"无";
+  if (choice == L"tint")
+    return L"低透明底色";
+  if (choice == L"bar")
+    return L"粗条";
+  if (choice == L"line")
+    return L"细线";
+  if (choice == L"rounded")
+    return L"圆角折线";
+  if (choice == L"square")
+    return L"直角折线";
+  if (choice == L"space")
+    return L"空白";
+  if (choice == L"apostrophe")
+    return L"撇号";
   return choice;
 }
 
@@ -676,7 +734,7 @@ void build_fields() {
                            control_x, y, 160, 200, id);
         r.choices = split_choices(f.choices);
         for (const auto& c : r.choices)
-          ComboBox_AddString(r.control, choice_name(c).c_str());
+          ComboBox_AddString(r.control, choice_name(r.key, c).c_str());
         break;
       }
       case NOVA_THEME_COLOR:
@@ -1223,6 +1281,7 @@ void apply_preview() {
     return;
   }
   nova_theme::notify_change(p.parent);
+  notify_options_changed();
   refresh_page(true);
   message(L"已应用。");
 }
@@ -1290,6 +1349,7 @@ void remove_current() {
       nova_theme::set_dark_id(L"dark");
   }
   nova_theme::notify_change(g_page.parent);
+  notify_options_changed();
   refresh_page();
 }
 
@@ -1352,6 +1412,7 @@ LRESULT CALLBACK parent_hook(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_NOVA_THEMES_CHANGED && g_editor) {
     preview_saved(g_editor->id);
     nova_theme::notify_change(hwnd);
+    notify_options_changed();
     return 0;
   }
   if (msg == nova_theme::kThemeChanged) {

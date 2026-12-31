@@ -168,6 +168,7 @@ jobs:
           python3 -B -I nova/tests/run_settings_ui_smoke_contract_tests.py
           python3 -B -I nova/tests/run_stage_navigation_runtime_tests.py
           python3 -B -I nova/tests/run_official_tsf_input_test.py --self-test
+          bash nova/tests/test-mode-key-release.sh
           python3 -B -I nova/tests/run_letter_jump_tsf_test.py --self-test
           python3 -B -I nova/tests/run_letter_jump_tsf_boundary_test.py --self-test
           python3 -B -I nova/tests/run_d2d_lifetime_test.py --self-test
@@ -187,7 +188,7 @@ jobs:
       NOVA_VERSION: 1.0.6.4-letter-cursor
       NOVA_VI_VERSION: 1.0.6.4
       NOVA_APP_VERSION: 1.0.6.4
-      NOVA_MACOS_COMMIT: d808dbcbd71684c85a46ab9ffbe53f52abd691b1
+      NOVA_MACOS_COMMIT: c62b89e4be2ec939cd2c3fa4b7f8419e1aaed24d
     steps:
       - name: Keep build checkouts byte-stable
         working-directory: ${{ github.workspace }}
@@ -319,7 +320,7 @@ jobs:
       NOVA_VERSION: 1.0.6.4-letter-cursor
       NOVA_VI_VERSION: 1.0.6.4
       NOVA_APP_VERSION: 1.0.6.4
-      NOVA_MACOS_COMMIT: d808dbcbd71684c85a46ab9ffbe53f52abd691b1
+      NOVA_MACOS_COMMIT: c62b89e4be2ec939cd2c3fa4b7f8419e1aaed24d
     steps:
       - name: Keep package checkouts byte-stable
         working-directory: ${{ github.workspace }}

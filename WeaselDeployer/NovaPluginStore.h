@@ -41,8 +41,9 @@ std::vector<nova_plugins::Plugin> choices(
     const std::string& type,
     const std::string& current);
 
-// 现在的打法、辅助码（存着的插件没了或坏了时是自然码，和 Mac 版
+// 现在的引擎、打法、辅助码（存着的插件没了或坏了时是自然码，和 Mac 版
 // NovaOptions.layout 一样）。
+std::string active_engine(const std::vector<nova_plugins::Plugin>& all);
 std::string current_layout(const std::vector<nova_plugins::Plugin>& all);
 std::string current_aux(const std::vector<nova_plugins::Plugin>& all);
 
