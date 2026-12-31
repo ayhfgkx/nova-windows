@@ -566,7 +566,7 @@ jobs:
           git push origin "$candidate_sha:refs/heads/nova"
 
   publish-release:
-    if: ${{ github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream && inputs.publish_run_id == '')) && needs.promote-to-nova.result == 'success' }}
+    if: ${{ always() && github.repository == 'ayhfgkx/nova-windows' && startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.sync_upstream && inputs.publish_run_id == '')) && needs.installer.result == 'success' && needs.installer-smoke.result == 'success' && needs.promote-to-nova.result == 'success' }}
     needs: [installer, installer-smoke, promote-to-nova]
     runs-on: ubuntu-24.04
     permissions:
