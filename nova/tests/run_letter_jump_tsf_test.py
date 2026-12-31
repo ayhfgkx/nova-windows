@@ -631,6 +631,24 @@ int main(){
   check(ctrlEaten&&ctrlOtherKey.calls==beforeCtrlRelease,"second modifier chord cannot enter mode path");
   ctrlOtherKey.OnKeyUp(&ctx,VK_LCONTROL,static_cast<LPARAM>(0x8000001du),&ctrlEaten);
   check(ctrlEaten&&ctrlOtherKey.calls==beforeCtrlRelease,"second modifier Real-up remains paired without mode dispatch");
+  WeaselTSF ctrlExtended;ctrlExtended.physicalModifiers=0;ctrlEaten=FALSE;
+  ctrlExtended.OnTestKeyDown(&ctx,VK_CONTROL,down(0x1d),&ctrlEaten);
+  ctrlExtended.OnKeyDown(&ctx,VK_CONTROL,down(0x1d),&ctrlEaten);
+  ctrlExtended.physicalModifiers=1;ctrlEaten=FALSE;
+  const LPARAM extendedCtrlDown=static_cast<LPARAM>(down(0x1d)|0x01000000u);
+  ctrlExtended.OnTestKeyDown(&ctx,VK_CONTROL,extendedCtrlDown,&ctrlEaten);
+  ctrlExtended.OnKeyDown(&ctx,VK_CONTROL,extendedCtrlDown,&ctrlEaten);
+  check(ctrlExtended._novaModifierEdgeBypass[0]&&ctrlExtended._novaModifierEdgeBypass[1]&&ctrlExtended._novaModifierEdgeChord[0]&&ctrlExtended._novaModifierEdgeChord[1],"generic Ctrl edges with distinct extended sides both belong to one chord");
+  ctrlExtended.physicalModifiers=0;ctrlEaten=FALSE;
+  const LPARAM extendedCtrlUp=static_cast<LPARAM>(extendedCtrlDown|0x80000000u);
+  ctrlExtended.OnTestKeyUp(&ctx,VK_CONTROL,extendedCtrlUp,&ctrlEaten);
+  check(ctrlEaten&&ctrlExtended.calls==0,"extended Ctrl Test-up cannot be mistaken for a standalone tap");
+  ctrlExtended.OnKeyUp(&ctx,VK_CONTROL,extendedCtrlUp,&ctrlEaten);
+  check(ctrlEaten&&ctrlExtended.calls==0,"extended Ctrl Real-up stays paired");
+  ctrlEaten=FALSE;ctrlExtended.OnTestKeyUp(&ctx,VK_CONTROL,static_cast<LPARAM>(down(0x1d)|0x80000000u),&ctrlEaten);
+  check(ctrlEaten&&ctrlExtended.calls==0,"plain Ctrl Test-up stays paired with its separate edge");
+  ctrlExtended.OnKeyUp(&ctx,VK_CONTROL,static_cast<LPARAM>(down(0x1d)|0x80000000u),&ctrlEaten);
+  check(ctrlEaten&&ctrlExtended.calls==0,"plain Ctrl Real-up stays paired");
   std::puts("PASS: plugin masks, exact modifiers, Alt latch, callback orders, held repeat, stale debt reclaim, absent snapshot and Ctrl release routing");
 }
 '''

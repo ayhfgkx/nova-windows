@@ -760,42 +760,38 @@ bool WeaselTSF::_RouteLetterJumpKey(ITfContext* pContext,
   const int modifierSlot = LetterJumpModifierSlot(wParam);
   if (!keyUp && modifierSlot < 0) {
     for (int slot = 0; slot < 12; ++slot) {
-      if (_novaModifierEdgeBypass[slot] && slot < 6)
+      if (_novaModifierEdgeBypass[slot] && _novaModifierEdgeJudged[slot])
         _novaModifierEdgeChord[slot] = true;
     }
   }
   if (modifierSlot >= 0) {
-    const int incomingSlot = modifierSlot * 2 + (modifierExtended ? 1 : 0);
-    if (!keyUp && incomingSlot >= 6) {
-      for (int slot = 0; slot < 6; ++slot) {
-        if (_novaModifierEdgeBypass[slot])
-          _novaModifierEdgeChord[slot] = true;
-      }
-    }
-    if (!keyUp && incomingSlot < 6) {
-      for (int slot = 0; slot < 6; ++slot) {
-        if (slot != incomingSlot && _novaModifierEdgeBypass[slot])
-          _novaModifierEdgeChord[slot] = true;
-      }
-      for (int slot = 6; slot < 12; ++slot) {
-        if (_novaModifierEdgeBypass[slot])
-          _novaModifierEdgeChord[slot] = true;
-      }
-    }
     const unsigned modifierGroup =
         modifierSlot < 3 ? nova::tsf::kControl : nova::tsf::kAlt;
     const int slot = modifierSlot * 2 + (modifierExtended ? 1 : 0);
     bool& bypass = _novaModifierEdgeBypass[slot];
+    bool& judged = _novaModifierEdgeJudged[slot];
+    bool otherOwnedEdge = false;
+    if (!keyUp) {
+      for (int other = 0; other < 12; ++other) {
+        if (other != slot && _novaModifierEdgeBypass[other] &&
+            _novaModifierEdgeJudged[other]) {
+          _novaModifierEdgeChord[other] = true;
+          otherOwnedEdge = true;
+        }
+      }
+    }
     if (!keyUp && !modifierRepeat && (configured & modifierGroup) != 0 &&
         _LetterJumpArmed())
       nova::keyhook::OnModifierPressed(modifierGroup);
-    bool& judged = _novaModifierEdgeJudged[slot];
     // A fresh physical down after a Test-only release must not inherit the old edge.
     if (!keyUp && !modifierRepeat && !judged) {
       bypass = false;
       _novaModifierEdgeChord[slot] = false;
       _novaReinject.ClearOwnedEdge(static_cast<std::size_t>(slot));
     }
+    // A second distinct modifier edge belongs to the same chord as the first.
+    if (otherOwnedEdge)
+      _novaModifierEdgeChord[slot] = true;
     // 抬起、重复按下和 Real 阶段沿用首次判定，避免应用只收到半个组合键。
     if (keyUp || (judged && (modifierRepeat || bypass || realEvent))) {
       if (bypass) {
