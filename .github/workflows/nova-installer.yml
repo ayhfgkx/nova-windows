@@ -464,8 +464,8 @@ jobs:
           retention-days: 14
 
   installer-smoke:
-    needs: [source-tests, installer]
-    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.publish_run_id != '') && needs.source-tests.result == 'success' && needs.installer.result == 'success' }}
+    needs: [source-tests, installer-build, installer]
+    if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.publish_run_id != '') && needs.source-tests.result == 'success' && needs.installer.result == 'success' && (needs.installer-build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.reuse_build_run_id != '' && needs.installer-build.result == 'skipped')) }}
     runs-on: windows-2022
     timeout-minutes: 30
     defaults:
