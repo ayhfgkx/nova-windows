@@ -106,6 +106,17 @@ static Event Key(unsigned vk, bool keyUp, unsigned physical, bool extended = fal
 // Exercise the production callback without installing a hook or sending input.
 static void CheckRemoteInput() {
   using namespace nova::keyhook;
+  // Previous HookProc scenarios may leave simulated physical modifier state held.
+  g_physical.store(0, std::memory_order_relaxed);
+  g_owned_edges.store(0, std::memory_order_relaxed);
+  g_chord_used.store(0, std::memory_order_relaxed);
+  g_owned_edge_vk.store(0, std::memory_order_relaxed);
+  g_owned_edge_extended.store(0, std::memory_order_relaxed);
+  g_held_letters.store(0, std::memory_order_relaxed);
+  g_enabled.store(false, std::memory_order_relaxed);
+  jumps = 0;
+  lastJump = 0;
+  modeTapPosts = 0;
   const auto send = [](DWORD vk, DWORD scan, DWORD flags, ULONG_PTR extra = 0) {
     KBDLLHOOKSTRUCT key{vk, scan, flags, 0, extra};
     const bool up = (flags & LLKHF_UP) != 0;
