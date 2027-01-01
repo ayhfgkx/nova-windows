@@ -1501,7 +1501,8 @@ DWORD RimeWithWeaselHandler::GetActiveSessionId() {
   const WeaselSessionId candidates[] = {m_active_session, m_last_session};
   for (const WeaselSessionId candidate : candidates) {
     auto it = m_session_status_map.find(candidate);
-    if (candidate && it != m_session_status_map.end() && it->second.session_id &&
+    if (candidate && it != m_session_status_map.end() &&
+        it->second.session_id &&
         rime_api->find_session(it->second.session_id))
       return candidate;
   }

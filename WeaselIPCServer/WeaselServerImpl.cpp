@@ -522,7 +522,9 @@ DWORD ServerImpl::OnGetAsciiMode(WEASEL_IPC_COMMAND, DWORD, DWORD lParam) {
   return m_pRequestHandler ? m_pRequestHandler->GetAsciiMode(lParam) : 0;
 }
 
-DWORD ServerImpl::OnSetAsciiMode(WEASEL_IPC_COMMAND, DWORD wParam, DWORD lParam) {
+DWORD ServerImpl::OnSetAsciiMode(WEASEL_IPC_COMMAND,
+                                 DWORD wParam,
+                                 DWORD lParam) {
   if (!m_pRequestHandler || wParam > 1)
     return 0;
   return m_pRequestHandler->SetAsciiMode(lParam, wParam != 0);
