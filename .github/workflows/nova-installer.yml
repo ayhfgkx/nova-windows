@@ -526,7 +526,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $payload = Join-Path $env:RUNNER_TEMP 'Nova installer payload'
-          $archives = Join-Path $payload 'archives'
+          $archives = $payload
           $buildSources = Join-Path $archives 'BUILD-SOURCES.json'
           $smokeRoot = Join-Path $env:RUNNER_TEMP 'Nova Installer Smoke Root'
           $installers = @(Get-ChildItem -LiteralPath $archives -Filter 'Nova-*-installer.exe' -File)
@@ -645,7 +645,7 @@ jobs:
             echo "Fork nova is not a descendant of promoted candidate $candidate_sha (compare status: $relation)." >&2
             exit 1
           fi
-          archive_dir=release-assets/archives
+          archive_dir=release-assets
           installer=("$archive_dir"/Nova-*-installer.exe)
           [[ ${#installer[@]} -eq 1 ]] || { echo 'Expected exactly one installer asset.' >&2; exit 1; }
           checksum="$archive_dir/SHA256SUMS"
@@ -752,7 +752,7 @@ jobs:
           set -euo pipefail
           is_prerelease=false
           if [[ "$tag" == *-* ]]; then is_prerelease=true; fi
-          archive_dir=release-assets/archives
+          archive_dir=release-assets
           installer=("$archive_dir"/Nova-*-installer.exe)
           [[ ${#installer[@]} -eq 1 ]] || { echo 'Expected exactly one installer asset.' >&2; exit 1; }
           checksum="$archive_dir/SHA256SUMS"
