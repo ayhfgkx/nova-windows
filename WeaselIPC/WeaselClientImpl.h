@@ -25,6 +25,9 @@ class ClientImpl {
   bool HighlightCandidateOnCurrentPage(size_t index);
   bool ChangePage(bool backward);
   bool NovaAction(int kind, int value);
+  DWORD GetActiveSessionId();
+  DWORD GetAsciiMode(DWORD session_id);
+  DWORD SetAsciiMode(bool english, DWORD session_id);
   void UpdateInputPosition(RECT const& rc);
   void FocusIn();
   void FocusOut();

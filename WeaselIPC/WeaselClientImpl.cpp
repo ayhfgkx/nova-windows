@@ -143,6 +143,19 @@ bool ClientImpl::NovaAction(int kind, int value) {
   return ret != 0;
 }
 
+DWORD ClientImpl::GetActiveSessionId() {
+  return _SendMessage(WEASEL_IPC_GET_ACTIVE_SESSION_ID, 0, 0);
+}
+
+DWORD ClientImpl::GetAsciiMode(DWORD target_session_id) {
+  return _SendMessage(WEASEL_IPC_GET_ASCII_MODE, 0, target_session_id);
+}
+
+DWORD ClientImpl::SetAsciiMode(bool english, DWORD target_session_id) {
+  return _SendMessage(WEASEL_IPC_SET_ASCII_MODE, english ? 1 : 0,
+                      target_session_id);
+}
+
 void ClientImpl::UpdateInputPosition(RECT const& rc) {
   if (!_Active())
     return;
@@ -319,6 +332,18 @@ bool Client::ChangePage(bool backward) {
 
 bool Client::NovaAction(int kind, int value) {
   return m_pImpl->NovaAction(kind, value);
+}
+
+DWORD Client::GetActiveSessionId() {
+  return m_pImpl->GetActiveSessionId();
+}
+
+DWORD Client::GetAsciiMode(DWORD session_id) {
+  return m_pImpl->GetAsciiMode(session_id);
+}
+
+DWORD Client::SetAsciiMode(bool english, DWORD session_id) {
+  return m_pImpl->SetAsciiMode(english, session_id);
 }
 
 void Client::UpdateInputPosition(RECT const& rc) {

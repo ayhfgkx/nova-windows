@@ -1495,6 +1495,51 @@ void RimeWithWeaselHandler::SetOption(WeaselSessionId ipc_id,
   _UpdateUI(target_id);
 }
 
+DWORD RimeWithWeaselHandler::GetActiveSessionId() {
+  if (m_disabled)
+    return 0;
+  const WeaselSessionId candidates[] = {m_active_session, m_last_session};
+  for (const WeaselSessionId candidate : candidates) {
+    auto it = m_session_status_map.find(candidate);
+    if (candidate && it != m_session_status_map.end() && it->second.session_id &&
+        rime_api->find_session(it->second.session_id))
+      return candidate;
+  }
+  return 0;
+}
+
+DWORD RimeWithWeaselHandler::GetAsciiMode(WeaselSessionId ipc_id) {
+  if (m_disabled)
+    return 0;
+  const WeaselSessionId target_id = ipc_id ? ipc_id : GetActiveSessionId();
+  auto it = m_session_status_map.find(target_id);
+  if (!target_id || it == m_session_status_map.end() || !it->second.session_id)
+    return 0;
+
+  RIME_STRUCT(RimeStatus, status);
+  if (!rime_api->get_status(it->second.session_id, &status))
+    return 0;
+  const DWORD result = status.is_ascii_mode ? 2 : 1;
+  it->second.status.is_ascii_mode = status.is_ascii_mode;
+  rime_api->free_status(&status);
+  return result;
+}
+
+DWORD RimeWithWeaselHandler::SetAsciiMode(WeaselSessionId ipc_id,
+                                          bool english) {
+  if (m_disabled)
+    return 0;
+  // This API is session-targeted even when Nova's global_ascii option is on.
+  // Resolve 0 to active/last first, then use the explicit IPC ID so SetOption's
+  // legacy zero-ID path does not broadcast to every open session.
+  const WeaselSessionId target_id = ipc_id ? ipc_id : GetActiveSessionId();
+  auto it = m_session_status_map.find(target_id);
+  if (!target_id || it == m_session_status_map.end() || !it->second.session_id)
+    return 0;
+  SetOption(target_id, "ascii_mode", english);
+  return GetAsciiMode(target_id);
+}
+
 void RimeWithWeaselHandler::OnUpdateUI(std::function<void()> const& cb) {
   _UpdateUICallback = cb;
 }

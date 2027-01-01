@@ -514,6 +514,20 @@ DWORD ServerImpl::OnNovaAction(WEASEL_IPC_COMMAND uMsg,
   return 0;
 }
 
+DWORD ServerImpl::OnGetActiveSessionId(WEASEL_IPC_COMMAND, DWORD, DWORD) {
+  return m_pRequestHandler ? m_pRequestHandler->GetActiveSessionId() : 0;
+}
+
+DWORD ServerImpl::OnGetAsciiMode(WEASEL_IPC_COMMAND, DWORD, DWORD lParam) {
+  return m_pRequestHandler ? m_pRequestHandler->GetAsciiMode(lParam) : 0;
+}
+
+DWORD ServerImpl::OnSetAsciiMode(WEASEL_IPC_COMMAND, DWORD wParam, DWORD lParam) {
+  if (!m_pRequestHandler || wParam > 1)
+    return 0;
+  return m_pRequestHandler->SetAsciiMode(lParam, wParam != 0);
+}
+
 #define MAP_PIPE_MSG_HANDLE(__msg, __wParam, __lParam) \
   {                                                    \
     auto lParam = __lParam;                            \
@@ -552,6 +566,9 @@ DWORD ServerImpl::HandlePipeMessage(PipeMessage pipe_msg) {
                   OnHighlightCandidateOnCurrentPage);
   PIPE_MSG_HANDLE(WEASEL_IPC_CHANGE_PAGE, OnChangePage);
   PIPE_MSG_HANDLE(WEASEL_IPC_NOVA_ACTION, OnNovaAction);
+  PIPE_MSG_HANDLE(WEASEL_IPC_GET_ACTIVE_SESSION_ID, OnGetActiveSessionId);
+  PIPE_MSG_HANDLE(WEASEL_IPC_GET_ASCII_MODE, OnGetAsciiMode);
+  PIPE_MSG_HANDLE(WEASEL_IPC_SET_ASCII_MODE, OnSetAsciiMode);
   PIPE_MSG_HANDLE(WEASEL_IPC_TRAY_COMMAND, OnCommand);
   END_MAP_PIPE_MSG_HANDLE(result);
 

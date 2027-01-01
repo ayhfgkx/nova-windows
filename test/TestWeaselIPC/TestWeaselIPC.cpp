@@ -11,6 +11,13 @@ using namespace boost::interprocess;
 #include <iostream>
 #include <memory>
 
+static_assert(WEASEL_IPC_GET_ACTIVE_SESSION_ID == WM_APP + 18,
+              "active-session IPC command ID changed");
+static_assert(WEASEL_IPC_GET_ASCII_MODE == WM_APP + 19,
+              "get-ascii-mode IPC command ID changed");
+static_assert(WEASEL_IPC_SET_ASCII_MODE == WM_APP + 20,
+              "set-ascii-mode IPC command ID changed");
+
 CAppModule _Module;
 
 int console_main();
@@ -111,6 +118,15 @@ int client_main() {
     std::cerr << "failed to login." << std::endl;
     return -3;
   }
+  const DWORD active_session = client.GetActiveSessionId();
+  if (!active_session || client.SetAsciiMode(true, active_session) != 2 ||
+      client.GetAsciiMode(active_session) != 2 ||
+      client.SetAsciiMode(false, active_session) != 1 ||
+      client.SetAsciiMode(true, 0) != 2 || client.GetAsciiMode(0) != 2 ||
+      client.SetAsciiMode(false, 0) != 1) {
+    std::cerr << "session mode IPC round-trip failed." << std::endl;
+    return -4;
+  }
   bool eaten = client.ProcessKeyEvent(weasel::KeyEvent(L'a', 0));
   std::cout << "server replies: " << eaten << std::endl;
   if (eaten) {
@@ -148,6 +164,18 @@ class TestRequestHandler : public weasel::RequestHandler {
     std::cerr << "RemoveClient: " << session_id << std::endl;
     return 0;
   }
+  virtual DWORD GetActiveSessionId() { return m_counter; }
+  virtual DWORD GetAsciiMode(DWORD session_id) {
+    const DWORD target = session_id ? session_id : m_counter;
+    return target && target <= m_counter ? (m_english ? 2 : 1) : 0;
+  }
+  virtual DWORD SetAsciiMode(DWORD session_id, bool english) {
+    const DWORD target = session_id ? session_id : m_counter;
+    if (!target || target > m_counter)
+      return 0;
+    m_english = english;
+    return m_english ? 2 : 1;
+  }
   virtual BOOL ProcessKeyEvent(weasel::KeyEvent keyEvent,
                                UINT session_id,
                                EatLine eat) {
@@ -160,6 +188,7 @@ class TestRequestHandler : public weasel::RequestHandler {
 
  private:
   unsigned int m_counter;
+  bool m_english = false;
 };
 
 int server_main() {
