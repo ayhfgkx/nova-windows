@@ -190,9 +190,9 @@ jobs:
         working-directory: nova-build/nova-windows
     env:
       NOVA_ROOT: ${{ github.workspace }}\nova-build
-      NOVA_VERSION: 1.0.6.4-letter-cursor
-      NOVA_VI_VERSION: 1.0.6.4
-      NOVA_APP_VERSION: 1.0.6.4
+      NOVA_VERSION: 1.0.6.3-beta.15-letter-cursor
+      NOVA_VI_VERSION: 1.0.6.3
+      NOVA_APP_VERSION: 1.0.6.3
       NOVA_MACOS_COMMIT: 091dcb48053c08644b1d92abebbbdfa137b2f938
     steps:
       - name: Keep build checkouts byte-stable
@@ -339,15 +339,18 @@ jobs:
     if: ${{ always() && github.event_name != 'schedule' && !(github.event_name == 'workflow_dispatch' && (inputs.sync_upstream || inputs.publish_run_id != '')) && needs.source-tests.result == 'success' && (needs.installer-build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.reuse_build_run_id != '' && needs.installer-build.result == 'skipped')) }}
     runs-on: windows-2022
     timeout-minutes: 120
+    permissions:
+      actions: write
+      contents: read
     defaults:
       run:
         shell: pwsh
         working-directory: nova-build/nova-windows
     env:
       NOVA_ROOT: ${{ github.workspace }}\nova-build
-      NOVA_VERSION: 1.0.6.4-letter-cursor
-      NOVA_VI_VERSION: 1.0.6.4
-      NOVA_APP_VERSION: 1.0.6.4
+      NOVA_VERSION: 1.0.6.3-beta.15-letter-cursor
+      NOVA_VI_VERSION: 1.0.6.3
+      NOVA_APP_VERSION: 1.0.6.3
       NOVA_MACOS_COMMIT: 091dcb48053c08644b1d92abebbbdfa137b2f938
     steps:
       - name: Keep package checkouts byte-stable
@@ -470,10 +473,25 @@ jobs:
             nova-build/nova-windows/output/archives/Nova-*-installer.exe
             nova-build/nova-windows/output/archives/SHA256SUMS
             nova-build/nova-windows/output/archives/BUILD-SOURCES.json
-            nova-build/nova-windows/output/nova-data/**
-            nova-build/nova-windows/output/ggml-cpu-*.dll
           if-no-files-found: error
           retention-days: 30
+      - name: Remove transient compiled build handoff
+        if: ${{ startsWith(github.ref_name, 'sync/upstream/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.reuse_build_run_id == '')) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "Nova-build-$env:GITHUB_SHA"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts?per_page=100"
+          $buildArtifacts = @((Invoke-RestMethod -Headers $headers -Uri $uri).artifacts | Where-Object { $_.name -ceq $name })
+          if ($buildArtifacts.Count -eq 1) {
+            $artifactUri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$($buildArtifacts[0].id)"
+            Invoke-RestMethod -Method Delete -Headers $headers -Uri $artifactUri | Out-Null
+            Write-Host "Removed transient build artifact $name after packaging."
+          } else {
+            Write-Warning "Expected one transient build artifact '$name', found $($buildArtifacts.Count); keeping CI run green."
+          }
       - name: Upload package diagnostics on failure
         if: always()
         uses: actions/upload-artifact@v4
@@ -515,14 +533,20 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one packaged installer, found $($installers.Count)." }
           $sources = Get-Content -LiteralPath $buildSources -Raw | ConvertFrom-Json
           if (!$sources.version -or !$sources.install_dir_version) { throw 'Build sources omit versioned install directory.' }
+          $installerExtract = Join-Path $payload 'installer-extracted'
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
+          if (!(Test-Path -LiteralPath $sevenZip -PathType Leaf)) { throw '7-Zip is required to prepare smoke inputs.' }
+          New-Item -ItemType Directory -Force $installerExtract | Out-Null
+          & $sevenZip x -y -bd "-o$installerExtract" $installers[0].FullName 'data/*' 'ggml-cpu-*.dll' | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot extract smoke inputs from the packaged installer.' }
           $output = Join-Path (Get-Location).Path 'output'
           $stagedData = Join-Path $output 'nova-data'
-          $payloadData = Join-Path $payload 'nova-data'
-          if (!(Test-Path -LiteralPath $payloadData -PathType Container)) { throw 'Smoke artifact is missing staged nova-data.' }
+          $payloadData = Join-Path $installerExtract 'data'
+          if (!(Test-Path -LiteralPath $payloadData -PathType Container)) { throw 'Packaged installer is missing staged nova-data.' }
           New-Item -ItemType Directory -Force $stagedData | Out-Null
           Copy-Item -Path (Join-Path $payloadData '*') -Destination $stagedData -Recurse -Force
-          $backends = @(Get-ChildItem -LiteralPath $payload -Filter 'ggml-cpu-*.dll' -File)
-          if (!$backends.Count) { throw 'Smoke artifact is missing ggml CPU backends.' }
+          $backends = @(Get-ChildItem -LiteralPath $installerExtract -Filter 'ggml-cpu-*.dll' -File)
+          if (!$backends.Count) { throw 'Packaged installer is missing ggml CPU backends.' }
           Copy-Item -LiteralPath $backends.FullName -Destination $output -Force
           New-Item -ItemType Directory -Force (Join-Path $smokeRoot 'logs') | Out-Null
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "NOVA_ROOT=$smokeRoot" -Encoding utf8

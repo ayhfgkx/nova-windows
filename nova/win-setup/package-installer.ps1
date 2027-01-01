@@ -7,11 +7,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($Version -notmatch '^1[.]0[.]6[.](0|[1-9][0-9]{0,4})-letter-cursor$') {
-    throw 'Expected an unpublished 1.0.6.x-letter-cursor acceptance version.'
+if ($Version -notmatch '^1[.]0[.]6[.]([0-9]{1,5})(?:-beta[.][0-9]+)?-letter-cursor$') {
+    throw 'Expected a 1.0.6.x[-beta.n]-letter-cursor package version.'
 }
-if ($ViVersion -ne $Version.Replace('-letter-cursor', '') -or [int]$Matches[1] -gt 65535) {
-    throw 'Windows version must match the numeric four-part acceptance version (revision <= 65535).'
+$numericVersion = "1.0.6.$($Matches[1])"
+if ($ViVersion -ne $numericVersion -or [int]$Matches[1] -gt 65535) {
+    throw 'Windows version must match the numeric four-part package version (revision <= 65535).'
 }
 if (!$env:NOVA_ROOT) { throw 'NOVA_ROOT is required' }
 $repo = (Resolve-Path "$PSScriptRoot/../..").Path
