@@ -161,33 +161,33 @@ class TestRequestHandler : public weasel::RequestHandler {
   virtual ~TestRequestHandler() {
     std::cerr << "handler dtor: " << m_counter << std::endl;
   }
-  virtual UINT FindSession(UINT session_id) {
+  DWORD FindSession(DWORD session_id) override {
     std::cerr << "FindSession: " << session_id << std::endl;
-    return (session_id <= m_counter ? session_id : 0);
+    return session_id <= m_counter ? session_id : 0;
   }
-  virtual UINT AddSession(LPWSTR buffer) {
+  DWORD AddSession(LPWSTR, weasel::RequestHandler::EatLine) override {
     std::cerr << "AddSession: " << m_counter + 1 << std::endl;
     return ++m_counter;
   }
-  virtual UINT RemoveSession(UINT session_id) {
+  DWORD RemoveSession(DWORD session_id) override {
     std::cerr << "RemoveClient: " << session_id << std::endl;
     return 0;
   }
-  virtual DWORD GetActiveSessionId() { return m_counter; }
-  virtual DWORD GetAsciiMode(DWORD session_id) {
+  DWORD GetActiveSessionId() override { return m_counter; }
+  DWORD GetAsciiMode(DWORD session_id) override {
     const DWORD target = session_id ? session_id : m_counter;
     return target && target <= m_counter ? (m_english ? 2 : 1) : 0;
   }
-  virtual DWORD SetAsciiMode(DWORD session_id, bool english) {
+  DWORD SetAsciiMode(DWORD session_id, bool english) override {
     const DWORD target = session_id ? session_id : m_counter;
     if (!target || target > m_counter)
       return 0;
     m_english = english;
     return m_english ? 2 : 1;
   }
-  virtual BOOL ProcessKeyEvent(weasel::KeyEvent keyEvent,
-                               UINT session_id,
-                               EatLine eat) {
+  BOOL ProcessKeyEvent(weasel::KeyEvent keyEvent,
+                       DWORD session_id,
+                       EatLine eat) override {
     std::cerr << "ProcessKeyEvent: " << session_id
               << " keycode: " << keyEvent.keycode << " mask: " << keyEvent.mask
               << std::endl;
