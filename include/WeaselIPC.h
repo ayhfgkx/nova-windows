@@ -39,7 +39,8 @@ enum WEASEL_IPC_COMMAND {
   WEASEL_IPC_GET_ACTIVE_SESSION_ID,
   // lParam=session ID (0=active/last); reply 0=unknown, 1=Chinese, 2=English.
   WEASEL_IPC_GET_ASCII_MODE,
-  // wParam=0 Chinese/1 English, lParam=session ID (0=active/last); reply as GET_ASCII_MODE.
+  // wParam=0 Chinese/1 English, lParam=session ID (0=active/last);
+  // reply as GET_ASCII_MODE.
   WEASEL_IPC_SET_ASCII_MODE,
   WEASEL_IPC_LAST_COMMAND
 };
@@ -181,11 +182,13 @@ class Client {
   bool ChangePage(bool backward);
   // Nova 面板动作，kind 见 NovaActionKind
   bool NovaAction(int kind, int value);
-  // 获取 active IPC session ID（若无 active 则 last）；0 表示无 session。此 ID 不是 RimeSessionId。
+  // 获取 active IPC session ID（若无 active 则 last）；0 表示无 session。
+  // 此 ID 不是 RimeSessionId。
   DWORD GetActiveSessionId();
   // session_id=0 使用 active/last；返回 0=未知/错误，1=中文，2=英文。
   DWORD GetAsciiMode(DWORD session_id = 0);
-  // english=false 中文，true 英文；session_id=0 resolves active/last and writes only that session. 返回值同 GetAsciiMode。
+  // english=false 中文，true 英文；session_id=0 resolves active/last and
+  // writes only that session. 返回值同 GetAsciiMode。
   DWORD SetAsciiMode(bool english, DWORD session_id = 0);
   // 更新输入位置
   void UpdateInputPosition(RECT const& rc);
