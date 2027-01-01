@@ -151,7 +151,10 @@ class InstallerDataTests(unittest.TestCase):
         self.assertIn("git/refs/tags/$tag", workflow)
         self.assertIn("--clobber", workflow)
         self.assertIn('endswith("-installer.exe")', workflow)
-        self.assertIn("archive_dir=release-assets/archives", workflow)
+        self.assertIn("archive_dir=release-assets", workflow)
+        self.assertIn("$archives = $payload", workflow)
+        self.assertIn("Remove transient compiled build handoff", workflow)
+        self.assertIn("NOVA_VERSION: 1.0.6.3-beta.15-letter-cursor", workflow)
         upstream_tag_fetch = 'git fetch --no-tags upstream "+refs/tags/$tag:refs/remotes/upstream/tags/$tag"'
         self.assertEqual(workflow.count(upstream_tag_fetch), 2)
         self.assertNotIn('refs/tags/$tag:refs/tags/$tag', workflow)
