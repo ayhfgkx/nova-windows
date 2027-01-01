@@ -21,15 +21,17 @@ static_assert(WEASEL_IPC_SET_ASCII_MODE == WM_APP + 20,
 CAppModule _Module;
 
 int console_main();
-int client_main();
+int client_main(bool interactive);
 int server_main();
 
-// usage: TestWeaselIPC.exe [/start | /stop | /console]
+// usage: TestWeaselIPC.exe [/start | /stop | /console | /self-test]
 
 int _tmain(int argc, _TCHAR* argv[]) {
   if (argc == 1)  // no args
   {
-    return client_main();
+    return client_main(true);
+  } else if (argc > 1 && !wcscmp(L"/self-test", argv[1])) {
+    return client_main(false);
   } else if (argc > 1 && !wcscmp(L"/start", argv[1])) {
     return server_main();
   } else if (argc > 1 && !wcscmp(L"/stop", argv[1])) {
@@ -105,7 +107,7 @@ int console_main() {
   return 0;
 }
 
-int client_main() {
+int client_main(bool interactive) {
   // launch_server();
   Sleep(1000);
   weasel::Client client;
@@ -119,7 +121,9 @@ int client_main() {
     return -3;
   }
   const DWORD active_session = client.GetActiveSessionId();
-  if (!active_session || client.SetAsciiMode(true, active_session) != 2 ||
+  if (!active_session || client.GetAsciiMode(active_session + 1) != 0 ||
+      client.SetAsciiMode(true, active_session + 1) != 0 ||
+      client.SetAsciiMode(true, active_session) != 2 ||
       client.GetAsciiMode(active_session) != 2 ||
       client.SetAsciiMode(false, active_session) != 1 ||
       client.SetAsciiMode(true, 0) != 2 || client.GetAsciiMode(0) != 2 ||
@@ -140,7 +144,12 @@ int client_main() {
   }
   client.EndSession();
 
-  system("pause");
+  if (interactive) {
+    system("pause");
+  } else {
+    std::cout << "session mode IPC round-trip passed." << std::endl;
+    client.ShutdownServer();
+  }
   return 0;
 }
 

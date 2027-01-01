@@ -281,6 +281,29 @@ jobs:
           & ./nova/win-setup/setup.bat *>&1 | Tee-Object "$env:NOVA_ROOT/logs/setup.log"
           if ($LASTEXITCODE -ne 0) { throw 'Nova dependency/binary build failed' }
 
+      - name: Run Nova session mode IPC round-trip
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceRoot = (Get-Location).Path
+          $testProject = Join-Path $sourceRoot 'test/TestWeaselIPC/TestWeaselIPC.vcxproj'
+          $solutionDir = "$sourceRoot\"
+          msbuild $testProject /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$solutionDir" /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'TestWeaselIPC build failed' }
+          $testExe = Get-ChildItem -LiteralPath $sourceRoot -Filter 'TestWeaselIPC.exe' -Recurse -File | Select-Object -First 1
+          if (-not $testExe) { throw 'TestWeaselIPC.exe was not produced' }
+          $env:PATH = "$sourceRoot/output;$env:PATH"
+          $server = Start-Process -FilePath $testExe.FullName -ArgumentList '/start' -PassThru -WindowStyle Hidden
+          try {
+            Start-Sleep -Milliseconds 500
+            if ($server.HasExited) { throw 'TestWeaselIPC server exited before the client connected' }
+            & $testExe.FullName /self-test
+            if ($LASTEXITCODE -ne 0) { throw "Session mode IPC round-trip failed with exit code $LASTEXITCODE" }
+          } finally {
+            & $testExe.FullName /stop
+            if (!$server.HasExited) { $server.WaitForExit(10000) | Out-Null }
+            if (!$server.HasExited) { Stop-Process -Id $server.Id -Force }
+          }
+
       - name: Upload compiled output for downstream gates
         uses: actions/upload-artifact@v4
         with:
