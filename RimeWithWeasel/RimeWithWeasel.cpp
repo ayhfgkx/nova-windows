@@ -2044,7 +2044,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
                                !!status.is_ascii_mode);
       }
     }
-    if (ipc_id && (ipc_id == m_active_session || ipc_id == m_last_session) &&
+    if (ipc_id && ipc_id == GetActiveSessionId() &&
         session_status.status.is_ascii_mode != !!status.is_ascii_mode)
       _BroadcastAsciiMode(ipc_id);
     session_status.status = status;
@@ -2753,13 +2753,16 @@ static void _LoadAppOptions(RimeConfig* config,
 }
 
 void RimeWithWeaselHandler::_BroadcastAsciiMode(WeaselSessionId ipc_id) {
-  if (!ipc_id || (ipc_id != m_active_session && ipc_id != m_last_session) ||
-      !m_ascii_mode_changed_msg)
+  if (!ipc_id || ipc_id != GetActiveSessionId() || !m_ascii_mode_changed_msg)
     return;
   const DWORD mode = GetAsciiMode(ipc_id);
-  if (mode)
+  if (mode) {
+    LOG(INFO) << "Broadcast active/last ascii_mode: ipc_id=" << ipc_id
+              << " mode=" << mode << " active=" << m_active_session
+              << " last=" << m_last_session;
     ::SendNotifyMessageW(HWND_BROADCAST, m_ascii_mode_changed_msg, mode,
                          ipc_id);
+  }
 }
 
 void RimeWithWeaselHandler::_GetStatus(Status& stat,
@@ -2770,7 +2773,7 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
   RIME_STRUCT(RimeStatus, status);
   if (rime_api->get_status(session_id, &status)) {
     const bool ascii_mode = !!status.is_ascii_mode;
-    if (ipc_id && (ipc_id == m_active_session || ipc_id == m_last_session) &&
+    if (ipc_id && ipc_id == GetActiveSessionId() &&
         session_status.status.is_ascii_mode != ascii_mode)
       _BroadcastAsciiMode(ipc_id);
     session_status.status.is_ascii_mode = ascii_mode;
