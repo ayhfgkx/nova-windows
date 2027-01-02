@@ -739,16 +739,22 @@ bool RimeWithWeaselHandler::NovaAction(int kind,
 }
 
 void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
-  DLOG(INFO) << "Focus in: ipc_id = " << ipc_id
-             << ", client_caps = " << client_caps;
+  LOG(INFO) << "Focus in: ipc_id=" << ipc_id
+            << " client_caps=" << client_caps
+            << " previous_active=" << m_active_session
+            << " previous_last=" << m_last_session;
   if (m_disabled)
     return;
   _UpdateUI(ipc_id);
   _SetActiveSession(ipc_id);
+  LOG(INFO) << "Focus in resolved: requested=" << ipc_id
+            << " active_last=" << GetActiveSessionId()
+            << " active=" << m_active_session << " last=" << m_last_session;
 }
 
 void RimeWithWeaselHandler::FocusOut(DWORD param, WeaselSessionId ipc_id) {
-  DLOG(INFO) << "Focus out: ipc_id = " << ipc_id;
+  LOG(INFO) << "Focus out: ipc_id=" << ipc_id
+            << " active=" << m_active_session << " last=" << m_last_session;
   m_nova_lshift_time = 0;
   m_nova_lshift_used = false;
   if (m_session_status_map.count(ipc_id)) {

@@ -17,11 +17,13 @@ STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
     _needSurroundingSync = true;
     _hadExternalEdit = false;
     _focusResetPending = true;
-    // 仅在真正离开所有编辑文档（失焦到非编辑区）时发 FocusOut 立即重置 LM
-    // 上文； 同应用内切框由 _focusResetPending 下次同步 "-"
-    // 重置，避免误杀会话与面板。
+    // Bind Nova's active session as soon as an edit document receives focus;
+    // waiting for the first key leaves ID 0 without a session after app switch.
+    // Only send FocusOut when leaving all edit documents.
     if (pDocMgrFocus == nullptr) {
       m_client.FocusOut();
+    } else if (_EnsureServerConnected()) {
+      m_client.FocusIn();
     }
   }
   _InitTextEditSink(pDocMgrFocus);

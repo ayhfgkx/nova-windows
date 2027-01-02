@@ -1102,8 +1102,8 @@ STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
     _hadExternalEdit = false;
     _focusResetPending = true;
     if (fForeground) {
-      m_client.FocusIn();
-      if (m_client.Echo()) {
+      if (_EnsureServerConnected()) {
+        m_client.FocusIn();
         m_client.ProcessKeyEvent(0);
         weasel::ResponseParser parser(NULL, NULL, &_status, NULL,
                                       &_cand->style());
