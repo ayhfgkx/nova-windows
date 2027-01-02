@@ -158,6 +158,7 @@ RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
   LOG(INFO) << "constructing RimeWithWeaselHandler";
   m_ui->InServer() = true;
   m_sync_ui_msg = ::RegisterWindowMessageW(NOVA_SYNC_UI_MSG_NAME);
+  m_ascii_mode_changed_msg = ::RegisterWindowMessageW(NOVA_ASCII_MODE_CHANGED_MSG_NAME);
   rime_api = rime_get_api();
   assert(rime_api);
   m_pid = GetCurrentProcessId();
@@ -2043,6 +2044,9 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
                                !!status.is_ascii_mode);
       }
     }
+    if (ipc_id && (ipc_id == m_active_session || ipc_id == m_last_session) &&
+        session_status.status.is_ascii_mode != !!status.is_ascii_mode)
+      _BroadcastAsciiMode(ipc_id);
     session_status.status = status;
     rime_api->free_status(&status);
   }
@@ -2748,6 +2752,16 @@ static void _LoadAppOptions(RimeConfig* config,
       });
 }
 
+void RimeWithWeaselHandler::_BroadcastAsciiMode(WeaselSessionId ipc_id) {
+  if (!ipc_id || (ipc_id != m_active_session && ipc_id != m_last_session) ||
+      !m_ascii_mode_changed_msg)
+    return;
+  const DWORD mode = GetAsciiMode(ipc_id);
+  if (mode)
+    ::SendNotifyMessageW(HWND_BROADCAST, m_ascii_mode_changed_msg, mode,
+                         ipc_id);
+}
+
 void RimeWithWeaselHandler::_GetStatus(Status& stat,
                                        WeaselSessionId ipc_id,
                                        Context& ctx) {
@@ -2755,6 +2769,11 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
   RimeSessionId session_id = session_status.session_id;
   RIME_STRUCT(RimeStatus, status);
   if (rime_api->get_status(session_id, &status)) {
+    const bool ascii_mode = !!status.is_ascii_mode;
+    if (ipc_id && (ipc_id == m_active_session || ipc_id == m_last_session) &&
+        session_status.status.is_ascii_mode != ascii_mode)
+      _BroadcastAsciiMode(ipc_id);
+    session_status.status.is_ascii_mode = ascii_mode;
     std::string schema_id = "";
     if (status.schema_id)
       schema_id = status.schema_id;

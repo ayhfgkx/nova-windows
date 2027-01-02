@@ -136,6 +136,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   void _UpdateShowNotifications(RimeConfig* config, bool initialize = false);
 
   void _UpdateInlinePreeditStatus(WeaselSessionId ipc_id);
+  void _BroadcastAsciiMode(WeaselSessionId ipc_id);
 
   RimeSessionId to_session_id(WeaselSessionId ipc_id) {
     return m_session_status_map[ipc_id].session_id;
@@ -148,9 +149,15 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   }
 
   void _SetActiveSession(WeaselSessionId ipc_id) {
+    const bool changed = m_active_session != ipc_id;
     m_active_session = ipc_id;
     if (ipc_id)
       m_last_session = ipc_id;
+    if (changed && ipc_id) {
+      auto it = m_session_status_map.find(ipc_id);
+      if (it != m_session_status_map.end() && it->second.session_id)
+        _BroadcastAsciiMode(ipc_id);
+    }
   }
 
   AppOptionsByAppName m_app_options;
@@ -167,6 +174,7 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   std::function<void(const weasel::UIStyle&, const weasel::Status&)>
       _TrayStateCallback;
   UINT m_sync_ui_msg = 0;
+  UINT m_ascii_mode_changed_msg = 0;
 
   static void OnNotify(void* context_object,
                        uintptr_t session_id,

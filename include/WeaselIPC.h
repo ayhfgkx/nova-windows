@@ -54,6 +54,10 @@ enum WEASEL_IPC_COMMAND {
 // text or updates inline preedit.
 #define NOVA_SYNC_UI_MSG_NAME L"NovaServerSyncUI"
 
+// Registered HWND_BROADCAST message: wParam=1 Chinese / 2 English,
+// lParam=active/last IPC session ID.
+#define NOVA_ASCII_MODE_CHANGED_MSG_NAME L"NovaAsciiModeChanged"
+
 namespace weasel {
 // Same numbering as NovaUIActionKind (nova-ui), plus paging.
 enum NovaActionKind {
