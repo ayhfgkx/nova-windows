@@ -6,6 +6,7 @@
 #include "ResponseParser.h"
 #include "CandidateList.h"
 #include "LanguageBar.h"
+#include "CompartmentPolicy.h"
 
 STDMETHODIMP CCompartmentEventSink::QueryInterface(REFIID riid,
                                                    _Outptr_ void** ppvObj) {
@@ -258,22 +259,15 @@ HRESULT WeaselTSF::_HandleCompartment(REFGUID guidCompartment) {
         _EnableLanguageBar(isOpen);
         _UpdateLanguageBar(_status);
       } else {
-        // Only toggle ascii_mode on an actual open->closed request (e.g.
-        // Ctrl+Space); ignore spurious OPENCLOSE=TRUE writes from apps like
-        // gVim (#1899, #1681).
-        BOOL isOpen = _IsKeyboardOpen();
+        const BOOL isOpen = _IsKeyboardOpen();
+        _status.ascii_mode = AsciiModeAfterKeyboardOpenClose(
+            _status.ascii_mode != FALSE, isOpen != FALSE);
         if (!isOpen) {
-          _status.ascii_mode = !_status.ascii_mode;
           _inCompartmentUpdate = true;
           _SetKeyboardOpen(true);
           _inCompartmentUpdate = false;
           if (_pLangBarButton && _pLangBarButton->IsLangBarDisabled())
             _EnableLanguageBar(true);
-          _HandleLangBarMenuSelect(_status.ascii_mode
-                                       ? ID_WEASELTRAY_ENABLE_ASCII
-                                       : ID_WEASELTRAY_DISABLE_ASCII);
-          if (_pEditSessionContext)
-            m_client.ClearComposition();
           _UpdateLanguageBar(_status);
         }
       }

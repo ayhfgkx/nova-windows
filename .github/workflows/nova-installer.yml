@@ -173,6 +173,8 @@ jobs:
           python3 -B -I nova/tests/run_settings_ui_smoke_contract_tests.py
           python3 -B -I nova/tests/run_stage_navigation_runtime_tests.py
           python3 -B -I nova/tests/run_official_tsf_input_test.py --self-test
+          c++ -std=c++17 -Wall -Wextra -Werror nova/tests/compartment_mode_policy_test.cpp -o /tmp/compartment-mode-policy-test
+          /tmp/compartment-mode-policy-test
           bash nova/tests/test-mode-key-release.sh
           python3 -B -I nova/tests/run_letter_jump_tsf_test.py --self-test
           python3 -B -I nova/tests/run_letter_jump_tsf_boundary_test.py --self-test
