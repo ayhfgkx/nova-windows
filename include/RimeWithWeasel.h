@@ -148,22 +148,16 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
     return m_session_status_map[ipc_id] = SessionStatus();
   }
 
-  void _SetActiveSession(WeaselSessionId ipc_id) {
-    const bool changed = m_active_session != ipc_id;
-    m_active_session = ipc_id;
-    if (ipc_id)
-      m_last_session = ipc_id;
-    if (changed && ipc_id) {
-      auto it = m_session_status_map.find(ipc_id);
-      if (it != m_session_status_map.end() && it->second.session_id)
-        _BroadcastAsciiMode(ipc_id);
-    }
-  }
+  void _SetActiveSession(WeaselSessionId ipc_id);
 
   AppOptionsByAppName m_app_options;
   weasel::UI* m_ui;  // reference
   DWORD m_active_session;
   DWORD m_last_session;
+  // ID 0 is the single process-wide mode state exposed to IME-Indicator.
+  DWORD m_current_ascii_mode = 1;  // 1 = Chinese, 2 = English
+  bool m_pending_ascii_mode_valid = false;
+  bool m_pending_ascii_mode = false;
   bool m_disabled;
   std::string m_last_schema_id;
   std::string m_last_app_name;

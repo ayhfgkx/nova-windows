@@ -335,10 +335,31 @@ DWORD RimeWithWeaselHandler::AddSession(LPWSTR buffer, EatLine eat) {
     _Respond(ipc_id, eat);
   }
   add_session = true;
+  _SetActiveSession(ipc_id);
   _UpdateUI(ipc_id);
   add_session = false;
-  _SetActiveSession(ipc_id);
   return ipc_id;
+}
+
+void RimeWithWeaselHandler::_SetActiveSession(WeaselSessionId ipc_id) {
+  const bool changed = m_active_session != ipc_id;
+  m_active_session = ipc_id;
+  if (!ipc_id)
+    return;
+  m_last_session = ipc_id;
+  bool applied_pending_mode = false;
+  if (m_pending_ascii_mode_valid) {
+    auto it = m_session_status_map.find(ipc_id);
+    if (it != m_session_status_map.end() && it->second.session_id &&
+        rime_api->find_session(it->second.session_id)) {
+      rime_api->set_option(it->second.session_id, "ascii_mode",
+                           m_pending_ascii_mode ? True : False);
+      m_pending_ascii_mode_valid = false;
+      applied_pending_mode = true;
+    }
+  }
+  if (changed || applied_pending_mode)
+    GetAsciiMode(ipc_id);
 }
 
 DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
@@ -745,8 +766,8 @@ void RimeWithWeaselHandler::FocusIn(DWORD client_caps, WeaselSessionId ipc_id) {
             << " previous_last=" << m_last_session;
   if (m_disabled)
     return;
-  _UpdateUI(ipc_id);
   _SetActiveSession(ipc_id);
+  _UpdateUI(ipc_id);
   LOG(INFO) << "Focus in resolved: requested=" << ipc_id
             << " active_last=" << GetActiveSessionId()
             << " active=" << m_active_session << " last=" << m_last_session;
@@ -1517,33 +1538,49 @@ DWORD RimeWithWeaselHandler::GetActiveSessionId() {
 }
 
 DWORD RimeWithWeaselHandler::GetAsciiMode(WeaselSessionId ipc_id) {
-  if (m_disabled)
+  if (ipc_id && m_disabled)
     return 0;
-  const WeaselSessionId target_id = ipc_id ? ipc_id : GetActiveSessionId();
+  const WeaselSessionId target_id = ipc_id ? ipc_id : m_active_session;
   auto it = m_session_status_map.find(target_id);
-  if (!target_id || it == m_session_status_map.end() || !it->second.session_id)
-    return 0;
+  if (!target_id || it == m_session_status_map.end() ||
+      !it->second.session_id || !rime_api->find_session(it->second.session_id))
+    return ipc_id ? 0 : m_current_ascii_mode;
 
   RIME_STRUCT(RimeStatus, status);
   if (!rime_api->get_status(it->second.session_id, &status))
-    return 0;
+    return ipc_id ? 0 : m_current_ascii_mode;
   const DWORD result = status.is_ascii_mode ? 2 : 1;
-  it->second.status.is_ascii_mode = status.is_ascii_mode;
+  if (!ipc_id || target_id == m_active_session) {
+    const DWORD previous_mode = m_current_ascii_mode;
+    m_current_ascii_mode = result;
+    if (result != previous_mode)
+      _BroadcastAsciiMode(target_id);
+    if (m_pending_ascii_mode_valid &&
+        result == (m_pending_ascii_mode ? 2 : 1))
+      m_pending_ascii_mode_valid = false;
+  }
   rime_api->free_status(&status);
   return result;
 }
 
 DWORD RimeWithWeaselHandler::SetAsciiMode(WeaselSessionId ipc_id,
                                           bool english) {
-  if (m_disabled)
-    return 0;
-  // This API is session-targeted even when Nova's global_ascii option is on.
-  // Resolve 0 to active/last first, then use the explicit IPC ID so SetOption's
-  // legacy zero-ID path does not broadcast to every open session.
-  const WeaselSessionId target_id = ipc_id ? ipc_id : GetActiveSessionId();
+  const DWORD requested_mode = english ? 2 : 1;
+  const WeaselSessionId target_id = ipc_id ? ipc_id : m_active_session;
   auto it = m_session_status_map.find(target_id);
-  if (!target_id || it == m_session_status_map.end() || !it->second.session_id)
-    return 0;
+  if (!target_id || it == m_session_status_map.end() ||
+      !it->second.session_id || !rime_api->find_session(it->second.session_id)) {
+    if (ipc_id)
+      return 0;
+    const bool changed = m_current_ascii_mode != requested_mode;
+    m_current_ascii_mode = requested_mode;
+    m_pending_ascii_mode = english;
+    m_pending_ascii_mode_valid = true;
+    if (changed)
+      _BroadcastAsciiMode(0);
+    return requested_mode;
+  }
+
   SetOption(target_id, "ascii_mode", english);
   return GetAsciiMode(target_id);
 }
@@ -2050,7 +2087,7 @@ bool RimeWithWeaselHandler::_Respond(WeaselSessionId ipc_id, EatLine eat) {
                                !!status.is_ascii_mode);
       }
     }
-    if (ipc_id && ipc_id == GetActiveSessionId() &&
+    if (ipc_id && ipc_id == m_active_session &&
         session_status.status.is_ascii_mode != !!status.is_ascii_mode)
       _BroadcastAsciiMode(ipc_id);
     session_status.status = status;
@@ -2759,16 +2796,24 @@ static void _LoadAppOptions(RimeConfig* config,
 }
 
 void RimeWithWeaselHandler::_BroadcastAsciiMode(WeaselSessionId ipc_id) {
-  if (!ipc_id || ipc_id != GetActiveSessionId() || !m_ascii_mode_changed_msg)
+  if (!m_ascii_mode_changed_msg ||
+      (ipc_id && ipc_id != m_active_session))
     return;
-  const DWORD mode = GetAsciiMode(ipc_id);
-  if (mode) {
-    LOG(INFO) << "Broadcast active/last ascii_mode: ipc_id=" << ipc_id
-              << " mode=" << mode << " active=" << m_active_session
-              << " last=" << m_last_session;
-    ::SendNotifyMessageW(HWND_BROADCAST, m_ascii_mode_changed_msg, mode,
-                         ipc_id);
+  DWORD mode = m_current_ascii_mode;
+  if (ipc_id) {
+    auto it = m_session_status_map.find(ipc_id);
+    if (it == m_session_status_map.end() || !it->second.session_id ||
+        !rime_api->find_session(it->second.session_id))
+      return;
+    RIME_STRUCT(RimeStatus, status);
+    if (!rime_api->get_status(it->second.session_id, &status))
+      return;
+    mode = status.is_ascii_mode ? 2 : 1;
+    rime_api->free_status(&status);
   }
+  m_current_ascii_mode = mode;
+  LOG(INFO) << "Broadcast current ascii_mode=" << mode;
+  ::SendNotifyMessageW(HWND_BROADCAST, m_ascii_mode_changed_msg, mode, 0);
 }
 
 void RimeWithWeaselHandler::_GetStatus(Status& stat,
@@ -2779,7 +2824,7 @@ void RimeWithWeaselHandler::_GetStatus(Status& stat,
   RIME_STRUCT(RimeStatus, status);
   if (rime_api->get_status(session_id, &status)) {
     const bool ascii_mode = !!status.is_ascii_mode;
-    if (ipc_id && ipc_id == GetActiveSessionId() &&
+    if (ipc_id && ipc_id == m_active_session &&
         session_status.status.is_ascii_mode != ascii_mode)
       _BroadcastAsciiMode(ipc_id);
     session_status.status.is_ascii_mode = ascii_mode;

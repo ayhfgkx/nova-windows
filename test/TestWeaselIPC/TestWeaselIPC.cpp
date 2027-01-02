@@ -79,6 +79,12 @@ int console_main() {
     std::cerr << "failed to connect to server." << std::endl;
     return -2;
   }
+  if (client.GetAsciiMode(0) != 1 || client.SetAsciiMode(true, 0) != 2 ||
+      client.GetAsciiMode(0) != 2 || client.SetAsciiMode(false, 0) != 1) {
+    std::cerr << "global mode IPC round-trip failed without a session."
+              << std::endl;
+    return -5;
+  }
   client.StartSession();
   if (!client.Echo()) {
     std::cerr << "failed to start session." << std::endl;
@@ -114,6 +120,12 @@ int client_main(bool interactive) {
   if (!client.Connect()) {
     std::cerr << "failed to connect to server." << std::endl;
     return -2;
+  }
+  if (client.GetAsciiMode(0) != 1 || client.SetAsciiMode(true, 0) != 2 ||
+      client.GetAsciiMode(0) != 2 || client.SetAsciiMode(false, 0) != 1) {
+    std::cerr << "global mode IPC round-trip failed without a session."
+              << std::endl;
+    return -5;
   }
   client.StartSession();
   if (!client.Echo()) {
@@ -175,12 +187,12 @@ class TestRequestHandler : public weasel::RequestHandler {
   }
   DWORD GetActiveSessionId() override { return m_counter; }
   DWORD GetAsciiMode(DWORD session_id) override {
-    const DWORD target = session_id ? session_id : m_counter;
-    return target && target <= m_counter ? (m_english ? 2 : 1) : 0;
+    if (!session_id)
+      return m_english ? 2 : 1;
+    return session_id <= m_counter ? (m_english ? 2 : 1) : 0;
   }
   DWORD SetAsciiMode(DWORD session_id, bool english) override {
-    const DWORD target = session_id ? session_id : m_counter;
-    if (!target || target > m_counter)
+    if (session_id && session_id > m_counter)
       return 0;
     m_english = english;
     return m_english ? 2 : 1;

@@ -37,10 +37,11 @@ enum WEASEL_IPC_COMMAND {
   WEASEL_IPC_NOVA_ACTION,
   // Returns active IPC session ID, falling back to last; 0 means none.
   WEASEL_IPC_GET_ACTIVE_SESSION_ID,
-  // lParam=session ID (0=active/last); reply 0=unknown, 1=Chinese, 2=English.
+  // lParam=session ID; ID 0 reads the single current global mode (cached if no
+  // Rime session is active). Reply: 1=Chinese, 2=English; invalid explicit IDs=0.
   WEASEL_IPC_GET_ASCII_MODE,
-  // wParam=0 Chinese/1 English, lParam=session ID (0=active/last);
-  // reply as GET_ASCII_MODE.
+  // wParam=0 Chinese/1 English, lParam=session ID; ID 0 updates the global mode
+  // and queues it for the next session if none is active. Reply is always 1/2 for ID 0.
   WEASEL_IPC_SET_ASCII_MODE,
   WEASEL_IPC_LAST_COMMAND
 };
@@ -54,8 +55,7 @@ enum WEASEL_IPC_COMMAND {
 // text or updates inline preedit.
 #define NOVA_SYNC_UI_MSG_NAME L"NovaServerSyncUI"
 
-// Registered HWND_BROADCAST message: wParam=1 Chinese / 2 English,
-// lParam=active/last IPC session ID.
+// Registered HWND_BROADCAST message: wParam=1 Chinese / 2 English; lParam=0.
 #define NOVA_ASCII_MODE_CHANGED_MSG_NAME L"NovaAsciiModeChanged"
 
 namespace weasel {
